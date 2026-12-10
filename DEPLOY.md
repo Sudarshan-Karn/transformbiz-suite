@@ -1,5 +1,14 @@
 # Deploying to Vercel
 
+## Quickest way (no Root Directory needed)
+Create one Vercel project per app from this repo, leave **Root Directory empty**, and add one environment variable:
+
+`TB_APP` = the app's folder name (`portal`, `crm-360`, `delegation`, `kpi-tracker`, `sales-workflow`, `payment-manager`, `inventory`, `procurement`, `hr-payroll`, `workflow-automation`).
+
+The root `vercel.json` builds just that app and publishes it. (Without `TB_APP` it builds the portal.)
+
+## Alternative: Root Directory per app
+
 This is an npm-workspaces monorepo. Create **one Vercel project per app**, all from this repo (`main` branch).
 For every project: Framework **Vite** (auto-detected) · leave Build/Install/Output at defaults ·
 keep **"Include source files outside of the Root Directory"** enabled (default) — apps import `packages/core` and `packages/modules`.
