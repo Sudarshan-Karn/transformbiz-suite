@@ -3,7 +3,10 @@
   "private": true,
   "version": "1.0.0",
   "description": "TransformBiz demo web-apps: 8 standalone modules + 360 CRM suite",
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "dev": "npm run dev --workspace",
     "build": "npm run build --workspaces --if-present",
@@ -24,5 +27,8 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.0.0",
     "recharts": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

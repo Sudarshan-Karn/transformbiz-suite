@@ -4,7 +4,10 @@ import { ArrowRight, CheckCircle2, ExternalLink, Layers, Sparkles, TrendingUp } 
 import { ALL_MODULES } from '@tb/modules'
 import { icon } from '@tb/core'
 import '@tb/core/src/styles.css'
-import urls from './demos.json'
+import fallback from './demos.json'
+
+const env = import.meta.env
+const urls = Object.fromEntries(Object.entries(fallback).map(([k, v]) => [k, (env[`VITE_DEMO_${k.toUpperCase()}`] as string) || v])) as typeof fallback
 
 const SITE = 'https://www.transformbiz.co.in'
 const ID: Record<string, keyof typeof urls> = { delegation: 'delegation', kpi: 'kpi', sales: 'sales', payments: 'payments', inventory: 'inventory', procurement: 'procurement', payroll: 'payroll', workflow: 'workflow' }
