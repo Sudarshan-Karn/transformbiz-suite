@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Component, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronDown, ExternalLink, LogOut, Menu, Search, X, ArrowRight } from 'lucide-react'
 import type { Entity, ModuleDef, Role, User } from './types'
@@ -13,6 +13,21 @@ import { icon } from './icons'
 import { Avatar, Badge } from './ui'
 import { cn } from './util'
 import './styles.css'
+
+class Boundary extends Component<{ children: ReactNode }, { err: boolean }> {
+  state = { err: false }
+  static getDerivedStateFromError() { return { err: true } }
+  render() {
+    if (!this.state.err) return this.props.children
+    return (
+      <div className="grid h-full place-items-center p-6 text-center">
+        <div><h1 className="text-xl font-bold">Something went wrong</h1><p className="mt-1 text-sm text-slate-500">Your data is safe. Reload to continue, or reset the demo data if this keeps happening.</p>
+          <div className="mt-4 flex justify-center gap-2"><button className="btn btn-primary" onClick={() => location.reload()}>Reload</button>
+            <button className="btn btn-ghost" onClick={() => { Object.keys(localStorage).filter((k) => k.startsWith('tb:')).forEach((k) => localStorage.removeItem(k)); location.href = '/' }}>Reset demo data</button></div></div>
+      </div>
+    )
+  }
+}
 
 function uniq(mods: ModuleDef[]): Entity[] {
   const m = new Map<string, Entity>()
@@ -42,6 +57,7 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
   const activeId = loc.pathname.match(/^\/m\/([^/]+)/)?.[1]
   const active = mods.find((m) => m.id === activeId)
   const ents = useMemo(() => uniq(mods), [mods])
+  useEffect(() => { document.title = `${active?.name ?? (suite ? '360° CRM' : mods[0].name)} · TransformBiz Demo` }, [active, suite, mods])
 
   const results = useMemo(() => {
     const s = q.trim().toLowerCase(); if (s.length < 2) return []
@@ -106,7 +122,7 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
       {open && <div className="fixed inset-0 z-40 lg:hidden"><div className="absolute inset-0 bg-black/50" onClick={() => setOpen(false)} /><div className="absolute inset-y-0 left-0 w-64">{sidebar}</div></div>}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="z-30 flex items-center gap-3 border-b border-slate-200/70 bg-white/80 px-4 py-3 backdrop-blur sm:px-8">
-          <button className="rounded-lg p-2 hover:bg-slate-100 lg:hidden" onClick={() => setOpen(true)}><Menu size={20} /></button>
+          <button aria-label="Open menu" className="rounded-lg p-2 hover:bg-slate-100 lg:hidden" onClick={() => setOpen(true)}><Menu size={20} /></button>
           <div className="relative max-w-md flex-1">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input className="input !rounded-full bg-slate-50 pl-9" placeholder={suite ? 'Search customers, invoices, products, people…' : 'Search records…'} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -191,7 +207,7 @@ function Home({ mods }: { mods: ModuleDef[] }) {
       <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {mods.map((m) => { const k = m.dashboard.find((w) => w.type === 'kpi'); const kk = m.dashboard.filter((w) => w.type === 'kpi')[1]; return (
           <div key={m.id} style={hueStyle(m.hue)} className="contents">
-            {k && k.type === 'kpi' && <Kpi w={{ ...k, hint: m.short }} />}
+            {k && k.type === 'kpi' && <Link to={`/m/${m.id}`} aria-label={`Open ${m.name}`} className="block transition hover:-translate-y-0.5"><Kpi w={{ ...k, hint: `${m.short} →` }} /></Link>}
             {kk && kk.type === 'kpi' && mods.indexOf(m) < 0 && <Kpi w={kk} />}
           </div>) })}
       </div>
@@ -238,7 +254,7 @@ export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: bool
   return function App() {
     return (
       <BrowserRouter>
-        <AuthProvider ns={opts.ns}><Gate ns={opts.ns} mods={opts.modules} suite={suite} /></AuthProvider>
+        <Boundary><AuthProvider ns={opts.ns}><Gate ns={opts.ns} mods={opts.modules} suite={suite} /></AuthProvider></Boundary>
       </BrowserRouter>
     )
   }

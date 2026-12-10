@@ -11,6 +11,10 @@ const LEVEL = ['L1 Manager', 'L2 Director', 'L3 Owner']
 const delegations: Entity = {
   key: 'delegations', label: 'Task', plural: 'Delegated Tasks', icon: 'tasks', description: 'Assign work, set approval levels and track every task to closure.',
   titleField: 'title', subtitleField: 'assignedTo', autoCode: { field: 'code', prefix: 'DLG-', pad: 3 }, kanban: 'status', defaultSort: { key: 'dueDate', dir: 'asc' },
+  actions: [
+    { label: 'Start', icon: 'play', tone: 'blue', when: (r) => r.status === 'Pending', patch: () => ({ status: 'In Progress', progress: 10 }) },
+    { label: 'Mark complete', icon: 'check', tone: 'green', when: (r) => ['In Progress', 'Awaiting Approval', 'Approved'].includes(r.status), patch: () => ({ status: 'Completed', progress: 100 }) },
+  ],
   fields: [
     f.code('code', 'ID'), f.text('title', 'Task', { required: true }), f.ref('assignedTo', 'Assigned to', 'employees', { required: true }), f.ref('assignedBy', 'Assigned by', 'employees', { hideInTable: true }),
     f.sel('department', 'Department', DEPTS, { filter: true }), f.sel('priority', 'Priority', ['Low', 'Medium', 'High', 'Urgent'], { filter: true, required: true }),
@@ -27,6 +31,10 @@ const delegations: Entity = {
 const approvals: Entity = {
   key: 'approvals', label: 'Approval request', plural: 'Approvals', icon: 'shield', description: 'Multi-level approvals with a complete audit trail. Managers approve — staff can only raise requests.',
   titleField: 'title', subtitleField: 'requestedBy', autoCode: { field: 'code', prefix: 'APR-', pad: 3 }, defaultSort: { key: 'submittedOn', dir: 'desc' },
+  actions: [
+    { label: 'Approve', icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved — requester notified', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Approved', decidedOn: todayISO(), hoursTaken: Math.max(1, Math.min(72, daysBetween(r.submittedOn, todayISO()) * 8 + 2)) }) },
+    { label: 'Reject', icon: 'flag', tone: 'red', verb: 'rejected', toast: 'Rejected — requester notified', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Rejected', decidedOn: todayISO(), hoursTaken: Math.max(1, Math.min(72, daysBetween(r.submittedOn, todayISO()) * 8 + 2)) }) },
+  ],
   perms: { staff: ['view', 'create'] },
   fields: [
     f.code('code', 'ID'), f.text('title', 'Request', { required: true }), f.sel('type', 'Type', ['Expense', 'Leave', 'Purchase Order', 'Discount', 'Hiring', 'Payment'], { filter: true, required: true }),

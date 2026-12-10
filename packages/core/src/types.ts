@@ -35,6 +35,17 @@ export interface Rng {
   money(a: number, b: number, step?: number): number
 }
 
+export interface QuickAction {
+  label: string | ((r: Row) => string)
+  icon?: string
+  tone?: 'green' | 'red' | 'blue' | 'slate'
+  when: (r: Row) => boolean
+  patch?: (r: Row) => Partial<Row>
+  run?: (r: Row, ctx: { save: (entityKey: string, row: Partial<Row>) => void }) => void
+  verb?: string
+  toast?: string
+}
+
 export interface Entity {
   key: string
   label: string
@@ -53,6 +64,7 @@ export interface Entity {
   hideFrom?: Role[]
   kanban?: string // select field key to use as board columns
   printable?: boolean
+  actions?: QuickAction[]
   defaultSort?: { key: string; dir: 'asc' | 'desc' }
   /** summary chips above the table */
   stats?: { label: string; agg: 'count' | 'sum'; field?: string; where?: (r: Row) => boolean; format?: 'money' | 'number' }[]

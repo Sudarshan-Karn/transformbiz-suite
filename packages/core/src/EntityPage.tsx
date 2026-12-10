@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Eye, KanbanSquare, Lock, Pencil, Plus, Printer, Table2, Trash2 } from 'lucide-react'
-import type { Entity, Field, Row } from './types'
+import type { Entity, Field, QuickAction, Row } from './types'
 import { removeRow, saveRow, useRows } from './db'
 import { useAuth } from './auth'
 import { cell, getEntity } from './registry'
 import { aggregate, cn, download, fmtDate, money, moneyCompact, num, toCSV, toneOf } from './util'
 import { Badge, Button, Drawer, Empty, Modal, PageHeader, SearchBox } from './ui'
+import { icon as iconOf } from './icons'
 import { getRows } from './db'
 
 const PAGE = 10
@@ -100,7 +101,8 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
   }, [rows, q, tab, filters, sort, e, tabField])
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE))
-  const pageRows = filtered.slice(page * PAGE, page * PAGE + PAGE)
+  const cur = Math.min(page, pages - 1)
+  const pageRows = filtered.slice(cur * PAGE, cur * PAGE + PAGE)
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2200) }
 
   const openCreate = () => { setDraft({ id: '' }); setErrors({}); setDrawer({ mode: 'create', row: { id: '' } }) }
@@ -115,6 +117,17 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
   }
   const move = (r: Row, val: string) => { if (!canEdit || r[e.kanban!] === val) return; saveRow(e, { ...r, [e.kanban!]: val }, user!.name); flash(`Moved to ${val}`) }
 
+  const labelOf = (a: QuickAction, r: Row) => (typeof a.label === 'function' ? a.label(r) : a.label)
+  const actionsFor = (r: Row) => (canEdit ? (e.actions ?? []).filter((a) => a.when(r)) : [])
+  const runAction = (a: QuickAction, r: Row) => {
+    const ctx = { save: (key: string, row: Partial<Row>) => { const ent = getEntity(key); if (ent) saveRow(ent, row, user!.name) } }
+    a.run?.(r, ctx)
+    if (a.patch) saveRow(e, { ...r, ...a.patch(r) }, user!.name, a.verb)
+    flash(a.toast ?? `${labelOf(a, r)} ✓`); setDrawer(null)
+  }
+  const ACT_CLS = { green: 'bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100', red: 'bg-rose-50 text-rose-700 ring-rose-200 hover:bg-rose-100', blue: 'bg-sky-50 text-sky-700 ring-sky-200 hover:bg-sky-100', slate: 'bg-slate-50 text-slate-700 ring-slate-200 hover:bg-slate-100' }
+  const ActBtn = ({ a, r, small }: { a: QuickAction; r: Row; small?: boolean }) => { const I = a.icon ? iconOf(a.icon) : null; return <button onClick={(ev) => { ev.stopPropagation(); runAction(a, r) }} className={cn('inline-flex items-center gap-1.5 rounded-lg font-semibold ring-1 ring-inset transition', small ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-2 text-sm', ACT_CLS[a.tone ?? 'slate'])}>{I && <I size={small ? 13 : 15} />}{labelOf(a, r)}</button> }
+
   const toggleSort = (k: string) => setSort((s) => (s?.key === k ? (s.dir === 'asc' ? { key: k, dir: 'desc' } : null) : { key: k, dir: 'asc' }))
 
   const kb = e.kanban ? e.fields.find((f) => f.key === e.kanban)! : null
@@ -124,7 +137,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
     <div className="fade-in">
       <PageHeader icon={e.icon} title={e.plural} subtitle={e.description}
         actions={<>
-          <Button icon="sheet" onClick={() => download(`${e.key}.csv`, toCSV(filtered, e.fields))}><Download size={0} />Export CSV</Button>
+          <Button onClick={() => download(`${e.key}.csv`, toCSV(filtered, e.fields))}><Download size={16} />Export CSV</Button>
           {canCreate ? <Button variant="primary" onClick={openCreate}><Plus size={16} />New {e.label}</Button>
             : <span className="flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-500"><Lock size={13} />Read-only for your role</span>}
         </>} />
@@ -198,17 +211,18 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
                       <span className="inline-flex items-center gap-1">{f.label}{sort?.key === f.key && (sort.dir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}</span>
                     </th>
                   ))}
-                  <th className="w-28 text-right">Actions</th>
+                  <th className="text-right">Actions</th>
                 </tr></thead>
                 <tbody>
                   {pageRows.map((r) => (
                     <tr key={r.id} className="cursor-pointer" onClick={() => openRow(r)}>
                       {tableFields.map((f, i) => <td key={f.key} className={cn(i === 0 && 'font-semibold')}><Cell f={f} r={r} /></td>)}
                       <td className="text-right" onClick={(ev) => ev.stopPropagation()}>
-                        <div className="inline-flex gap-1">
-                          <button title="View" onClick={() => openRow(r)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Eye size={16} /></button>
-                          {canEdit && <button title="Edit" onClick={() => openRow(r, 'edit')} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-accent"><Pencil size={16} /></button>}
-                          {canDelete && <button title="Delete" onClick={() => setDel(r)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={16} /></button>}
+                        <div className="inline-flex items-center gap-1.5">
+                          {actionsFor(r).slice(0, 2).map((a, i) => <ActBtn key={i} a={a} r={r} small />)}
+                          <button title="View" aria-label="View" onClick={() => openRow(r)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Eye size={16} /></button>
+                          {canEdit && <button title="Edit" aria-label="Edit" onClick={() => openRow(r, 'edit')} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-accent"><Pencil size={16} /></button>}
+                          {canDelete && <button title="Delete" aria-label="Delete" onClick={() => setDel(r)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={16} /></button>}
                         </div>
                       </td>
                     </tr>
@@ -217,11 +231,11 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
               </table>
             </div>
             <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
-              <span>Showing {page * PAGE + 1}–{Math.min(filtered.length, page * PAGE + PAGE)} of {filtered.length}</span>
+              <span>Showing {cur * PAGE + 1}–{Math.min(filtered.length, cur * PAGE + PAGE)} of {filtered.length}</span>
               <div className="flex items-center gap-1">
-                <button disabled={page === 0} onClick={() => setPage(page - 1)} className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30"><ChevronLeft size={18} /></button>
-                <span className="px-2 font-medium">{page + 1} / {pages}</span>
-                <button disabled={page >= pages - 1} onClick={() => setPage(page + 1)} className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30"><ChevronRight size={18} /></button>
+                <button aria-label="Previous page" disabled={cur === 0} onClick={() => setPage(cur - 1)} className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30"><ChevronLeft size={18} /></button>
+                <span className="px-2 font-medium">{cur + 1} / {pages}</span>
+                <button aria-label="Next page" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)} className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30"><ChevronRight size={18} /></button>
               </div>
             </div>
           </>
@@ -232,6 +246,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
         title={drawer?.mode === 'create' ? `New ${e.label}` : String(drawer?.row[e.titleField] ?? e.label)}
         subtitle={drawer?.mode === 'view' ? e.label : drawer?.mode === 'edit' ? `Editing ${e.label.toLowerCase()}` : 'Fill in the details below'}
         footer={drawer?.mode === 'view' ? (<>
+          {actionsFor(drawer.row).map((a, i) => <ActBtn key={i} a={a} r={drawer.row} />)}
           {e.printable && <Button onClick={() => window.print()}><Printer size={16} />Print</Button>}
           {canDelete && <Button variant="danger" onClick={() => { setDel(drawer!.row); setDrawer(null) }}><Trash2 size={16} />Delete</Button>}
           {canEdit && <Button variant="primary" onClick={() => setDrawer({ mode: 'edit', row: drawer!.row })}><Pencil size={16} />Edit</Button>}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, GitBranch, Hourglass, Play, Plus, Save, ShieldCheck, Trash2, Zap, CheckCircle2, Loader2 } from 'lucide-react'
 import type { Entity, ModuleDef } from '@tb/core'
-import { Badge, Button, PageHeader, saveRow, useAuth, useRows, cn } from '@tb/core'
+import { Badge, Button, PageHeader, saveRow, useAuth, useRows, cn, todayISO } from '@tb/core'
 import { f, N, A, id } from './h'
 import { employees } from './common'
 
@@ -89,6 +89,10 @@ function Builder() {
 const workflows: Entity = {
   key: 'workflows', label: 'Workflow', plural: 'Workflows', icon: 'workflow', description: 'Your automations, with run counts, success rates and time saved.',
   titleField: 'name', subtitleField: 'trigger', autoCode: { field: 'code', prefix: 'WF-', pad: 3 },
+  actions: [
+    { label: 'Pause', icon: 'clock', tone: 'slate', when: (r) => r.status === 'Active', patch: () => ({ status: 'Paused' }) },
+    { label: 'Activate', icon: 'play', tone: 'green', toast: 'Workflow is live', when: (r) => r.status !== 'Active', patch: () => ({ status: 'Active' }) },
+  ],
   fields: [f.code('code', 'ID'), f.text('name', 'Workflow name', { required: true }), f.sel('trigger', 'Trigger', TRIGGERS, { filter: true, required: true }), f.ref('owner', 'Owner', 'employees'), f.num('runs', 'Total runs'), f.pct('successRate', 'Success rate'), f.num('hoursSaved', 'Hours saved / month'), f.date('lastRun', 'Last run'), f.sel('status', 'Status', ['Active', 'Paused', 'Draft'], { tabs: true }), f.hidden('stepsJson', 'Steps', 'text')],
   seed: (r) => ([['Auto-remind overdue invoices', 'Invoice Overdue'], ['Welcome & assign new leads', 'New Lead Created'], ['Reorder alert to purchase team', 'Stock Below Reorder'], ['Leave approval routing', 'Leave Requested'], ['PO above ₹1L needs director approval', 'PO Created'], ['Escalate stuck approvals', 'Approval Pending'], ['Customer onboarding form → CRM', 'Form Submitted'], ['Quarterly price review nudge', 'PO Created']] as const).map(([name, trigger], i) => ({
     name, trigger, owner: id('employees', N.employees, r), runs: r.int(40, 1800), successRate: r.int(91, 100), hoursSaved: r.int(6, 38), lastRun: r.day(-r.int(0, 5)), status: i === 7 ? 'Draft' : i === 5 ? 'Paused' : 'Active',
@@ -106,6 +110,10 @@ const runs: Entity = {
 const integrations: Entity = {
   key: 'integrations', label: 'Integration', plural: 'Integrations', icon: 'plug', description: 'Connect the tools you already use. Your workflows can read from and write to them.',
   titleField: 'name', subtitleField: 'category', defaultSort: { key: 'status', dir: 'asc' },
+  actions: [
+    { label: 'Disconnect', icon: 'plug', tone: 'slate', when: (r) => r.status === 'Connected', patch: () => ({ status: 'Disconnected' }) },
+    { label: 'Connect', icon: 'plug', tone: 'green', toast: 'Connected & synced', when: (r) => r.status !== 'Connected', patch: () => ({ status: 'Connected', lastSync: todayISO() }) },
+  ],
   fields: [f.text('name', 'App', { required: true }), f.sel('category', 'Category', ['Messaging', 'Accounting', 'Payments', 'Email', 'Spreadsheet', 'Storage'], { filter: true }), f.sel('status', 'Status', ['Connected', 'Disconnected'], { tabs: true }), f.date('lastSync', 'Last sync'), f.text('account', 'Account')],
   seed: (r) => [['WhatsApp Business', 'Messaging'], ['Tally Prime', 'Accounting'], ['Zoho Books', 'Accounting'], ['Razorpay', 'Payments'], ['Gmail', 'Email'], ['Google Sheets', 'Spreadsheet'], ['Google Drive', 'Storage'], ['Slack', 'Messaging']].map(([name, category], i) => ({ name, category, status: i === 2 || i === 7 ? 'Disconnected' : 'Connected', lastSync: r.day(-r.int(0, 3)), account: i % 2 ? 'accounts@demo.transformbiz.in' : 'ops@demo.transformbiz.in' })),
 }

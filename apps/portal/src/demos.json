@@ -1,11 +1,38 @@
 {
-  "delegation": "",
-  "kpi": "",
-  "sales": "",
-  "payments": "",
-  "inventory": "",
-  "procurement": "",
-  "payroll": "",
-  "workflow": "",
-  "crm": ""
+  "delegation": {
+    "ready": true,
+    "url": ""
+  },
+  "kpi": {
+    "ready": true,
+    "url": ""
+  },
+  "sales": {
+    "ready": true,
+    "url": ""
+  },
+  "payments": {
+    "ready": true,
+    "url": ""
+  },
+  "inventory": {
+    "ready": true,
+    "url": ""
+  },
+  "procurement": {
+    "ready": true,
+    "url": ""
+  },
+  "payroll": {
+    "ready": true,
+    "url": ""
+  },
+  "workflow": {
+    "ready": true,
+    "url": ""
+  },
+  "crm": {
+    "ready": true,
+    "url": ""
+  }
 }

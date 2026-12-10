@@ -1,4 +1,5 @@
 import type { Entity, ModuleDef } from '@tb/core'
+import { todayISO } from '@tb/core'
 import { f, N, id, A } from './h'
 import { vendors } from './common'
 
@@ -6,6 +7,10 @@ const PO_STATUS = ['Draft', 'Approved', 'Ordered', 'Received', 'Invoiced', 'Paid
 const purchaseOrders: Entity = {
   key: 'purchaseOrders', label: 'Purchase order', plural: 'Purchase Orders', icon: 'cart', printable: true, description: 'Track every PO from request to payment on one board.',
   titleField: 'number', subtitleField: 'supplier', autoCode: { field: 'number', prefix: 'PO-', pad: 4 }, kanban: 'status', defaultSort: { key: 'date', dir: 'desc' },
+  actions: [
+    { label: (r) => `Move to ${PO_STATUS[PO_STATUS.indexOf(r.status) + 1]}`, icon: 'zap', tone: 'blue', when: (r) => PO_STATUS.indexOf(r.status) >= 0 && PO_STATUS.indexOf(r.status) < 5, patch: (r) => ({ status: PO_STATUS[PO_STATUS.indexOf(r.status) + 1] }) },
+    { label: 'Cancel PO', icon: 'flag', tone: 'red', when: (r) => ['Draft', 'Approved', 'Ordered'].includes(r.status), patch: () => ({ status: 'Cancelled' }) },
+  ],
   fields: [f.code('number', 'PO #'), f.ref('supplier', 'Supplier', 'vendors', { required: true }), f.text('items', 'Items', { required: true }), f.date('date', 'PO date', { required: true }), f.date('expected', 'Expected by'), f.money('amount', 'PO value', { required: true }), f.hidden('approvalDays', 'Approval days'), f.sel('status', 'Stage', PO_STATUS, { tabs: true, required: true })],
   stats: [{ label: 'Total POs', agg: 'count' }, { label: 'Spend (excl. cancelled)', agg: 'sum', field: 'amount', where: (r) => r.status !== 'Cancelled', format: 'money' }, { label: 'Open POs', agg: 'count', where: (r) => ['Draft', 'Approved', 'Ordered'].includes(r.status) }, { label: 'Awaiting payment', agg: 'sum', field: 'amount', where: (r) => r.status === 'Invoiced', format: 'money' }],
   seed: (r) => A(30).map((i) => ({ supplier: id('vendors', N.vendors, r), items: r.pick(['Cotton yarn 2,000 kg', 'HDPE granules 5 MT', 'Corrugated boxes 4,000 nos', 'Steel sheets 3 MT', 'Bearings & spares', 'Lubricants 600 L', 'Pallet wrap 300 rolls', 'Printed labels 20,000']), date: r.day(-Math.round(3 + ((29 - i) / 30) * 165)), expected: r.dayBetween(-30, 25), amount: r.money(20000, 520000, 500), approvalDays: r.int(1, 6), status: i < 6 ? r.pick(['Draft', 'Approved', 'Ordered']) : r.pick(PO_STATUS.slice(2)) })),

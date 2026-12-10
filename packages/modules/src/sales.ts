@@ -10,6 +10,10 @@ const LEADS = ['Shree Polymers', 'Sai Enterprises', 'Kisan Agro Foods', 'Apex Pa
 const leads: Entity = {
   key: 'leads', label: 'Lead', plural: 'Leads & Pipeline', icon: 'target', description: 'Drag deals across the board. Smart risk flags show which deals are going cold.',
   titleField: 'name', subtitleField: 'contact', autoCode: { field: 'code', prefix: 'LD-', pad: 3 }, kanban: 'stage', defaultSort: { key: 'value', dir: 'desc' },
+  actions: [
+    { label: 'Mark won', icon: 'check', tone: 'green', toast: 'Deal won 🎉', when: (r) => !['Won', 'Lost'].includes(r.stage), patch: () => ({ stage: 'Won', lastActivity: todayISO() }) },
+    { label: 'Mark lost', icon: 'flag', tone: 'red', when: (r) => !['Won', 'Lost'].includes(r.stage), patch: () => ({ stage: 'Lost', lastActivity: todayISO() }) },
+  ],
   fields: [
     f.code('code', 'ID'), f.text('name', 'Company', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'),
     f.sel('source', 'Source', ['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp'], { filter: true, required: true }),
@@ -34,13 +38,20 @@ const leads: Entity = {
 const quotations: Entity = {
   key: 'quotations', label: 'Quotation', plural: 'Quotations', icon: 'file', printable: true, description: 'Send quotes in minutes and convert accepted ones straight into invoices.',
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'QT-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
-  fields: [f.code('number', 'Quote #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Date', { required: true }), f.date('validUntil', 'Valid until'), f.money('amount', 'Amount', { required: true }), f.ref('owner', 'Owner', 'employees'), f.sel('status', 'Status', ['Draft', 'Sent', 'Accepted', 'Rejected', 'Expired'], { tabs: true })],
+  actions: [
+    { label: 'Send to customer', icon: 'send', tone: 'blue', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Sent' }) },
+    { label: 'Mark accepted', icon: 'check', tone: 'green', when: (r) => r.status === 'Sent', patch: () => ({ status: 'Accepted' }) },
+    { label: 'Convert to invoice', icon: 'receipt', tone: 'green', toast: 'Invoice created from quotation', when: (r) => r.status === 'Accepted',
+      run: (r, ctx) => { const d = new Date(); d.setDate(d.getDate() + 30); ctx.save('invoices', { customer: r.customer, date: todayISO(), dueDate: d.toISOString().slice(0, 10), amount: r.amount, gstRate: '18%', paid: 0 }) }, patch: () => ({ status: 'Invoiced' }) },
+  ],
+  fields: [f.code('number', 'Quote #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Date', { required: true }), f.date('validUntil', 'Valid until'), f.money('amount', 'Amount', { required: true }), f.ref('owner', 'Owner', 'employees'), f.sel('status', 'Status', ['Draft', 'Sent', 'Accepted', 'Invoiced', 'Rejected', 'Expired'], { tabs: true })],
   seed: (r) => A(18).map(() => ({ customer: id('customers', N.customers, r), date: r.day(-r.int(2, 90)), validUntil: r.dayBetween(-10, 30), amount: r.money(30000, 600000, 1000), owner: id('employees', N.employees, r), status: r.pick(['Draft', 'Sent', 'Sent', 'Accepted', 'Accepted', 'Rejected', 'Expired']) })),
 }
 
 const followUps: Entity = {
   key: 'followUps', label: 'Follow-up', plural: 'Smart Follow-ups', icon: 'bell', description: 'Never forget a callback. Overdue reminders surface automatically.',
   titleField: 'title', subtitleField: 'lead', defaultSort: { key: 'dueDate', dir: 'asc' },
+  actions: [{ label: 'Mark done', icon: 'check', tone: 'green', when: (r) => r.status !== 'Done', patch: () => ({ status: 'Done' }) }],
   fields: [f.text('title', 'Task', { required: true }), f.ref('lead', 'Lead', 'leads', { required: true }), f.sel('type', 'Type', ['Call', 'Meeting', 'WhatsApp', 'Email', 'Site Visit'], { filter: true }), f.date('dueDate', 'Due', { required: true }), f.ref('assignee', 'Assignee', 'employees'), f.sel('status', 'Status', ['Open', 'Done', 'Overdue'], { tabs: true })],
   compute: (x) => ({ status: x.status === 'Done' ? 'Done' : x.dueDate && daysBetween(x.dueDate, todayISO()) > 0 ? 'Overdue' : 'Open' }),
   seed: (r) => A(20).map((i) => ({ title: ['Share revised quote', 'Call to confirm samples', 'Send product catalogue', 'Schedule factory visit', 'Negotiate payment terms', 'Follow up on PO'][i % 6], lead: id('leads', LEADS.length, r), type: r.pick(['Call', 'Meeting', 'WhatsApp', 'Email', 'Site Visit']), dueDate: r.dayBetween(-8, 10), assignee: id('employees', N.employees, r), status: r.chance(0.35) ? 'Done' : 'Open' })),

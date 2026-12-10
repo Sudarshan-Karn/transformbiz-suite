@@ -89,7 +89,7 @@ export function log(user: string, action: string, entity: string, label: string)
   data._activity = [{ id: 'a-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), at: new Date().toISOString(), user, action, entity, label }, ...(data._activity ?? [])].slice(0, 150)
 }
 
-export function saveRow(e: Entity, row: Partial<Row>, user: string): Row {
+export function saveRow(e: Entity, row: Partial<Row>, user: string, verb?: string): Row {
   const rows = data[e.key] ?? []
   const isNew = !row.id
   let r: Row = { ...(row as Row) }
@@ -99,7 +99,7 @@ export function saveRow(e: Entity, row: Partial<Row>, user: string): Row {
   }
   r = applyCompute(e, r)
   data[e.key] = isNew ? [r, ...rows] : rows.map((x) => (x.id === r.id ? r : x))
-  log(user, isNew ? 'created' : 'updated', e.label, String(r[e.titleField] ?? ''))
+  log(user, verb ?? (isNew ? 'created' : 'updated'), e.label, String(r[e.titleField] ?? ''))
   emit()
   return r
 }

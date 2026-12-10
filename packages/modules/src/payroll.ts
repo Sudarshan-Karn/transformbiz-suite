@@ -13,6 +13,10 @@ const attendance: Entity = {
 const leaves: Entity = {
   key: 'leaves', label: 'Leave request', plural: 'Leave Requests', icon: 'briefcase', description: 'Staff apply, managers approve. Balances update automatically.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'LV-', pad: 3 }, defaultSort: { key: 'from', dir: 'desc' }, perms: { staff: ['view', 'create'] },
+  actions: [
+    { label: 'Approve', icon: 'check', tone: 'green', verb: 'approved', when: (r) => r.status === 'Pending', patch: () => ({ status: 'Approved' }) },
+    { label: 'Reject', icon: 'flag', tone: 'red', verb: 'rejected', when: (r) => r.status === 'Pending', patch: () => ({ status: 'Rejected' }) },
+  ],
   fields: [f.code('code', 'ID'), f.ref('employee', 'Employee', 'employees', { required: true }), f.sel('type', 'Type', ['Casual', 'Sick', 'Earned', 'Unpaid'], { filter: true, required: true }), f.date('from', 'From', { required: true }), f.date('to', 'To', { required: true }), f.calc('days', 'Days'), f.text('reason', 'Reason', { hideInTable: true }), f.sel('status', 'Status', ['Pending', 'Approved', 'Rejected'], { tabs: true })],
   compute: (l) => ({ days: l.from && l.to ? Math.max(1, daysBetween(l.from, l.to) + 1) : 1 }),
   seed: (r) => A(14).map((i) => { const from = r.dayBetween(-40, 20); const d = new Date(from + 'T12:00:00'); d.setDate(d.getDate() + r.int(0, 3)); return { employee: `employees-${(i % N.employees) + 1}`, type: r.pick(['Casual', 'Sick', 'Earned', 'Casual']), from, to: d.toISOString().slice(0, 10), reason: r.pick(['Family function', 'Fever', 'Travel', 'Personal work', 'Medical appointment']), status: i < 5 ? 'Pending' : r.pick(['Approved', 'Approved', 'Rejected']) } }),
@@ -22,6 +26,10 @@ const CUR = todayISO().slice(0, 7)
 const payroll: Entity = {
   key: 'payroll', label: 'Payslip', plural: 'Payroll Runs', icon: 'wallet', printable: true, hideFrom: ['staff', 'viewer'], description: 'Auto-calculated salaries with PF, ESI, PT and TDS. Visible to Owner and Manager only.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'PS-', pad: 4 }, defaultSort: { key: 'payDate', dir: 'desc' },
+  actions: [
+    { label: 'Process', icon: 'zap', tone: 'blue', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Processed' }) },
+    { label: 'Mark paid', icon: 'cash', tone: 'green', when: (r) => r.status === 'Processed', patch: () => ({ status: 'Paid' }) },
+  ],
   fields: [f.code('code', 'Payslip'), f.ref('employee', 'Employee', 'employees', { required: true }), f.text('period', 'Period', { required: true, hint: 'e.g. Nov 2026' }), f.date('payDate', 'Pay date', { required: true }), f.money('basic', 'Basic', { required: true }), f.money('hra', 'HRA'), f.money('allowances', 'Allowances'),
     f.calc('gross', 'Gross', 'money'), f.calc('pf', 'PF (12%)', 'money', { hideInTable: true }), f.calc('esi', 'ESI', 'money', { hideInTable: true }), f.calc('pt', 'Prof. tax', 'money', { hideInTable: true }), f.calc('tds', 'TDS', 'money', { hideInTable: true }), f.calc('net', 'Net pay', 'money'), f.sel('status', 'Status', ['Draft', 'Processed', 'Paid'], { tabs: true })],
   compute: (p) => { const basic = +p.basic || 0, gross = basic + (+p.hra || 0) + (+p.allowances || 0); const pf = Math.round(Math.min(basic, 15000) * 0.12), esi = gross <= 21000 ? Math.round(gross * 0.0075) : 0, pt = gross > 15000 ? 200 : 0, tds = gross > 60000 ? Math.round((gross - 60000) * 0.1) : 0; return { gross, pf, esi, pt, tds, net: gross - pf - esi - pt - tds } },
@@ -33,6 +41,7 @@ const payroll: Entity = {
 const statutory: Entity = {
   key: 'statutory', label: 'Filing', plural: 'Compliance (PF/ESI/TDS)', icon: 'shield', hideFrom: ['staff', 'viewer'], description: 'Never miss a statutory due date. Late filings are flagged automatically.',
   titleField: 'type', subtitleField: 'period', defaultSort: { key: 'dueDate', dir: 'desc' },
+  actions: [{ label: 'Mark filed', icon: 'check', tone: 'green', toast: 'Return marked as filed', when: (r) => r.status !== 'Filed', patch: () => ({ status: 'Filed' }) }],
   fields: [f.sel('type', 'Return', ['PF', 'ESI', 'TDS', 'Professional Tax'], { filter: true, required: true }), f.text('period', 'Period', { required: true }), f.money('amount', 'Amount', { required: true }), f.date('dueDate', 'Due date', { required: true }), f.sel('status', 'Status', ['Pending', 'Filed', 'Late'], { tabs: true })],
   compute: (s) => ({ status: s.status === 'Filed' ? 'Filed' : s.dueDate && daysBetween(s.dueDate, todayISO()) > 0 ? 'Late' : 'Pending' }),
   seed: (r) => [2, 1, 0].flatMap((m) => ['PF', 'ESI', 'TDS', 'Professional Tax'].map((type) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - m); const due = new Date(d.getFullYear(), d.getMonth() + 1, type === 'TDS' ? 7 : 15, 12).toISOString().slice(0, 10); return { type, period: d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }), amount: r.money(8000, 190000, 100), dueDate: due, status: m > 0 ? 'Filed' : 'Pending' } })),

@@ -84,6 +84,9 @@ const GST = ['5%', '12%', '18%', '28%']
 export const invoices: Entity = {
   key: 'invoices', label: 'Invoice', plural: 'Invoices', icon: 'receipt', description: 'GST invoices with automatic totals, balances and ageing.', printable: true,
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'INV-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
+  actions: [{ label: 'Record payment', icon: 'cash', tone: 'green', toast: 'Payment recorded & receipt created', when: (r) => r.balance > 0,
+    run: (r, ctx) => ctx.save('payments', { invoice: r.id, date: todayISO(), amount: r.balance, mode: 'UPI', reference: `UTR${Math.floor(1e8 + Math.random() * 9e8)}` }),
+    patch: (r) => ({ paid: r.total, collectDays: Math.max(1, daysBetween(r.date, todayISO())) }) }],
   fields: [
     f.code('number', 'Invoice #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Invoice date', { required: true }), f.date('dueDate', 'Due date', { required: true }),
     f.money('amount', 'Taxable value', { required: true }), f.sel('gstRate', 'GST %', GST, { hideInTable: true, required: true }),

@@ -28,6 +28,10 @@ Each app's `vercel.json` already sets the build command, `dist` output and SPA r
 | `tb-workflow-automation` | `apps/workflow-automation` |
 
 ## Wire the portal's "Try live demo" buttons
+A button on the portal stays **disabled ("Demo coming soon")** until BOTH are true: the module is `"ready": true` in
+`apps/portal/src/demos.json` (all verified modules are) **and** it has a URL. To hold one back, set its `ready` to `false`.
+Demo links open in the same tab.
+
 Deploy the 9 demo apps first, then add these **Environment Variables** to the `tb-portal` project
 (value = that app's production URL, e.g. `https://tb-inventory.vercel.app`) and redeploy it:
 

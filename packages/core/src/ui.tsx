@@ -39,12 +39,12 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, wide 
   }, [open, onClose])
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose} />
       <div className={cn('slide-in relative flex h-full w-full flex-col bg-white shadow-2xl', wide ? 'max-w-2xl' : 'max-w-lg')}>
         <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
           <div><h3 className="text-lg font-bold text-slate-900">{title}</h3>{subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}</div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={18} /></button>
+          <button aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={18} /></button>
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-4">{footer}</div>}
@@ -56,7 +56,7 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, wide 
 export function Modal({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose} />
       <div className="fade-in relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
         <h3 className="text-lg font-bold">{title}</h3>
@@ -71,8 +71,8 @@ export function PageHeader({ title, subtitle, actions, icon: Ic }: { title: stri
   const I = Ic ? icon(Ic) : null
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div className="flex items-center gap-3.5">
-        {I && <div className="grid h-11 w-11 place-items-center rounded-xl bg-accent-soft text-accent"><I size={22} /></div>}
+      <div className="flex items-start gap-3.5 sm:items-center">
+        {I && <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><I size={22} /></div>}
         <div><h1 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>{subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}</div>
       </div>
       <div className="flex flex-wrap items-center gap-2">{actions}</div>

@@ -1,5 +1,5 @@
 import type { Entity, ModuleDef } from '@tb/core'
-import { getRows } from '@tb/core'
+import { getRows, todayISO } from '@tb/core'
 import { f, N, id, A } from './h'
 import { employees } from './common'
 
@@ -41,6 +41,10 @@ const readings: Entity = {
 const alerts: Entity = {
   key: 'kpiAlerts', label: 'Alert', plural: 'Automated Alerts', icon: 'bell', description: 'Auto-raised when a KPI drifts off target — before it becomes a crisis.',
   titleField: 'message', subtitleField: 'kpi', autoCode: { field: 'code', prefix: 'ALT-', pad: 3 }, defaultSort: { key: 'raisedOn', dir: 'desc' },
+  actions: [
+    { label: 'Acknowledge', icon: 'check', tone: 'blue', when: (r) => r.status === 'Open', patch: () => ({ status: 'Acknowledged' }) },
+    { label: 'Resolve', icon: 'check', tone: 'green', when: (r) => r.status !== 'Resolved', patch: () => ({ status: 'Resolved' }) },
+  ],
   fields: [
     f.code('code', 'ID'), f.text('message', 'Alert', { required: true }), f.ref('kpi', 'KPI', 'kpis', { required: true }), f.sel('severity', 'Severity', ['Critical', 'High', 'Medium', 'Low'], { filter: true, required: true }),
     f.date('raisedOn', 'Raised on'), f.ref('assignedTo', 'Assigned to', 'employees'), f.sel('status', 'Status', ['Open', 'Acknowledged', 'Resolved'], { tabs: true }),
