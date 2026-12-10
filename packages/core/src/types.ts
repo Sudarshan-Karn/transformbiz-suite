@@ -1,0 +1,108 @@
+import type { ReactNode } from 'react'
+
+export type Role = 'owner' | 'manager' | 'staff' | 'viewer'
+export type Action = 'view' | 'create' | 'edit' | 'delete'
+export type Tone = 'green' | 'amber' | 'red' | 'blue' | 'violet' | 'slate' | 'teal'
+
+export type Row = { id: string; [k: string]: any }
+
+export type FieldType =
+  | 'text' | 'number' | 'money' | 'date' | 'select' | 'textarea'
+  | 'boolean' | 'ref' | 'email' | 'phone' | 'percent'
+
+export interface Field {
+  key: string
+  label: string
+  type: FieldType
+  options?: string[]
+  ref?: string // entity key for type 'ref'
+  required?: boolean
+  hideInTable?: boolean
+  hideInForm?: boolean // computed / system fields
+  tabs?: boolean // use as status tabs on the list page
+  filter?: boolean // show as filter dropdown
+  hint?: string
+}
+
+export interface Rng {
+  next(): number
+  int(a: number, b: number): number
+  pick<T>(arr: T[]): T
+  chance(p: number): boolean
+  /** ISO date offset from today (negative = past) */
+  day(offset: number): string
+  dayBetween(from: number, to: number): string
+  money(a: number, b: number, step?: number): number
+}
+
+export interface Entity {
+  key: string
+  label: string
+  plural: string
+  icon: string
+  description?: string
+  fields: Field[]
+  titleField: string
+  subtitleField?: string
+  /** autonumber, e.g. { field:'code', prefix:'INV-', pad:4 } */
+  autoCode?: { field: string; prefix: string; pad?: number }
+  /** derive read-only fields; runs on seed and on every save */
+  compute?: (row: Row) => Partial<Row>
+  seed?: (r: Rng, get: (entityKey: string) => Row[]) => Partial<Row>[]
+  perms?: Partial<Record<Role, Action[]>>
+  hideFrom?: Role[]
+  kanban?: string // select field key to use as board columns
+  printable?: boolean
+  defaultSort?: { key: string; dir: 'asc' | 'desc' }
+  /** summary chips above the table */
+  stats?: { label: string; agg: 'count' | 'sum'; field?: string; where?: (r: Row) => boolean; format?: 'money' | 'number' }[]
+}
+
+export type Widget =
+  | {
+      type: 'kpi'; label: string; entity: string; agg: 'count' | 'sum' | 'avg'; field?: string
+      where?: (r: Row) => boolean; format?: 'money' | 'number' | 'percent'; hint?: string
+      icon: string; tone?: Tone
+    }
+  | {
+      type: 'chart'; kind: 'bar' | 'area' | 'pie' | 'hbar'; title: string; entity: string
+      by: string; bucket?: 'month'; split?: string; agg: 'count' | 'sum' | 'avg'; field?: string
+      where?: (r: Row) => boolean; span?: 4 | 6 | 8 | 12; money?: boolean; subtitle?: string
+    }
+  | {
+      type: 'list'; title: string; entity: string; limit?: number; where?: (r: Row) => boolean
+      sort?: { key: string; dir: 'asc' | 'desc' }; primary: string; secondary?: string
+      badge?: string; value?: string; span?: 4 | 6 | 8 | 12; subtitle?: string
+    }
+
+export interface CustomPage {
+  path: string
+  label: string
+  icon: string
+  element: ReactNode
+  roles?: Role[]
+}
+
+export interface ModuleDef {
+  id: string
+  name: string
+  short: string
+  tagline: string
+  problem: string
+  results: string
+  features: string[]
+  icon: string
+  hue: number // accent hue 0-360
+  entities: Entity[]
+  dashboard: Widget[]
+  pages?: CustomPage[]
+}
+
+export interface User {
+  id: string
+  name: string
+  email: string
+  role: Role
+  title: string
+  active: boolean
+}

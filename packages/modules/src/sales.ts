@@ -1,0 +1,65 @@
+import type { Entity, ModuleDef } from '@tb/core'
+import { daysBetween, todayISO } from '@tb/core'
+import { f, N, id, A } from './h'
+import { employees, customers, invoices } from './common'
+
+const STAGES = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Won', 'Lost']
+const PROB: Record<string, number> = { New: 10, Contacted: 20, Qualified: 40, Proposal: 60, Negotiation: 80, Won: 100, Lost: 0 }
+const LEADS = ['Shree Polymers', 'Sai Enterprises', 'Kisan Agro Foods', 'Apex Packaging', 'Royal Textiles', 'Balaji Metals', 'Prime Logistics', 'Navjeevan Chemicals', 'Bharat Plastics', 'Om Engineering', 'Ganga Exports', 'Star Industries', 'Jai Traders', 'Mahalaxmi Foods', 'Rajesh Fabrics', 'Delta Auto Parts', 'Sunrise Ceramics', 'Metro Steel', 'Orient Dyes', 'Zenith Tools']
+
+const leads: Entity = {
+  key: 'leads', label: 'Lead', plural: 'Leads & Pipeline', icon: 'target', description: 'Drag deals across the board. Smart risk flags show which deals are going cold.',
+  titleField: 'name', subtitleField: 'contact', autoCode: { field: 'code', prefix: 'LD-', pad: 3 }, kanban: 'stage', defaultSort: { key: 'value', dir: 'desc' },
+  fields: [
+    f.code('code', 'ID'), f.text('name', 'Company', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'),
+    f.sel('source', 'Source', ['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp'], { filter: true, required: true }),
+    f.sel('stage', 'Stage', STAGES, { tabs: true, required: true }), f.money('value', 'Deal value', { required: true }), f.ref('owner', 'Owner', 'employees'),
+    f.date('lastActivity', 'Last activity'), f.date('expectedClose', 'Expected close', { hideInTable: true }),
+    f.calc('risk', 'Deal risk', 'select', { options: ['Low', 'Medium', 'High'], filter: true }), f.calc('weighted', 'Weighted value', 'money', { hideInTable: true }), f.hidden('winFlag', 'Win flag'),
+  ],
+  compute: (l) => {
+    const open = !['Won', 'Lost'].includes(l.stage); const idle = l.lastActivity ? daysBetween(l.lastActivity, todayISO()) : 0
+    return { risk: !open ? 'Low' : idle > 14 ? 'High' : idle > 7 ? 'Medium' : 'Low', weighted: Math.round(((+l.value || 0) * (PROB[l.stage] ?? 0)) / 100), winFlag: l.stage === 'Won' ? 100 : 0 }
+  },
+  stats: [
+    { label: 'Open pipeline', agg: 'sum', field: 'value', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' }, { label: 'Weighted forecast', agg: 'sum', field: 'weighted', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' },
+    { label: 'Won', agg: 'sum', field: 'value', where: (r) => r.stage === 'Won', format: 'money' }, { label: 'At risk deals', agg: 'count', where: (r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage) },
+  ],
+  seed: (r) => LEADS.map((name, i) => {
+    const stage = i < 3 ? 'New' : r.pick(STAGES)
+    return { name, contact: ['Mr. Gupta', 'Ms. Reddy', 'Mr. Khan', 'Ms. Joshi', 'Mr. Patel'][i % 5], phone: `+91 98${r.int(100, 999)} ${r.int(10000, 99999)}`, source: r.pick(['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp']), stage, value: r.money(40000, 1200000, 5000), owner: id('employees', N.employees, r), lastActivity: r.day(-(stage === 'Won' || stage === 'Lost' ? r.int(10, 60) : r.int(0, 24))), expectedClose: r.dayBetween(5, 60) }
+  }),
+}
+
+const quotations: Entity = {
+  key: 'quotations', label: 'Quotation', plural: 'Quotations', icon: 'file', printable: true, description: 'Send quotes in minutes and convert accepted ones straight into invoices.',
+  titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'QT-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
+  fields: [f.code('number', 'Quote #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Date', { required: true }), f.date('validUntil', 'Valid until'), f.money('amount', 'Amount', { required: true }), f.ref('owner', 'Owner', 'employees'), f.sel('status', 'Status', ['Draft', 'Sent', 'Accepted', 'Rejected', 'Expired'], { tabs: true })],
+  seed: (r) => A(18).map(() => ({ customer: id('customers', N.customers, r), date: r.day(-r.int(2, 90)), validUntil: r.dayBetween(-10, 30), amount: r.money(30000, 600000, 1000), owner: id('employees', N.employees, r), status: r.pick(['Draft', 'Sent', 'Sent', 'Accepted', 'Accepted', 'Rejected', 'Expired']) })),
+}
+
+const followUps: Entity = {
+  key: 'followUps', label: 'Follow-up', plural: 'Smart Follow-ups', icon: 'bell', description: 'Never forget a callback. Overdue reminders surface automatically.',
+  titleField: 'title', subtitleField: 'lead', defaultSort: { key: 'dueDate', dir: 'asc' },
+  fields: [f.text('title', 'Task', { required: true }), f.ref('lead', 'Lead', 'leads', { required: true }), f.sel('type', 'Type', ['Call', 'Meeting', 'WhatsApp', 'Email', 'Site Visit'], { filter: true }), f.date('dueDate', 'Due', { required: true }), f.ref('assignee', 'Assignee', 'employees'), f.sel('status', 'Status', ['Open', 'Done', 'Overdue'], { tabs: true })],
+  compute: (x) => ({ status: x.status === 'Done' ? 'Done' : x.dueDate && daysBetween(x.dueDate, todayISO()) > 0 ? 'Overdue' : 'Open' }),
+  seed: (r) => A(20).map((i) => ({ title: ['Share revised quote', 'Call to confirm samples', 'Send product catalogue', 'Schedule factory visit', 'Negotiate payment terms', 'Follow up on PO'][i % 6], lead: id('leads', LEADS.length, r), type: r.pick(['Call', 'Meeting', 'WhatsApp', 'Email', 'Site Visit']), dueDate: r.dayBetween(-8, 10), assignee: id('employees', N.employees, r), status: r.chance(0.35) ? 'Done' : 'Open' })),
+}
+
+export const sales: ModuleDef = {
+  id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', hue: 22,
+  tagline: 'From lead to invoice on autopilot. Smart follow-ups, funnel analytics and deal-risk alerts close deals faster.',
+  problem: 'Deals stuck in pipeline, lost opportunities', results: 'Close deals 25–35% faster | 15% increase in win rate',
+  features: ['Lead-to-invoice automation', 'Smart follow-up reminders', 'Conversion funnel analytics', 'Deal risk identification'],
+  entities: [leads, quotations, invoices, followUps, customers, employees],
+  dashboard: [
+    { type: 'kpi', label: 'Open pipeline', entity: 'leads', agg: 'sum', field: 'value', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money', icon: 'target', tone: 'blue', hint: 'Across all open deals' },
+    { type: 'kpi', label: 'Win rate', entity: 'leads', agg: 'avg', field: 'winFlag', where: (r) => ['Won', 'Lost'].includes(r.stage), format: 'percent', icon: 'trend', tone: 'green', hint: 'Won ÷ closed deals' },
+    { type: 'kpi', label: 'Deals at risk', entity: 'leads', agg: 'count', where: (r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage), icon: 'alert', tone: 'red', hint: 'No activity for 14+ days' },
+    { type: 'kpi', label: 'Overdue follow-ups', entity: 'followUps', agg: 'count', where: (r) => r.status === 'Overdue', icon: 'bell', tone: 'amber', hint: 'Reminders missed' },
+    { type: 'chart', kind: 'hbar', title: 'Conversion funnel', subtitle: 'Pipeline value by stage', entity: 'leads', by: 'stage', agg: 'sum', field: 'value', money: true, span: 6 },
+    { type: 'chart', kind: 'area', title: 'Invoiced revenue', subtitle: 'Lead-to-invoice, last 6 months', entity: 'invoices', by: 'date', bucket: 'month', agg: 'sum', field: 'total', money: true, span: 6 },
+    { type: 'list', title: 'Deals going cold', entity: 'leads', where: (r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage), sort: { key: 'value', dir: 'desc' }, primary: 'name', secondary: 'owner', value: 'value', badge: 'stage', span: 6 },
+    { type: 'chart', kind: 'pie', title: 'Where leads come from', entity: 'leads', by: 'source', agg: 'count', span: 6 },
+  ],
+}
