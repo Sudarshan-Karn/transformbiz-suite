@@ -10,10 +10,11 @@ const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b,
 
 /** The text a customer would receive, so the owner sees exactly what goes out. */
 export function reminderText(inv: R, channel: string, tone: string) {
-  const who = refLabel('customers', inv.customer), late = Math.max(0, daysBetween(inv.dueDate, todayISO()))
+  const who = refLabel('customers', inv.customer), od = daysBetween(inv.dueDate, todayISO()), late = Math.max(0, od)
   const open = tone === 'Final notice' ? `This is a final reminder that` : tone === 'Firm' ? `A reminder that` : `Hope you are well. Just a gentle reminder that`
   const pay = `Pay by UPI to ${UPI_ID} (amount ${money(inv.balance)}, note ${inv.number}), or by NEFT to the account on the invoice, and share the UTR once done.`
-  const body = `${open} invoice ${inv.number} for ${money(inv.balance)} was due on ${fmtDate(inv.dueDate)}${late ? ` (${late} days ago)` : ''}. ${pay}`
+  const when = od < 0 ? `falls due on ${fmtDate(inv.dueDate)}` : od === 0 ? `is due today` : `was due on ${fmtDate(inv.dueDate)} (${late} day${late === 1 ? '' : 's'} ago)`
+  const body = `${od < 0 && tone === 'Gentle' ? 'Hope you are well. A friendly note that' : open} invoice ${inv.number} for ${money(inv.balance)} ${when}. ${pay}`
   return channel === 'Email'
     ? `Subject: Payment reminder – ${inv.number}\n\nDear ${who} team,\n\n${body}\n\nThank you,\nAccounts, TransformBiz Demo Pvt. Ltd.`
     : `Hello ${who}. ${body} Thank you – Accounts, TransformBiz Demo`
@@ -71,4 +72,28 @@ export function expectedOn(inv: Row, p: PayProfile, promise?: string) {
   const d = new Date(inv.dueDate + 'T12:00:00'); d.setDate(d.getDate() + Math.max(0, p.late ?? 5))
   const iso = d.toISOString().slice(0, 10)
   return { date: iso < today ? (() => { const t = new Date(); t.setDate(t.getDate() + 7); return t.toISOString().slice(0, 10) })() : iso, why: iso < today ? 'chasing' as const : 'pattern' as const }
+}
+
+/** The reminder plan: when each invoice gets a nudge, counted from its due date (negative = before). */
+export const PLAN: { at: number; label: string; tone: 'Gentle' | 'Firm' | 'Final notice' }[] = [
+  { at: -3, label: '3 days before due', tone: 'Gentle' }, { at: 0, label: 'On the due date', tone: 'Gentle' },
+  { at: 7, label: '1 week late', tone: 'Firm' }, { at: 21, label: '3 weeks late', tone: 'Firm' }, { at: 45, label: '45 days late', tone: 'Final notice' },
+]
+const plusDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
+
+/** The plan step an open invoice has reached and not yet had a reminder for, or null. An open promise to pay pauses the plan. */
+export function planStep(inv: R, reminders: R[]) {
+  if (!(+inv.balance > 0) || !inv.dueDate) return null
+  const today = todayISO(), od = daysBetween(inv.dueDate, today)
+  const step = [...PLAN].reverse().find((s) => od >= s.at); if (!step) return null
+  const on = plusDays(inv.dueDate, step.at), mine = reminders.filter((r) => r.invoice === inv.id)
+  if (mine.some((r) => r.promisedOn && r.promisedOn >= today)) return null
+  // A failed reminder doesn't count: the plan asks for it again.
+  if (mine.some((r) => r.status !== 'Failed' && String(r.scheduledOn ?? '') >= on)) return null
+  return { ...step, on }
+}
+/** A reminder row for a plan step, ready to save as Scheduled for today. Goes on WhatsApp if the customer has a phone, else email. */
+export function planReminder(inv: R, step: { tone: string; label: string }, customer?: R) {
+  const channel = customer?.phone ? 'WhatsApp' : 'Email'
+  return { message: `${step.tone} reminder for ${inv.number} (${step.label})`, body: reminderText(inv, channel, step.tone), invoice: inv.id, channel, tone: step.tone, scheduledOn: todayISO(), status: 'Scheduled' }
 }

@@ -1,0 +1,120 @@
+import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useRows, PageHeader, Button, Link, money, fmtDate, todayISO, download, waLink, mailLink, SELLER, C } from '@tb/core'
+import { statementText } from './collect'
+
+type R = Record<string, any>
+type Entry = { id: string; date: string; kind: 'Invoice' | 'Receipt' | 'TDS' | 'Credit note'; ref: string; detail: string; debit: number; credit: number; to?: string }
+
+/** Start of the Indian financial year (1 April) that `iso` falls in. */
+const fyStart = (iso: string) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7); return `${m <= 3 ? y - 1 : y}-04-01` }
+const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
+
+/** Every invoice, receipt, TDS deduction and credit note for one customer, with a running balance. */
+export function customerEntries(customerId: string, invoices: R[], payments: R[], credits: R[]): Entry[] {
+  const mine = invoices.filter((i) => i.customer === customerId), num = new Map(mine.map((i) => [i.id, String(i.number)]))
+  const out: Entry[] = []
+  for (const i of mine) out.push({ id: `i-${i.id}`, date: i.date, kind: 'Invoice', ref: i.number, detail: `Due ${fmtDate(i.dueDate)}`, debit: +i.total || 0, credit: 0, to: '/m/payments/e/invoices' })
+  for (const p of payments.filter((p) => num.has(p.invoice))) {
+    out.push({ id: `p-${p.id}`, date: p.date, kind: 'Receipt', ref: p.code, detail: `${p.mode}${p.reference ? ` ${p.reference}` : ''} against ${num.get(p.invoice)}`, debit: 0, credit: +p.amount || 0, to: '/m/payments/e/payments' })
+    if (+p.tds > 0) out.push({ id: `t-${p.id}`, date: p.date, kind: 'TDS', ref: p.code, detail: `TDS${p.tdsSection ? ` u/s ${p.tdsSection}` : ''} on ${num.get(p.invoice)}${p.form16a === 'Received' ? ', Form 16A received' : ', Form 16A pending'}`, debit: 0, credit: +p.tds, to: '/m/payments/e/payments' })
+  }
+  for (const c of credits.filter((c) => num.has(c.invoice))) out.push({ id: `c-${c.id}`, date: c.date, kind: 'Credit note', ref: c.number, detail: `${c.reason} on ${num.get(c.invoice)}`, debit: 0, credit: +c.total || 0, to: '/m/payments/e/creditNotes' })
+  const rank = { Invoice: 0, 'Credit note': 1, Receipt: 2, TDS: 3 }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || rank[a.kind] - rank[b.kind])
+}
+
+/** Customer ledger / statement of account: what Swipe calls the payment ledger, printable and shareable. */
+export function CustomerLedger() {
+  const customers = useRows('customers'), invoices = useRows('invoices'), payments = useRows('payments'), credits = useRows('creditNotes')
+  const [params, setParams] = useSearchParams()
+  const today = todayISO()
+  const owing = useMemo(() => customers.map((c) => ({ c, due: invoices.filter((i) => i.customer === c.id).reduce((a, i) => a + (+i.balance || 0), 0) })).sort((a, b) => b.due - a.due), [customers, invoices])
+  const sel = params.get('c') ?? owing[0]?.c.id
+  const [from, setFrom] = useState(fyStart(today))
+  const c = customers.find((x) => x.id === sel)
+  const all = useMemo(() => (sel ? customerEntries(sel, invoices, payments, credits) : []), [sel, invoices, payments, credits])
+  const before = all.filter((e) => e.date < from), rows = all.filter((e) => e.date >= from && e.date <= today)
+  const opening = before.reduce((a, e) => a + e.debit - e.credit, 0)
+  let run = opening
+  const lines = rows.map((e) => { run += e.debit - e.credit; return { ...e, balance: run } })
+  const debits = rows.reduce((a, e) => a + e.debit, 0), credit = rows.reduce((a, e) => a + e.credit, 0), closing = opening + debits - credit
+  const overdue = invoices.filter((i) => i.customer === sel && i.status === 'Overdue').reduce((a, i) => a + (+i.balance || 0), 0)
+  const [msg, setMsg] = useState('')
+  const flash = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2400) }
+
+  const csv = () => {
+    const out = [['Date', 'Type', 'Reference', 'Details', 'Debit', 'Credit', 'Balance'], [from, 'Opening balance', '', '', '', '', opening.toFixed(2)],
+      ...lines.map((e) => [e.date, e.kind, e.ref, e.detail, e.debit ? e.debit.toFixed(2) : '', e.credit ? e.credit.toFixed(2) : '', e.balance.toFixed(2)]), [today, 'Closing balance', '', '', debits.toFixed(2), credit.toFixed(2), closing.toFixed(2)]]
+    download(`Ledger_${String(c?.name ?? 'customer').replace(/\W+/g, '_')}_${from}_to_${today}.csv`, out.map((r) => r.map(q).join(',')).join('\n'))
+    flash('Ledger downloaded')
+  }
+  const share = (how: 'wa' | 'mail') => {
+    if (!c) return
+    const body = statementText(c.id, invoices)
+    const url = how === 'wa' ? (c.phone ? waLink(c.phone, body) : '') : c.email ? mailLink(c.email, `Statement of account from ${SELLER.name}`, body) : ''
+    if (url) { window.open(url, '_blank', 'noopener'); flash('Opened with the statement typed in. Press send there.') } else flash(how === 'wa' ? 'Add a phone number to this customer first' : 'Add an email to this customer first')
+  }
+
+  return (
+    <div className="fade-in">
+      <PageHeader kicker="Customer Payment Manager" title="Customer ledger"
+        subtitle="Every invoice, receipt, TDS deduction and credit note for one customer, with the balance after each. Print it, download it for your CA, or send the open items on WhatsApp."
+        actions={<>
+          <Button onClick={() => window.print()}>Print</Button>
+          <Button onClick={csv}>Download CSV</Button>
+          <Button variant="primary" onClick={() => share('wa')}>Send statement on WhatsApp</Button>
+        </>} />
+      {msg && <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{msg}</div>}
+
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <label className="min-w-[260px] flex-1 sm:max-w-sm"><span className="kicker">Customer</span>
+          <select className="input mt-1" value={sel} onChange={(e) => setParams({ c: e.target.value }, { replace: true })}>
+            {owing.map(({ c, due }) => <option key={c.id} value={c.id}>{c.name}{due > 0 ? ` · ${money(due)} due` : ''}</option>)}
+          </select>
+        </label>
+        <label><span className="kicker">From</span><input type="date" className="input mt-1" value={from} max={today} onChange={(e) => setFrom(e.target.value || fyStart(today))} /></label>
+        <button className="pb-2 text-[13px] text-accent-ink hover:underline" onClick={() => share('mail')}>Email instead</button>
+        {sel && <Link to={`/m/payments/p/customer-360?c=${sel}`} className="pb-2 text-[13px] text-accent-ink hover:underline">Customer 360 →</Link>}
+      </div>
+
+      <div id="print-sheet" className="card overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line px-5 py-4">
+          <div>
+            <p className="kicker">Statement of account</p>
+            <p className="mt-1 text-[17px] font-semibold">{c?.name ?? 'Pick a customer'}</p>
+            <p className="text-[12.5px] text-mute">{[c?.city, c?.gstin ? `GSTIN ${c.gstin}` : ''].filter(Boolean).join(' · ')}</p>
+            <p className="mt-1 text-[12.5px] text-mute">{fmtDate(from)} to {fmtDate(today)} · from {SELLER.name}</p>
+          </div>
+          <div className="grid grid-cols-3 gap-6 text-right">
+            <div><p className="kicker">Opening</p><p className="mono mt-1 text-[15px]">{money(opening)}</p></div>
+            <div><p className="kicker">Closing</p><p className="mono mt-1 text-[22px] font-semibold">{money(closing)}</p></div>
+            <div><p className="kicker">Overdue now</p><p className="mono mt-1 text-[15px]" style={{ color: overdue > 0 ? C.bad : undefined }}>{money(overdue)}</p></div>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="tbl w-full">
+            <thead><tr><th>Date</th><th>Type</th><th>Reference</th><th className="hidden lg:table-cell">Details</th><th className="num">Debit</th><th className="num">Credit</th><th className="num">Balance</th></tr></thead>
+            <tbody>
+              <tr><td className="mono">{fmtDate(from)}</td><td colSpan={3} className="text-mute">Opening balance</td><td /><td /><td className="num mono">{money(opening)}</td></tr>
+              {lines.map((e) => (
+                <tr key={e.id}>
+                  <td className="mono whitespace-nowrap">{fmtDate(e.date)}</td>
+                  <td>{e.kind}</td>
+                  <td className="mono">{e.to ? <Link to={e.to} className="hover:underline">{e.ref}</Link> : e.ref}</td>
+                  <td className="hidden max-w-[360px] truncate text-mute lg:table-cell">{e.detail}</td>
+                  <td className="num mono">{e.debit ? money(e.debit) : ''}</td>
+                  <td className="num mono" style={{ color: e.credit ? C.good : undefined }}>{e.credit ? money(e.credit) : ''}</td>
+                  <td className="num mono">{money(e.balance)}</td>
+                </tr>
+              ))}
+              {lines.length === 0 && <tr><td colSpan={7} className="py-8 text-center text-mute">Nothing in this period.</td></tr>}
+              <tr className="font-semibold"><td colSpan={4}>Closing balance as on {fmtDate(today)}</td><td className="num mono">{money(debits)}</td><td className="num mono">{money(credit)}</td><td className="num mono">{money(closing)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="border-t border-line px-5 py-3 text-[12px] text-mute">TDS shown as a credit is what {c?.name ?? 'the customer'} deducted and deposits with the tax department in your name. Please confirm this balance or tell us of any difference.</p>
+      </div>
+    </div>
+  )
+}

@@ -1,6 +1,6 @@
 import { getRows, refLabel, moneyCompact, fmtDate, todayISO } from '@tb/core'
 import type { Alert } from '@tb/core'
-import { payProfile } from './collect'
+import { payProfile, planStep } from './collect'
 
 /** Alerts for the Sales and Payments modules. They feed the top-bar bell and each module's landing page. */
 
@@ -8,6 +8,11 @@ type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : w + 's'}`
 const addDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
+/** Form 16A for a quarter (Indian FY) is due from the customer by these dates. */
+export function form16aDue(paidOn: string) {
+  const y = +paidOn.slice(0, 4), m = +paidOn.slice(5, 7)
+  return m <= 3 ? `${y}-06-15` : m <= 6 ? `${y}-08-15` : m <= 9 ? `${y}-11-15` : `${y + 1}-02-15`
+}
 const OPEN = (l: R) => !['Won', 'Lost'].includes(l.stage)
 
 export function salesAlerts(): Alert[] {
@@ -50,7 +55,17 @@ export function paymentsAlerts(): Alert[] {
     if (p.outstanding > +c.creditLimit) out.push({ id: `pay-limit-${c.id}`, level: 'warn', title: `${c.name} is over its ${moneyCompact(+c.creditLimit)} credit limit`, detail: 'Hold new orders until it pays', to: `/m/payments/p/customer-360?c=${c.id}` })
   }
   const review = bank.filter((b) => b.status !== 'Matched')
-  if (review.length) out.push({ id: `pay-bank-${today}`, level: 'warn', title: `${plural(review.length, 'bank entry')} could not be matched to an invoice`, to: '/m/payments/e/bankTxns' })
+  if (review.length) out.push({ id: `pay-bank-${today}`, level: 'warn', title: `${review.length} bank ${review.length === 1 ? 'entry' : 'entries'} could not be matched to an invoice`, to: '/m/payments/e/bankTxns' })
+  const plan = owing.filter((i) => planStep(i, rem))
+  if (plan.length) out.push({ id: `pay-plan-${today}`, level: 'warn', title: `${plural(plan.length, 'reminder')} due today by your reminder plan`, detail: `${moneyCompact(sum(plan, 'balance'))} across ${plural(plan.length, 'invoice')}. Queue them from the desk`, to: '/m/payments' })
+  const queued = rem.filter((r) => r.status === 'Scheduled' && r.scheduledOn && r.scheduledOn <= today)
+  if (queued.length) out.push({ id: `pay-queued-${today}`, level: 'info', title: `${plural(queued.length, 'reminder')} queued and waiting for you to send`, to: '/m/payments' })
+  const raise = (getRows('repeatBilling') as R[]).filter((b) => b.status === 'Active' && b.nextOn && b.nextOn <= today)
+  if (raise.length) out.push({ id: `pay-repeat-${today}`, level: 'warn', title: `${plural(raise.length, 'repeat invoice')} to raise`, detail: `${moneyCompact(raise.reduce((a, b) => a + (+b.amount || 0) * (1 + (parseFloat(b.gstRate) || 0) / 100), 0))} incl. GST`, due: raise.map((b) => b.nextOn).sort()[0], to: '/m/payments/e/repeatBilling' })
+  const tds = (getRows('payments') as R[]).filter((p) => +p.tds > 0 && p.form16a !== 'Received' && form16aDue(p.date) < today)
+  if (tds.length) out.push({ id: `pay-16a-${today}`, level: sum(tds, 'tds') >= 5000 ? 'warn' : 'info', title: `${plural(tds.length, 'Form 16A')} overdue from customers`, detail: `${moneyCompact(sum(tds, 'tds'))} of TDS you can claim only once it shows in your 26AS`, to: '/m/payments/e/payments' })
+  const soon = owing.filter((i) => i.status !== 'Overdue' && i.dueDate >= today && i.dueDate <= addDays(3))
+  if (soon.length) out.push({ id: `pay-soon-${today}`, level: 'info', title: `${moneyCompact(sum(soon, 'balance'))} falls due in the next 3 days`, detail: plural(soon.length, 'invoice'), to: '/m/payments' })
   const failed = rem.filter((r) => r.status === 'Failed')
   if (failed.length) out.push({ id: `pay-failed-${today}`, level: 'info', title: `${plural(failed.length, 'reminder')} failed to deliver`, detail: 'Check the phone number or email', to: '/m/payments/e/reminders' })
   return out

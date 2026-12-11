@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import {
   useRows, getEntity, refLabel, save, useAuth, permsFor, Link, PageHeader, Panel, Brief, Hl, BarRows, SegBar, Modal, Button, C,
-  waLink, mailLink, MetricRow, WorkArea, AlertList, Timeline, money, moneyCompact, fmtDate, daysBetween, todayISO,
+  waLink, mailLink, MetricRow, WorkArea, AlertList, Timeline, money, moneyCompact, fmtDate, daysBetween, todayISO, download, lastMonths,
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
 import { paymentsAlerts } from './alerts'
-import { reminderText, statementText, payProfile, expectedOn } from './collect'
+import { reminderText, statementText, payProfile, expectedOn, planStep, planReminder } from './collect'
+import { repeatInvoice, nextAfterRaise, quarterOf } from './payments'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -16,15 +17,17 @@ const Mini = ({ onClick, children }: { onClick: () => void; children: ReactNode 
 )
 const Nothing = ({ children }: { children: ReactNode }) => <p className="py-6 text-center text-[13.5px] text-mute">{children}</p>
 const more = (to: string, label: string) => <Link to={to} className="text-accent-ink underline-offset-2 hover:underline">{label}</Link>
+const PLAN_TEXT = '3 days before due, on the day, then 7, 21 and 45 days late'
 const addDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
 
 /** Collections desk: what is owed, what will come in and when, who promised, and who to chase today. */
 export function CollectionsDesk() {
-  const inv = useRows('invoices'), pay = useRows('payments'), rem = useRows('reminders'), customers = useRows('customers')
+  const inv = useRows('invoices'), pay = useRows('payments'), rem = useRows('reminders'), customers = useRows('customers'), repeat = useRows('repeatBilling'), cns = useRows('creditNotes')
   const { user } = useAuth()
   const [msg, setMsg] = useState('')
   const can = (k: string) => { const e = getEntity(k); return !!e && !!user && permsFor(e, user.role).includes('create') }
   const today = todayISO()
+  const custOf = (invId: string) => inv.find((i) => i.id === invId)?.customer
   const owing = inv.filter((i) => +i.balance > 0), overdue = owing.filter((i) => i.status === 'Overdue').sort((a, b) => b.balance - a.balance)
   const paid = inv.filter((i) => +i.collectDays > 0), dso = paid.length ? Math.round(sum(paid, 'collectDays') / paid.length) : 0
   const prof = new Map(customers.map((c) => [c.id, payProfile(c.id, inv)]))
@@ -47,17 +50,53 @@ export function CollectionsDesk() {
   const upcoming = promises.filter((x) => x.r.promisedOn >= today).sort((a, b) => a.r.promisedOn.localeCompare(b.r.promisedOn))
   const bucket = (b: string) => sum(owing.filter((i) => i.ageBucket === b), 'balance')
   const collectedM = sum(pay.filter((p) => String(p.date).startsWith(today.slice(0, 7))), 'amount')
+  const months = lastMonths(6), byMonth = months.map((m) => sum(pay.filter((p) => String(p.date).startsWith(m.key)), 'amount'))
+  // Same days of last month, so the comparison is fair early in the month.
+  const lmKey = months[months.length - 2]?.key ?? '', dayNo = today.slice(8, 10)
+  const lastSoFar = sum(pay.filter((p) => String(p.date).startsWith(lmKey) && String(p.date).slice(8, 10) <= dayNo), 'amount')
+  const collDelta = lastSoFar > 0 ? ((collectedM - lastSoFar) / lastSoFar) * 100 : undefined
+
+  // Reminder plan: invoices that reached a step today with no reminder yet, and reminders queued but not sent.
+  const custOfInv = (i: R) => customers.find((c) => c.id === i.customer)
+  const planDue = owing.map((i) => ({ i, step: planStep(i, rem) })).filter((x) => x.step).sort((a, b) => b.i.balance - a.i.balance)
+  const queued = rem.filter((r) => r.status === 'Scheduled' && r.scheduledOn && r.scheduledOn <= today)
+  const toRaise = repeat.filter((b) => b.status === 'Active' && b.nextOn && b.nextOn <= today)
+  const tdsOpen = pay.filter((p) => +p.tds > 0 && p.form16a !== 'Received')
+  const tdsByCust = [...tdsOpen.reduce((m, p) => { const c = custOf(p.invoice) ?? ''; const x = m.get(c) ?? { c, amt: 0, n: 0, q: new Set<string>() }; x.amt += +p.tds; x.n++; x.q.add(quarterOf(p.date)); return m.set(c, x) }, new Map<string, { c: string; amt: number; n: number; q: Set<string> }>()).values()].sort((a, b) => b.amt - a.amt)
 
   const alerts = paymentsAlerts()
   const c360 = (id?: string) => (id ? `/m/payments/p/customer-360?c=${id}` : undefined)
-  const custOf = (invId: string) => inv.find((i) => i.id === invId)?.customer
   const events: TimelineItem[] = [
     ...pay.filter((p) => p.date <= today).map((p) => ({ id: `p-${p.id}`, at: p.date, title: <>{refLabel('customers', custOf(p.invoice))} paid {moneyCompact(+p.amount)}</>, detail: p.mode, tone: 'green' as const, to: c360(custOf(p.invoice)) })),
     ...rem.filter((r) => r.status !== 'Scheduled' && r.scheduledOn <= today).map((r) => ({ id: `r-${r.id}`, at: r.scheduledOn, title: <>{r.channel} reminder for {refLabel('invoices', r.invoice)}</>, detail: `${r.status}${r.promisedOn ? `, promised ${fmtDate(r.promisedOn)}` : ''}`, tone: r.status === 'Failed' ? 'red' as const : 'amber' as const, to: c360(custOf(r.invoice)) })),
     ...inv.filter((i) => i.date <= today).map((i) => ({ id: `i-${i.id}`, at: i.date, title: <>Invoice {i.number} to {refLabel('customers', i.customer)}</>, detail: moneyCompact(+i.total), tone: 'blue' as const, to: c360(i.customer) })),
+    ...cns.filter((c) => c.date <= today).map((c) => ({ id: `c-${c.id}`, at: c.date, title: <>Credit note {c.number} to {refLabel('customers', c.customer)}</>, detail: `${c.reason}, ${moneyCompact(+c.total)}`, tone: 'violet' as const, to: c360(c.customer) })),
   ]
 
-  const [draft, setDraft] = useState<{ title: string; body: string; save?: R; to?: R; channel?: string } | null>(null)
+  const [draft, setDraft] = useState<{ title: string; body: string; save?: R; to?: R; channel?: string; existing?: R } | null>(null)
+  const flash = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2600) }
+  const queueAll = () => {
+    const e = getEntity('reminders'); if (!e || !user) return
+    for (const { i, step } of planDue) save(e, planReminder(i, step!, custOfInv(i)), user.name, 'queued')
+    flash(`${plural(planDue.length, 'reminder')} queued for today. Open each one below to send it.`)
+  }
+  const raiseAll = () => {
+    const ie = getEntity('invoices'), be = getEntity('repeatBilling'); if (!ie || !be || !user) return
+    for (const b of toRaise) { save(ie, repeatInvoice(b), user.name); save(be, { ...b, ...nextAfterRaise(b) }, user.name, 'raised') }
+    flash(`${plural(toRaise.length, 'invoice')} raised from repeat billing. They are in Invoices.`)
+  }
+  const openQueued = (r: R) => {
+    const i = inv.find((x) => x.id === r.invoice); if (!i) return
+    setDraft({ title: `${r.channel} reminder to ${refLabel('customers', i.customer)}`, body: r.body || reminderText(i, r.channel, r.tone), channel: r.channel, to: custOfInv(i), existing: r })
+  }
+  const ageingCsv = () => {
+    const B = ['Current', '1-30', '31-60', '61-90', '90+'], q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const rows = customers.map((c) => { const mine = owing.filter((i) => i.customer === c.id); return { c, b: B.map((k) => sum(mine.filter((i) => i.ageBucket === k), 'balance')), t: sum(mine, 'balance'), n: mine.length } }).filter((x) => x.t > 0).sort((a, b) => b.t - a.t)
+    const out = [['Customer', 'GSTIN', 'Open invoices', 'Not yet due', '1-30 days', '31-60 days', '61-90 days', '90+ days', 'Total due'], ...rows.map((x) => [x.c.name, x.c.gstin, x.n, ...x.b.map((v) => v.toFixed(2)), x.t.toFixed(2)]),
+      ['Total', '', owing.length, ...B.map((k) => bucket(k).toFixed(2)), sum(owing, 'balance').toFixed(2)]]
+    download(`Receivables_ageing_${today}.csv`, out.map((r) => r.map(q).join(',')).join('\n'))
+    flash('Ageing report downloaded')
+  }
   const chase = (i: R, channel: string) => {
     const late = daysBetween(i.dueDate, today), tone = late > 45 ? 'Final notice' : late > 20 ? 'Firm' : 'Gentle'
     const body = reminderText(i, channel, tone)
@@ -69,13 +108,18 @@ export function CollectionsDesk() {
     const url = draft.channel === 'Email' ? (c?.email ? mailLink(c.email, draft.title, draft.body) : '') : c?.phone ? waLink(c.phone, draft.body) : ''
     if (url) window.open(url, '_blank', 'noopener')
     if (draft.save) save(getEntity('reminders')!, { ...draft.save, body: draft.body }, user!.name)
-    setMsg(url ? 'Opened with the message ready. Press send there.' : draft.save ? 'Reminder marked as sent' : 'Statement marked as shared'); setTimeout(() => setMsg(''), 2400)
+    if (draft.existing) save(getEntity('reminders')!, { ...draft.existing, body: draft.body, status: 'Sent', scheduledOn: today }, user!.name, 'sent')
+    flash(url ? 'Opened with the message ready. Press send there.' : draft.save || draft.existing ? 'No phone or email on file, so it is marked as sent. Add the contact in Customers.' : 'Statement marked as shared')
     setDraft(null)
   }
 
   return (
     <div>
-      <PageHeader kicker="Customer Payment Manager" title="Collections desk" />
+      <PageHeader kicker="Customer Payment Manager" title="Collections desk" actions={<>
+        <Button onClick={ageingCsv} icon="sheet">Ageing report</Button>
+        {toRaise.length > 0 && can('invoices') && <Button onClick={raiseAll} icon="history">Raise {plural(toRaise.length, 'repeat invoice')}</Button>}
+        {planDue.length > 0 && can('reminders') && <Button variant="primary" onClick={queueAll} icon="send">Queue today’s {plural(planDue.length, 'reminder')}</Button>}
+      </>} />
       {msg && <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{msg}</div>}
       <Modal open={!!draft} onClose={() => setDraft(null)} title={draft?.title ?? ''}
         footer={<><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" onClick={send}>{draft?.channel === 'Email' ? 'Open in mail' : 'Open in WhatsApp'}</Button></>}>
@@ -86,13 +130,16 @@ export function CollectionsDesk() {
       <Brief kicker="Receivables">
         <Hl>{moneyCompact(sum(owing, 'balance'))}</Hl> is owed to you and <Hl tone="bad">{moneyCompact(sum(overdue, 'balance'))}</Hl> of it is overdue.{' '}
         Expect about <Hl tone="good">{moneyCompact(in4)}</Hl> in the next four weeks.
+        {planDue.length > 0 && <> Your reminder plan has <Hl tone="warn">{plural(planDue.length, 'reminder')}</Hl> due today.</>}
+        {toRaise.length > 0 && <> {plural(toRaise.length, 'repeat invoice')} {toRaise.length === 1 ? 'is' : 'are'} ready to raise.</>}
       </Brief>
 
       <MetricRow className="mb-5" metrics={[
         { label: 'Outstanding', value: moneyCompact(sum(owing, 'balance')), sub: plural(owing.length, 'open invoice'), icon: 'receipt', to: '/m/payments/e/invoices' },
         { label: 'Overdue', value: moneyCompact(sum(overdue, 'balance')), sub: `${plural(overdue.length, 'invoice')} past due`, icon: 'alert', tone: overdue.length ? 'red' : undefined, to: '/m/payments/e/invoices' },
         { label: 'Expected in 4 weeks', value: moneyCompact(in4), sub: promised ? `${moneyCompact(promised)} of it promised` : 'From each customer’s payment habit', icon: 'cash', tone: 'green' },
-        { label: 'Days to collect', value: `${dso}d`, sub: `Goal 45 · ${moneyCompact(collectedM)} in this month`, icon: 'clock', tone: dso <= 45 ? 'green' : 'amber' },
+        { label: 'Collected this month', value: moneyCompact(collectedM), delta: collDelta, deltaLabel: 'vs same days last month', spark: byMonth, icon: 'wallet', to: '/m/payments/e/payments' },
+        { label: 'Days to collect', value: `${dso}d`, sub: 'Goal 45 days', icon: 'clock', tone: dso <= 45 ? 'green' : 'amber' },
       ]} />
 
       <WorkArea aside={<>
@@ -109,8 +156,37 @@ export function CollectionsDesk() {
               </ul>
             )}
           </Panel>
+          <Panel title="TDS certificates to collect" kicker={tdsOpen.length ? `${moneyCompact(sum(tdsOpen, 'tds'))} of TDS` : 'All received'} action={more('/m/payments/e/payments', 'Receipts →')} pad={false}>
+            {tdsByCust.length === 0 ? <Nothing>Every customer who deducted TDS has sent the Form 16A.</Nothing> : (
+              <ul className="px-5">
+                {tdsByCust.slice(0, 4).map((x, k, a) => (
+                  <Item key={x.c} last={k === a.length - 1}>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{refLabel('customers', x.c)}</p><p className="text-[12px] text-mute">Form 16A for {[...x.q].join(', ')}</p></div>
+                    <span className="mono text-[13px]">{money(x.amt)}</span>
+                  </Item>))}
+              </ul>
+            )}
+          </Panel>
           <Panel title="Collections timeline" kicker="Latest first" pad={false} action={more('/m/payments/p/customer-360', 'Customer 360 →')}><Timeline items={events} limit={9} /></Panel>
         </>}>
+          <Panel title="Today’s reminders" kicker={`Plan: ${PLAN_TEXT}`} action={more('/m/payments/e/reminders', 'All reminders →')} pad={false}>
+            {planDue.length === 0 && queued.length === 0 ? <Nothing>Every reminder your plan calls for today has gone out.</Nothing> : (
+              <ul className="px-5">
+                {queued.slice(0, 6).map((r, k, a) => { const i = inv.find((x) => x.id === r.invoice); return i && (
+                  <Item key={r.id} last={k === a.length - 1 && planDue.length === 0}>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{refLabel('customers', i.customer)}</p><p className="text-[12.5px] text-mute">{i.number} · {r.tone} · {r.channel} · queued</p></div>
+                    <span className="mono text-[13.5px]">{money(i.balance)}</span>
+                    <Mini onClick={() => openQueued(r)}>Preview and send</Mini>
+                  </Item>) })}
+                {planDue.slice(0, Math.max(0, 6 - Math.min(6, queued.length))).map(({ i, step }, k, a) => (
+                  <Item key={i.id} last={k === a.length - 1}>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{refLabel('customers', i.customer)}</p><p className="text-[12.5px] text-mute">{i.number} · {step!.label} · {step!.tone}</p></div>
+                    <span className="mono text-[13.5px]">{money(i.balance)}</span>
+                    <span className="tag"><i style={{ background: C.warn }} />Due today</span>
+                  </Item>))}
+              </ul>
+            )}
+          </Panel>
           <Panel title="Chase list" kicker="Biggest overdue first" action={more('/m/payments/e/invoices', 'All invoices →')} pad={false}>
             {overdue.length === 0 ? <Nothing>No overdue invoices.</Nothing> : (
               <ul className="px-5">
@@ -139,7 +215,7 @@ export function CollectionsDesk() {
           {overdue[0] && <button onClick={() => setDraft({ title: `Statement for ${refLabel('customers', overdue[0].customer)}`, body: statementText(overdue[0].customer, inv), channel: 'WhatsApp', to: customers.find((c) => c.id === overdue[0].customer) })} className="card block w-full p-4 text-left transition hover:border-accent">
             <p className="kicker !text-accent-ink">Account statement</p>
             <p className="mt-1 text-[14px] font-semibold">Send {refLabel('customers', overdue[0].customer)} every open invoice in one message</p>
-            <p className="mt-1 text-[12.5px] text-mute">Preview the WhatsApp statement before it goes.</p>
+            <p className="mt-1 text-[12.5px] text-mute">Preview the WhatsApp statement before it goes, or open the <Link to={`/m/payments/p/ledger?c=${overdue[0].customer}`} onClick={(e) => e.stopPropagation()} className="text-accent-ink hover:underline">full ledger</Link>.</p>
           </button>}
       </WorkArea>
     </div>

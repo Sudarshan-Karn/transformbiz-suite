@@ -149,25 +149,26 @@ export const invoices: Entity = {
     form: {
       title: (r) => `Record a payment for ${r.number}`, submit: 'Record payment',
       note: (r) => `Balance due ${money(r.balance)}. Enter a smaller amount for a part payment; the rest stays outstanding.`,
-      fields: [{ key: 'amount', label: 'Amount received (₹)', type: 'money' }, { key: 'date', label: 'Received on', type: 'date' }, { key: 'mode', label: 'Mode', type: 'select', options: MODES }, { key: 'reference', label: 'UTR / cheque no. / UPI ref', type: 'text', hint: 'Not needed for cash' }],
-      defaults: (r) => ({ amount: r.balance, date: todayISO(), mode: 'NEFT' }),
-      validate: (x, r) => !(+x.amount > 0) ? 'Enter the amount received.' : +x.amount > r.balance ? `That is more than the ${money(r.balance)} still due.` : !x.date ? 'Pick the date it was received.' : !x.mode ? 'Pick how it was paid.' : x.mode !== 'Cash' && !String(x.reference ?? '').trim() ? 'Add the UTR, cheque number or UPI reference.' : null,
+      fields: [{ key: 'amount', label: 'Amount received (₹)', type: 'money' }, { key: 'date', label: 'Received on', type: 'date' }, { key: 'mode', label: 'Mode', type: 'select', options: MODES }, { key: 'reference', label: 'UTR / cheque no. / UPI ref', type: 'text', hint: 'Not needed for cash' }, { key: 'tds', label: 'TDS deducted by the customer (₹)', type: 'money', hint: 'Leave 0 if they paid in full. TDS counts against the invoice but is not cash received.' }],
+      defaults: (r) => ({ amount: r.balance, date: todayISO(), mode: 'NEFT', tds: 0 }),
+      validate: (x, r) => !(+x.amount > 0) ? 'Enter the amount received.' : +x.amount + (+x.tds || 0) > r.balance + 0.5 ? `Amount plus TDS is more than the ${money(r.balance)} still due.` : !x.date ? 'Pick the date it was received.' : !x.mode ? 'Pick how it was paid.' : x.mode !== 'Cash' && !String(x.reference ?? '').trim() ? 'Add the UTR, cheque number or UPI reference.' : null,
     },
-    run: (r, ctx, x) => ctx.save('payments', { invoice: r.id, date: x.date, amount: +x.amount, mode: x.mode, reference: x.mode === 'Cash' ? '' : String(x.reference).trim() }),
+    run: (r, ctx, x) => ctx.save('payments', { invoice: r.id, date: x.date, amount: +x.amount, mode: x.mode, reference: x.mode === 'Cash' ? '' : String(x.reference).trim(), ...(+x.tds > 0 ? { tds: +x.tds, form16a: 'Pending' } : {}) }),
     // With Payments in the app, saving the receipt already updated this invoice; without it, add the amount here.
-    patch: (r, x) => { const paid = getEntity('payments') ? +r.paid || 0 : Math.min(r.total, (+r.paid || 0) + (+x.amount || 0)); return { paid, collectDays: paid >= r.total ? Math.max(1, daysBetween(r.date, x.date || todayISO())) : undefined } } }],
+    patch: (r, x) => { if (getEntity('payments')) return { paid: +r.paid || 0, adjusted: +r.adjusted || 0, collectDays: r.collectDays }; const paid = Math.min(r.total, (+r.paid || 0) + (+x.amount || 0)), adjusted = (+r.adjusted || 0) + (+x.tds || 0); return { paid, adjusted, collectDays: paid + adjusted >= r.total ? Math.max(1, daysBetween(r.date, x.date || todayISO())) : undefined } } }],
   fields: [
     f.code('number', 'Invoice #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Invoice date', { required: true }), f.date('dueDate', 'Due date', { required: true }),
     LINE_FIELDS.linesField,
     f.calc('amount', 'Taxable value', 'money', { hideInTable: true }), f.calc('cgst', 'CGST', 'money', { hideInTable: true }), f.calc('sgst', 'SGST', 'money', { hideInTable: true }), f.calc('igst', 'IGST', 'money', { hideInTable: true }),
-    f.hidden('gst', 'GST', 'money'), f.calc('total', 'Total', 'money'), f.calc('paid', 'Received', 'money'), f.calc('balance', 'Balance', 'money'),
+    f.hidden('gst', 'GST', 'money'), f.calc('total', 'Total', 'money'), f.calc('paid', 'Received', 'money'), f.calc('adjusted', 'TDS & credit notes', 'money', { hideInTable: true }), f.calc('balance', 'Balance', 'money'),
     f.calc('status', 'Status', 'select', { options: ['Sent', 'Partial', 'Overdue', 'Paid'], tabs: true }),
     f.calc('ageBucket', 'Ageing', 'select', { options: ['Current', '1-30', '31-60', '61-90', '90+', 'Paid'], hideInTable: true }), f.hidden('collectDays', 'Days to collect'),
   ],
   compute: (v) => {
-    const t = lineTotals(v), paid = Math.min(+v.paid || 0, t.total), balance = t.total - paid
+    // adjusted = TDS the customer deducted + credit notes; it settles the invoice without being cash received
+    const t = lineTotals(v), adjusted = Math.min(+v.adjusted || 0, t.total), paid = Math.min(+v.paid || 0, t.total - adjusted), balance = t.total - adjusted - paid
     const od = balance > 0 && v.dueDate ? daysBetween(v.dueDate, todayISO()) : 0
-    return { ...t, paid, balance, status: balance <= 0 ? 'Paid' : od > 0 ? 'Overdue' : paid > 0 ? 'Partial' : 'Sent', ageBucket: balance <= 0 ? 'Paid' : od <= 0 ? 'Current' : od <= 30 ? '1-30' : od <= 60 ? '31-60' : od <= 90 ? '61-90' : '90+' }
+    return { ...t, adjusted, paid, balance, status: balance <= 0 ? 'Paid' : od > 0 ? 'Overdue' : paid > 0 ? 'Partial' : 'Sent', ageBucket: balance <= 0 ? 'Paid' : od <= 0 ? 'Current' : od <= 30 ? '1-30' : od <= 60 ? '31-60' : od <= 90 ? '61-90' : '90+' }
   },
   stats: [
     { label: 'Invoices', agg: 'count' }, { label: 'Billed (incl. GST)', agg: 'sum', field: 'total', format: 'money' },
