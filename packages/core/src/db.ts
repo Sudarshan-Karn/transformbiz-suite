@@ -68,7 +68,12 @@ function seedAll() {
 }
 
 function persist() { try { localStorage.setItem(`tb:${NS}:${SEED_V}`, JSON.stringify(data)) } catch {} }
-function emit() { persist(); subs.forEach((f) => f()) }
+let VER = 0
+function emit() { VER++; persist(); subs.forEach((f) => f()) }
+/** Re-render when any record changes; for views that read many registers, like the alert bell. */
+export function useDataVersion(): number {
+  return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => VER)
+}
 
 export function initDB(ns: string, ents: Entity[]) {
   NS = ns; ENTS = ents

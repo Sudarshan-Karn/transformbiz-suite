@@ -57,3 +57,22 @@ or `var(--accent)`; never hard-code a module's hex in a component.
 A buyer should see, without scrolling at 1360x850: what needs attention today,
 the money or time at stake (one large figure), and the one next action as a
 primary button. Charts come from `viz.tsx` so they share colours and spacing.
+
+## Shared building blocks (`packages/core/src/blocks.tsx`, exported from `@tb/core`)
+- `MetricRow({ metrics })` / `MetricCard({ m })`: the key numbers on a module home.
+  A `Metric` has `label`, `value`, optional `sub`, `delta` (percent), `goodWhen`
+  ('up' or 'down'), `deltaLabel`, `spark` (numbers), `tone`, `icon`, and `to` (route).
+  Four or five cards per row.
+- `WorkArea({ children, aside })`: the working column with a 340px rail beside it
+  (stacks below 1280px). Put `AlertList` and `Timeline` panels in the rail.
+- Alerts: give a module `alerts: () => Alert[]` in its `ModuleDef` (read rows with
+  `getRows`). They show in the top-bar bell across the suite, most urgent first, with
+  "remind me tomorrow" and "done". Show the same list on the home with
+  `<Panel title="Alerts" pad={false}><AlertList alerts={mod.alerts!()} /></Panel>`.
+  An `Alert` has a stable `id`, `level` ('critical' | 'warn' | 'info'), `title`,
+  optional `detail`, `due` (ISO date) and `to` (route to fix it).
+- `Timeline({ items })`: events grouped Today / Yesterday / date. A `TimelineItem` has
+  `id`, `at` (ISO date or date-time), `title`, optional `detail`, `who`, `tone`, `to`.
+  Use `ascending` for upcoming items.
+- `useDataVersion()`: re-render when any record changes.
+- `createApp({ ..., home })`: optional landing page for the suite's `/` route.

@@ -136,6 +136,8 @@ export interface ModuleDef {
   dashboard?: Widget[]
   home?: () => ReactNode
   pages?: CustomPage[]
+  /** what needs attention now; shown in the top-bar bell and on the module home. Read rows with getRows. */
+  alerts?: () => import('./blocks').Alert[]
 }
 
 export interface User {

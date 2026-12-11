@@ -2,7 +2,8 @@ import { Component, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronDown, LogOut, Menu, Search, X, ArrowUpRight } from 'lucide-react'
 import type { Entity, ModuleDef, User } from './types'
-import { getRows, initDB, useRows } from './db'
+import { getRows, initDB, useRows, useDataVersion } from './db'
+import { AlertBell, type Alert } from './blocks'
 import { setRegistry, cell } from './registry'
 import { AuthProvider, ROLE_INFO, ROLES, permsFor, useAuth } from './auth'
 import { Login, Logo, BRAND_URL, themeStyle } from './Login'
@@ -133,6 +134,7 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
             )}
           </div>
           <div className="ml-auto flex items-center gap-3">
+            <SuiteBell mods={mods} />
             <div className="hidden items-center gap-2.5 md:flex">
               <span className="kicker">Viewing as</span>
               <div className="flex overflow-hidden rounded-md border border-line2 bg-surface" role="group" aria-label="Switch demo role">
@@ -160,6 +162,22 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
       </div>
     </div>
   )
+}
+
+/** Every module's alerts in one bell; recomputed whenever any record changes. */
+function SuiteBell({ mods }: { mods: ModuleDef[] }) {
+  const v = useDataVersion()
+  const alerts = useMemo(() => {
+    const out: Alert[] = []
+    for (const m of mods) {
+      if (!m.alerts) continue
+      try { for (const a of m.alerts()) out.push({ module: m.short, ...a }) } catch { /* one module's alert bug must not break the shell */ }
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mods, v])
+  if (!mods.some((m) => m.alerts)) return null
+  return <AlertBell alerts={alerts} />
 }
 
 function ModuleRoute({ mods, kind }: { mods: ModuleDef[]; kind: 'dash' | 'entity' | 'page' }) {
@@ -251,14 +269,14 @@ function Home({ mods }: { mods: ModuleDef[] }) {
   )
 }
 
-function Gate({ mods, suite }: { mods: ModuleDef[]; suite: boolean }) {
+function Gate({ mods, suite, home: CustomHome }: { mods: ModuleDef[]; suite: boolean; home?: () => ReactNode }) {
   const { user } = useAuth()
   const ents = useMemo(() => uniq(mods), [mods])
   if (!user) return <div style={themeStyle(suite ? '#b45309' : mods[0].accent)} className="h-full overflow-y-auto"><Login mod={mods[0]} suite={suite} /></div>
   return (
     <Shell mods={mods} suite={suite}>
       <Routes>
-        <Route path="/" element={suite ? <Home mods={mods} /> : <Navigate to={`/m/${mods[0].id}`} replace />} />
+        <Route path="/" element={suite ? (CustomHome ? <div className="fade-in"><CustomHome /></div> : <Home mods={mods} />) : <Navigate to={`/m/${mods[0].id}`} replace />} />
         <Route path="/m/:moduleId" element={<ModuleRoute mods={mods} kind="dash" />} />
         <Route path="/m/:moduleId/e/:key" element={<ModuleRoute mods={mods} kind="entity" />} />
         <Route path="/m/:moduleId/p/:key" element={<ModuleRoute mods={mods} kind="page" />} />
@@ -271,7 +289,8 @@ function Gate({ mods, suite }: { mods: ModuleDef[]; suite: boolean }) {
   )
 }
 
-export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: boolean }) {
+/** home: optional landing page for the suite's '/' route; the built-in command centre is the default. */
+export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: boolean; home?: () => ReactNode }) {
   const ents = uniq(opts.modules)
   setRegistry(ents)
   initDB(opts.ns, ents)
@@ -279,7 +298,7 @@ export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: bool
   return function App() {
     return (
       <BrowserRouter>
-        <Boundary><AuthProvider ns={opts.ns}><Gate mods={opts.modules} suite={suite} /></AuthProvider></Boundary>
+        <Boundary><AuthProvider ns={opts.ns}><Gate mods={opts.modules} suite={suite} home={opts.home} /></AuthProvider></Boundary>
       </BrowserRouter>
     )
   }
