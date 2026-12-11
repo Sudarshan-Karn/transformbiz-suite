@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   useRows, getEntity, save, useAuth, permsFor, Link, Badge, Panel, PageHeader, Modal, Button, C,
-  MetricRow, WorkArea, Timeline, waLink, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel,
+  MetricRow, WorkArea, Timeline, waLink, mailLink, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel,
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
 import { payProfile, health, reminderText, statementText } from './collect'
@@ -31,13 +31,14 @@ export function Customer360() {
   const customers = useRows('customers'), invoices = useRows('invoices'), leads = useRows('leads')
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState('')
+  const [band, setBand] = useState<'All' | 'At risk' | 'Watch' | 'Healthy'>('All')
   const scored = useMemo(() => customers.map((c) => {
     const p = payProfile(c.id, invoices), deals = leads.filter((l) => l.customer === c.id && OPEN(l)).length
     return { c, p, h: health(p, +c.creditLimit || 0, deals) }
   }).sort((a, b) => a.h.score - b.h.score || b.p.outstanding - a.p.outstanding), [customers, invoices, leads])
   const sel = params.get('c') ?? scored[0]?.c.id
   const pick = (id: string) => setParams({ c: id }, { replace: true })
-  const shown = scored.filter(({ c }) => !q || `${c.name} ${c.city} ${c.contact}`.toLowerCase().includes(q.toLowerCase()))
+  const shown = scored.filter(({ c, h }) => (band === 'All' || h.label === band) && (!q || `${c.name} ${c.city} ${c.contact} ${c.phone ?? ''} ${c.gstin ?? ''}`.toLowerCase().includes(q.toLowerCase())))
   const cur = scored.find((s) => s.c.id === sel)
   const atRisk = scored.filter((s) => s.h.label === 'At risk')
   return (
@@ -46,7 +47,11 @@ export function Customer360() {
         subtitle={`One page per customer: what they buy, what they owe, how they pay and what was said. ${atRisk.length ? `${plural(atRisk.length, 'customer')} need attention, worst first.` : 'All customers look healthy.'}`} />
       <div className="grid items-start gap-5 2xl:grid-cols-[280px_minmax(0,1fr)]">
         <aside className="card overflow-hidden">
-          <div className="border-b border-line p-3"><input className="input" placeholder="Find a customer…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a customer" /></div>
+          <div className="border-b border-line p-3"><input className="input" placeholder="Find a customer…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a customer" />
+            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter by health">
+              {(['All', 'At risk', 'Watch', 'Healthy'] as const).map((b) => { const n = b === 'All' ? scored.length : scored.filter((s) => s.h.label === b).length; return (
+                <button key={b} onClick={() => setBand(b)} aria-pressed={band === b} className={`rounded-full border px-2.5 py-0.5 text-[12px] font-medium transition ${band === b ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line2 text-mute hover:text-ink'}`}>{b} <span className="mono text-faint">{n}</span></button>) })}
+            </div></div>
           <select className="input m-3 !w-[calc(100%-24px)] 2xl:hidden" value={sel} onChange={(e) => pick(e.target.value)} aria-label="Customer">
             {shown.map(({ c, h }) => <option key={c.id} value={c.id}>{c.name} · {h.label}</option>)}
           </select>
@@ -59,7 +64,7 @@ export function Customer360() {
                 </button>
               </li>
             ))}
-            {shown.length === 0 && <li className="p-6 text-center text-[13px] text-mute">No customer matches “{q}”.</li>}
+            {shown.length === 0 && <li className="p-6 text-center text-[13px] text-mute">{q ? `No customer matches “${q}”.` : 'No customers in this group.'}</li>}
           </ul>
         </aside>
         {cur ? <Profile key={cur.c.id} c={cur.c} /> : <div className="card p-10 text-center text-mute">Pick a customer.</div>}
@@ -85,14 +90,14 @@ function Profile({ c }: { c: R }) {
 
   const [modal, setModal] = useState<null | { kind: 'remind' | 'statement'; title: string; body: string; inv?: R }>(null)
   const [dealOpen, setDealOpen] = useState(false); const [dealValue, setDealValue] = useState('')
-  const [act, setAct] = useState({ type: 'Call', note: '' })
+  const [act, setAct] = useState({ type: 'Call', note: '', next: '' })
 
   // The one thing most worth doing for this customer today.
   const next: { title: string; why: string; button?: { label: string; go: () => void } } = overdue.length
     ? { title: `Chase ${money(sum(overdue, 'balance'))} overdue`, why: `${overdue[0].number} is ${daysBetween(overdue[0].dueDate, todayISO())} days past due.${p.late != null ? ` They usually pay ${p.late > 0 ? `${p.late} days late` : 'on time'}.` : ''}`,
         button: can('reminders') ? { label: 'Preview reminder', go: () => { const i = overdue[0], d = daysBetween(i.dueDate, todayISO()), tone = d > 45 ? 'Final notice' : d > 20 ? 'Firm' : 'Gentle'; setModal({ kind: 'remind', title: `WhatsApp reminder to ${c.name}`, body: reminderText(i, 'WhatsApp', tone), inv: { ...i, tone } }) } } : undefined }
     : staleQuote
-    ? { title: `Follow up quote ${staleQuote.number}`, why: `${moneyCompact(staleQuote.total)} quoted ${daysBetween(staleQuote.date, todayISO())} days ago with no answer yet.`, button: can('activities') ? { label: 'Log a follow-up call', go: () => setAct({ type: 'Call', note: `Followed up on ${staleQuote.number}` }) } : undefined }
+    ? { title: `Follow up quote ${staleQuote.number}`, why: `${moneyCompact(staleQuote.total)} quoted ${daysBetween(staleQuote.date, todayISO())} days ago with no answer yet.`, button: can('activities') ? { label: 'Log a follow-up call', go: () => setAct({ type: 'Call', note: `Followed up on ${staleQuote.number}`, next: '' }) } : undefined }
     : p.quietDays != null && p.quietDays > 45 && open.length === 0
     ? { title: 'Win them back', why: `No order in ${p.quietDays} days and no open deal.`, button: can('leads') ? { label: 'Start a deal', go: () => setDealOpen(true) } : undefined }
     : open.length
@@ -114,7 +119,8 @@ function Profile({ c }: { c: R }) {
   const logAct = () => {
     if (!act.note.trim()) return
     run('activities', { date: todayISO(), customer: c.id, type: act.type, note: act.note.trim(), by: user?.name }, `${act.type} logged for ${c.name}`)
-    setAct({ type: act.type, note: '' })
+    if (act.next && open[0] && can('followUps')) run('followUps', { title: `Next step with ${c.name}`, lead: open[0].id, type: 'Call', dueDate: act.next, assignee: open[0].owner, status: 'Open' }, `Logged, and next step booked for ${fmtDate(act.next)}`)
+    setAct({ type: act.type, note: '', next: '' })
   }
   const send = () => {
     if (!modal) return
@@ -152,6 +158,11 @@ function Profile({ c }: { c: R }) {
             <h2 className="display mt-1 text-[28px] font-semibold leading-tight">{c.name}</h2>
             <p className="mt-1 text-[13px] text-mute">{[c.contact, c.phone, c.email].filter(Boolean).join(' · ')}</p>
             {c.gstin && <p className="mono mt-0.5 text-[12px] text-faint">GSTIN {c.gstin}</p>}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {c.phone && <a className="btn btn-ghost !py-1.5" href={`tel:${String(c.phone).replace(/[^\d+]/g, '')}`}>Call</a>}
+              {c.phone && <a className="btn btn-ghost !py-1.5" href={waLink(c.phone, `Hi ${c.contact || c.name},`)} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
+              {c.email && <a className="btn btn-ghost !py-1.5" href={mailLink(c.email, '', `Hi ${c.contact || c.name},\n\n`)}>Email</a>}
+            </div>
           </div>
           <div className="flex items-center gap-4">
             <div className="text-right">
@@ -192,6 +203,7 @@ function Profile({ c }: { c: R }) {
           <form onSubmit={(e) => { e.preventDefault(); logAct() }} className="flex flex-wrap gap-2 border-b border-line p-3">
             <select className="input !w-auto" value={act.type} onChange={(e) => setAct({ ...act, type: e.target.value })} aria-label="Activity type">{['Call', 'Meeting', 'WhatsApp', 'Email', 'Visit', 'Note'].map((t) => <option key={t}>{t}</option>)}</select>
             <input className="input min-w-[160px] flex-1" placeholder={`What happened with ${c.contact || c.name}?`} value={act.note} onChange={(e) => setAct({ ...act, note: e.target.value })} aria-label="What happened" />
+            {open[0] && can('followUps') && <label className="flex items-center gap-1.5 text-[12px] text-mute">Next step<input type="date" className="input !w-auto !py-1" min={todayISO()} value={act.next} onChange={(e) => setAct({ ...act, next: e.target.value })} aria-label="Next step date" /></label>}
             <Button variant="primary" type="submit" disabled={!act.note.trim()}>Log</Button>
           </form>
         )}

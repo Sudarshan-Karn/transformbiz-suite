@@ -1,6 +1,6 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { useRows, useAuth, Link, Panel, Brief, Hl, C, moneyCompact, todayISO, MetricRow, WorkArea, AlertList, Timeline } from '@tb/core'
+import { useRows, useAuth, getEntity, permsFor, save, Link, Panel, Brief, Hl, C, moneyCompact, todayISO, daysBetween, fmtDate, MetricRow, WorkArea, AlertList, Timeline } from '@tb/core'
 import type { Alert, TimelineItem } from '@tb/core'
 import { ALL_MODULES } from './index'
 import { payProfile, health } from './collect'
@@ -17,6 +17,8 @@ export function CrmHome() {
   const approvals = useRows('approvals'), invoices = useRows('invoices'), products = useRows('products'), leaves = useRows('leaves')
   const kpis = useRows('kpis'), follow = useRows('followUps'), pos = useRows('purchaseOrders'), runs = useRows('runs'), fil = useRows('statutory')
   const customers = useRows('customers'), leads = useRows('leads'), payments = useRows('payments'), log = useRows('_activity')
+  const quotes = useRows('quotations'), reminders = useRows('reminders')
+  const [flash, setFlash] = useState('')
   const today = todayISO()
   const pend = approvals.filter((r) => r.status === 'Pending'), over = invoices.filter((r) => r.status === 'Overdue')
   const owing = invoices.filter((r) => +r.balance > 0), reorder = products.filter((r) => r.status && r.status !== 'In Stock')
@@ -51,10 +53,27 @@ export function CrmHome() {
     ...log.slice(0, 40).map((a, k) => ({ id: `log-${k}-${a.at}`, at: String(a.at), title: <>{a.user} {a.action} {String(a.entity).toLowerCase()} {a.label}</>, tone: a.action === 'deleted' ? 'red' as const : a.action === 'approved' ? 'green' as const : undefined })),
     ...payments.filter((p) => p.date <= today).map((p) => ({ id: `pay-${p.id}`, at: p.date, title: <>{custName(p.invoice) ?? 'A customer'} paid {moneyCompact(+p.amount)}</>, detail: p.mode, tone: 'green' as const, to: '/m/payments' })),
   ]
+  // Your day: the calls, promises and quotes that land today, overdue first.
+  const tmr = new Date(); tmr.setDate(tmr.getDate() + 1); const tomorrow = tmr.toISOString().slice(0, 10)
+  const c360 = (id?: string) => (id ? `/m/sales/p/customer-360?c=${id}` : '/m/sales/p/customer-360')
+  const leadOf = (id: string) => leads.find((l) => l.id === id)
+  const canDone = (() => { const e = getEntity('followUps'); return !!e && !!user && permsFor(e, user.role).includes('edit') })()
+  type Day = { id: string; when: string; kind: string; title: string; sub: string; to: string; done?: () => void; late: boolean }
+  const day: Day[] = [
+    ...follow.filter((x) => x.status !== 'Done' && x.dueDate <= today).map((x) => { const l = leadOf(x.lead), late = x.dueDate < today; return {
+      id: `f-${x.id}`, when: x.dueDate, kind: x.type || 'Call', title: x.title, sub: `${l?.name ?? 'Lead'}${late ? ` · ${daysBetween(x.dueDate, today)}d late` : ' · today'}`, to: l?.customer ? c360(l.customer) : '/m/sales/e/followUps', late,
+      done: canDone ? () => { save(getEntity('followUps')!, { ...x, status: 'Done' }, user!.name); setFlash(`Done: ${x.title}`); setTimeout(() => setFlash(''), 2000) } : undefined } }),
+    ...reminders.filter((r) => r.promisedOn && r.promisedOn <= today).flatMap((r) => { const i = invoices.find((v) => v.id === r.invoice); if (!i || +i.balance <= 0) return []; const late = r.promisedOn < today; return [{
+      id: `p-${r.id}`, when: r.promisedOn, kind: 'Payment', title: `${customers.find((c) => c.id === i.customer)?.name ?? 'Customer'} promised ${moneyCompact(+r.promisedAmount || +i.balance)}`, sub: late ? `Promised for ${fmtDate(r.promisedOn)}, not paid` : 'Due in today', to: c360(i.customer), late }] }),
+    ...quotes.filter((x) => x.status === 'Sent' && x.validUntil && x.validUntil >= today && x.validUntil <= tomorrow).map((x) => ({
+      id: `q-${x.id}`, when: x.validUntil, kind: 'Quote', title: `Quote ${x.number} expires ${x.validUntil === today ? 'today' : 'tomorrow'}`, sub: `${customers.find((c) => c.id === x.customer)?.name ?? ''} · ${moneyCompact(+x.total)}`, to: c360(x.customer), late: false })),
+  ].sort((a, b) => Number(b.late) - Number(a.late) || a.when.localeCompare(b.when))
+  const [allDay, setAllDay] = useState(false)
   const first = user!.name.split(' ')[0]
 
   return (
     <div className="fade-in">
+      {flash && <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{flash}</div>}
       <Brief kicker={`Command centre · ${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}`}>
         {first}, <Hl>{plural(pend.length, 'approval')}</Hl> {pend.length === 1 ? 'is' : 'are'} waiting on you and customers owe <Hl tone="bad">{moneyCompact(sum(over, 'balance'))}</Hl> past due.{' '}
         {risky.length ? <><Hl tone="warn">{plural(risky.length, 'customer')}</Hl> need{risky.length === 1 ? 's' : ''} attention.</> : 'Every customer is in good standing.'}
@@ -71,7 +90,21 @@ export function CrmHome() {
           <Panel title="Alerts" kicker="Every module" pad={false}><AlertList alerts={alerts} limit={6} showModule /></Panel>
           <Panel title="What happened lately" kicker="Your team's changes and payments" pad={false} action={<Link to="/activity" className="text-accent-ink hover:underline">Full log →</Link>}><Timeline items={events} limit={10} /></Panel>
         </>}>
-          <Panel title="Needs a human today" kicker="Across all modules" pad={false}>
+          <Panel title="Your day" kicker={day.length ? `${day.length} to do · ${day.filter((d) => d.late).length} overdue` : 'Nothing due'} pad={false} action={<Link to="/m/sales/e/followUps" className="text-accent-ink hover:underline">All follow-ups →</Link>}>
+            {day.length === 0 ? <p className="py-6 text-center text-[13.5px] text-mute">No calls, promises or expiring quotes today.</p> : (
+              <ul className="divide-y divide-line">
+                {(allDay ? day : day.slice(0, 6)).map((d) => (
+                  <li key={d.id} className="flex items-center gap-3 px-5 py-3">
+                    <span className="w-[68px] shrink-0 text-[11.5px] font-semibold uppercase tracking-wide" style={{ color: d.late ? C.bad : C.info }}>{d.kind}</span>
+                    <Link to={d.to} className="min-w-0 flex-1 hover:text-accent-ink"><p className="truncate text-[14px] font-medium">{d.title}</p><p className="truncate text-[12.5px] text-mute">{d.sub}</p></Link>
+                    {d.done && <button onClick={d.done} className="rounded-md border border-line2 bg-surface px-2.5 py-1 text-[12.5px] font-medium transition hover:border-accent hover:text-accent-ink">Done</button>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {day.length > 6 && <button onClick={() => setAllDay(!allDay)} className="w-full border-t border-line px-5 py-2.5 text-left text-[12.5px] font-semibold text-accent-ink hover:bg-paper">{allDay ? 'Show fewer' : `Show all ${day.length}`}</button>}
+          </Panel>
+          <Panel title="Waiting across the business" kicker="Every module" pad={false}>
             <ul className="divide-y divide-line">
               {todo.map((it) => { const m = ALL_MODULES.find((x) => x.id === it.m); return m ? (
                 <li key={it.m}><Link to={it.to} className="group flex items-center gap-4 px-5 py-3.5 transition hover:bg-paper/70">
