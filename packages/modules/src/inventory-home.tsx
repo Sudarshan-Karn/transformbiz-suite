@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useRows, refLabel, Panel, Brief, Hl, Bullet, SegBar, BarRows, Badge, Modal, Button, C, money, moneyCompact, fmtDate, daysBetween, todayISO, WorkArea, useDataVersion, type TimelineItem } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, useHashScroll, sum, by, plural, type R } from './desk'
 import { addDays } from './procurement'
-import { paceMap, openPOFor, inventoryAlerts } from './inventory'
+import { paceMap, openPOFor, inventoryAlerts, locationStock, LOC } from './inventory'
 
 const OPEN = ['Draft', 'Approved', 'Ordered']
 const ago = (d: string) => daysBetween(d, todayISO())
@@ -17,7 +18,10 @@ function usePace() {
 const suggestQty = (p: R) => Math.max(+p.reorderLevel || 1, Math.round((+p.reorderLevel || 1) * 2.5 - (+p.stock || 0)))
 
 export function InventoryHome() {
-  const ps = useRows('products'), sl = useRows('stockLevels'), mv = useRows('stockMovements'), pos = useRows('purchaseOrders'), vs = useRows('vendors')
+  const ps = useRows('products'), sl = useRows('stockLevels'), mv = useRows('stockMovements'), pos = useRows('purchaseOrders'), vs = useRows('vendors'), trf = useRows('transfers')
+  const go = useNavigate()
+  const where = useMemo(() => locationStock(ps, trf), [ps, trf])
+  const [shift, setShift] = useState<{ p: R; from: string; to: string; qty: number } | null>(null)
   const { can, put, say, toast, user } = useDesk()
   const pace = usePace()
   const [ask, setAsk] = useState<{ p: R; qty: number; supplier: string } | null>(null)
@@ -57,18 +61,38 @@ export function InventoryHome() {
     if (next) setHit(next)
     say(`${type === 'Inbound' ? 'Received' : 'Issued'} ${q} × ${cur.name}. Stock now ${(+cur.stock || 0) + (type === 'Inbound' ? q : -q)}.`)
   }
+  const onHand = (pid: string, loc: string) => where.get(pid)?.at[loc] ?? 0
+  const startShift = (p: R) => { const from = LOC.reduce((a, l) => (onHand(p.id, l) > onHand(p.id, a) ? l : a), p.location || LOC[0]); setShift({ p, from, to: LOC.find((l) => l !== from)!, qty: 1 }) }
+  const shiftErr = !shift ? null : shift.from === shift.to ? 'Pick two different locations.' : !(shift.qty > 0) ? 'Enter how many units to move.' : shift.qty > onHand(shift.p.id, shift.from) ? `Only ${onHand(shift.p.id, shift.from)} on hand at ${shift.from}.` : null
+  const saveShift = (now: boolean) => {
+    if (!shift || shiftErr) return
+    const t = put('transfers', { date: todayISO(), product: shift.p.id, from: shift.from, to: shift.to, qty: Math.round(shift.qty), status: now ? 'In transit' : 'Draft', dispatched: now ? todayISO() : '', by: user?.name }, now ? 'dispatched' : 'raised')
+    if (now && t) put('stockMovements', { date: todayISO(), product: shift.p.id, type: 'Transfer', qty: Math.round(shift.qty), location: shift.from, reference: `${t.code} out to ${shift.to}`, by: user?.name })
+    setShift(null); say(now ? `${t?.code ?? 'Transfer'} is on its way to ${shift.to}` : `${t?.code ?? 'Transfer'} saved. Dispatch it from Transfer Orders when it leaves.`)
+  }
+  const receive = (t: R) => {
+    put('transfers', { ...t, status: 'Received', received: todayISO() }, 'received')
+    put('stockMovements', { date: todayISO(), product: t.product, type: 'Transfer', qty: +t.qty, location: t.to, reference: `${t.code} in from ${t.from}`, by: user?.name })
+    say(`${t.code} received at ${t.to}`)
+  }
+  const moving = by(trf.filter((t) => t.status === 'In transit' || t.status === 'Draft'), (t) => (t.status === 'In transit' ? 0 : 1))
+  const transitValue = sum([...where.entries()].map(([pid, s]) => ({ v: s.transit * costOf(pid) })), 'v')
   const liveHit = hit ? ps.find((p) => p.id === hit.id) ?? hit : null
 
   const alerts = inventoryAlerts()
 
   const events: TimelineItem[] = [
     ...mv.filter((m) => ago(m.date) <= 21).map((m): TimelineItem => ({ id: m.id, at: m.date, title: `${m.type === 'Inbound' ? 'Received' : m.type === 'Outbound' ? 'Issued' : m.type === 'Transfer' ? 'Moved' : 'Adjusted'} ${m.qty} × ${refLabel('products', m.product)}`, detail: `${m.location} · ${m.reference}`, who: m.by, tone: m.type === 'Inbound' ? 'green' : m.type === 'Outbound' ? 'blue' : 'slate' })),
+    ...trf.filter((t) => t.status === 'Draft').map((t): TimelineItem => ({ id: t.id, at: t.date, title: `${t.code} waiting to go: ${t.qty} × ${refLabel('products', t.product)}`, detail: `${t.from} to ${t.to}`, who: t.by, tone: 'amber', to: '/m/inventory/e/transfers' })),
     ...pos.filter((o) => o.product && OPEN.includes(o.status)).map((o): TimelineItem => ({ id: o.id, at: o.date, title: `${o.number} raised for ${refLabel('products', o.product)}`, detail: `${refLabel('vendors', o.supplier)} · ${o.status}`, tone: 'amber' })),
   ]
 
   return (
     <Page title="Stock room" kicker="Inventory Management System" toast={toast}
-      actions={noPO.length && can('purchaseOrders', 'create') ? <Button variant="primary" icon="cart" onClick={() => setAskAll(true)}>Raise POs for {plural(noPO.length, 'low item')}</Button> : undefined}>
+      actions={<>
+        <Button icon="list" onClick={() => go('/m/inventory/p/labels')}>Print labels</Button>
+        {noPO.length && can('purchaseOrders', 'create') ? <Button variant="primary" icon="cart" onClick={() => setAskAll(true)}>Raise POs for {plural(noPO.length, 'low item')}</Button> : null}
+      </>}>
       <Brief kicker="On the shelves">
         <Hl tone={need.length ? 'warn' : 'good'}>{plural(need.length, 'item')}</Hl> {need.length === 1 ? 'needs' : 'need'} reordering{out.length ? <>, <Hl tone="bad">{out.length} out of stock</Hl></> : null}.{' '}
         <Hl>{moneyCompact(slowValue)}</Hl> is stuck in stock that hasn’t sold in 90 days.
@@ -84,13 +108,13 @@ export function InventoryHome() {
         ]} />
 
       <WorkArea aside={<Rail alerts={alerts} timeline={events} title="Stock timeline">
-          <Panel title="Where your stock money sits" kicker="Stock value by health">
+          <Panel title="Where your stock money sits" kicker="Stock value by health and place" action={more('/m/inventory/e/transfers', 'Transfers →')}>
             <SegBar height={22} format={moneyCompact} parts={[
               { label: 'Selling well', value: sum(ps.filter((p) => p.status === 'In Stock' && !slow.includes(p)), 'stockValue'), color: C.good },
               { label: 'Below reorder', value: sum(ps.filter((p) => p.status !== 'In Stock' && !slow.includes(p)), 'stockValue'), color: C.warn },
               { label: 'Unsold 90 days', value: slowValue, color: C.bad },
             ]} />
-            <div className="mt-5"><BarRows format={moneyCompact} rows={['Mumbai WH', 'Delhi WH', 'Pune Plant'].map((l) => ({ label: l, value: sum(ps.filter((p) => p.location === l), 'stockValue') }))} /></div>
+            <div className="mt-5"><BarRows format={moneyCompact} rows={[...LOC.map((l) => ({ label: l, value: ps.reduce((a, p) => a + Math.max(0, onHand(p.id, l)) * (+p.cost || 0), 0) })), ...(transitValue ? [{ label: 'On the road', value: transitValue }] : [])]} /></div>
           </Panel>
       </Rail>}>
           <section className="card p-4">
@@ -107,6 +131,14 @@ export function InventoryHome() {
                   <input type="number" min={1} aria-label="Quantity" className="input w-20 py-1" value={moveQty} onChange={(e) => setMoveQty(+e.target.value)} />
                   <Mini onClick={() => move('Inbound')}>Stock in</Mini><Mini onClick={() => move('Outbound')}>Stock out</Mini>
                 </div>}
+                <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2 text-[12px] text-mute">
+                  {LOC.map((l) => <span key={l}>{l} <b className="mono text-ink">{Math.max(0, onHand(liveHit.id, l))}</b></span>)}
+                  {(where.get(liveHit.id)?.transit ?? 0) > 0 && <span>on the road <b className="mono text-ink">{where.get(liveHit.id)!.transit}</b></span>}
+                  <span className="ml-auto flex gap-3">
+                    {can('transfers', 'create') && <button className="text-accent-ink hover:underline" onClick={() => startShift(liveHit)}>Move to another site</button>}
+                    <Link className="text-accent-ink hover:underline" to={`/m/inventory/p/labels?sku=${encodeURIComponent(liveHit.sku)}`}>Print label</Link>
+                  </span>
+                </div>
               </div>
             ) : <p className="mt-2 text-[12px] text-faint">Any USB or Bluetooth barcode scanner types the code into this box. Stock in and out are logged with your name.</p>}
           </section>
@@ -125,6 +157,18 @@ export function InventoryHome() {
               </ul>
             )}
           </Panel></div>
+
+          {moving.length > 0 && <Panel title="Stock on the move" kicker="Between your sites" action={more('/m/inventory/e/transfers', 'All transfers →')} pad={false}>
+            <ul className="px-5">
+              {moving.slice(0, 5).map((t, i, a) => { const late = t.status === 'In transit' && t.dispatched && ago(t.dispatched) > 5; return (
+                <Li key={t.id} last={i === a.length - 1}>
+                  <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{t.qty} × {refLabel('products', t.product)}</p><p className="text-[12px] text-faint">{t.code} · {t.from} → {t.to}</p></div>
+                  <div className="w-[120px] text-right"><Badge value={t.status} /><p className="mt-0.5 text-[11.5px]" style={late ? { color: C.bad } : undefined}>{t.status === 'In transit' ? `${ago(t.dispatched || t.date)} days on the road` : `raised ${fmtDate(t.date)}`}</p></div>
+                  <div className="w-[84px] text-right">{t.status === 'In transit' && can('transfers', 'edit') ? <Mini onClick={() => receive(t)}>Receive</Mini> : t.status === 'Draft' ? more('/m/inventory/e/transfers', 'Dispatch') : null}</div>
+                </Li>
+              ) })}
+            </ul>
+          </Panel>}
 
           <Panel title="Batches to watch" kicker="Sell or move these first" action={more('/m/inventory/e/stockLevels', 'All batches →')} pad={false}>
             {expiring.length === 0 ? <Nothing>No batches near expiry.</Nothing> : (
@@ -160,6 +204,17 @@ export function InventoryHome() {
           <div><label className="mb-1 block text-[12.5px] font-semibold">Quantity ({ask.p.unit})</label><input type="number" min={1} className="input" value={ask.qty} onChange={(e) => setAsk({ ...ask, qty: +e.target.value })} /></div>
           <div><label className="mb-1 block text-[12.5px] font-semibold">Supplier</label><select className="input" value={ask.supplier} onChange={(e) => setAsk({ ...ask, supplier: e.target.value })}>{by(vs, (v) => -v.score).map((v) => <option key={v.id} value={v.id}>{v.name} · score {Math.round(v.score)}{v.category === ask.p.category ? ' · same category' : ''}</option>)}</select></div>
           <p className="text-[13px]">Estimated value <b className="mono">{money(ask.qty * (+ask.p.cost || 0))}</b> at the last cost of {money(ask.p.cost)}. It goes to the buying desk as a draft for approval.</p>
+        </div>}
+      </Modal>
+      <Modal open={!!shift} onClose={() => setShift(null)} title={shift ? `Move ${shift.p.name}` : ''}
+        footer={<><Button onClick={() => setShift(null)}>Cancel</Button><Button disabled={!!shiftErr} onClick={() => saveShift(false)}>Save for later</Button><Button variant="primary" disabled={!!shiftErr} onClick={() => saveShift(true)}>Dispatch now</Button></>}>
+        {shift && <div className="space-y-3 text-ink">
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className="mb-1 block text-[12.5px] font-semibold">From</label><select className="input" value={shift.from} onChange={(e) => setShift({ ...shift, from: e.target.value })}>{LOC.map((l) => <option key={l} value={l}>{l} · {Math.max(0, onHand(shift.p.id, l))} on hand</option>)}</select></div>
+            <div><label className="mb-1 block text-[12.5px] font-semibold">To</label><select className="input" value={shift.to} onChange={(e) => setShift({ ...shift, to: e.target.value })}>{LOC.map((l) => <option key={l} value={l}>{l}</option>)}</select></div>
+          </div>
+          <div><label className="mb-1 block text-[12.5px] font-semibold">Quantity ({shift.p.unit})</label><input type="number" min={1} className="input" value={shift.qty} onChange={(e) => setShift({ ...shift, qty: +e.target.value })} /></div>
+          {shiftErr ? <p className="text-[13px]" style={{ color: C.bad }}>{shiftErr}</p> : <p className="text-[13px] text-mute">Dispatch now takes the units off {shift.from} straight away. They count at {shift.to} once someone there marks them received.</p>}
         </div>}
       </Modal>
       <Modal open={askAll} onClose={() => setAskAll(false)} title={`Raise ${plural(noPO.length, 'draft PO')}?`}

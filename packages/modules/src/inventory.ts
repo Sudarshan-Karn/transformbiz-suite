@@ -1,10 +1,12 @@
+import { createElement } from 'react'
 import type { Entity, ModuleDef, Row, Alert } from '@tb/core'
-import { daysBetween, todayISO, getRows, fmtDate, moneyCompact } from '@tb/core'
+import { daysBetween, todayISO, getRows, fmtDate, moneyCompact, refLabel } from '@tb/core'
+import { LabelsPage } from './inventory-labels'
 import { f, N, id, A } from './h'
 import { products, vendors, CATALOG, PERISHABLE } from './common'
 import { purchaseOrders } from './procurement'
 
-const LOC = ['Mumbai WH', 'Delhi WH', 'Pune Plant']
+export const LOC = ['Mumbai WH', 'Delhi WH', 'Pune Plant']
 /** Catalogue items that have not sold in months in the sample data, so slow stock shows up. */
 const SLOW = new Set([3, 9, 11, 15])
 const stockLevels: Entity = {
@@ -36,6 +38,60 @@ const movements: Entity = {
   }),
 }
 
+export type LocStock = { at: Record<string, number>; transit: number }
+/** Where each item's units sit. Its primary location holds what hasn't been moved; a received transfer adds to the other end; units in transit sit nowhere yet. */
+export function locationStock(ps: Row[], trf: Row[]) {
+  const m = new Map<string, LocStock>()
+  for (const p of ps) { const at: Record<string, number> = Object.fromEntries(LOC.map((l) => [l, 0])); at[p.location || LOC[0]] = +p.stock || 0; m.set(p.id, { at, transit: 0 }) }
+  for (const t of trf) {
+    const s = m.get(t.product), q = +t.qty || 0
+    if (!s || (t.status !== 'In transit' && t.status !== 'Received')) continue
+    s.at[t.from] = (s.at[t.from] ?? 0) - q
+    if (t.status === 'In transit') s.transit += q
+    else s.at[t.to] = (s.at[t.to] ?? 0) + q
+  }
+  return m
+}
+/** Units of an item on hand at one location right now. */
+const onHand = (product: string, loc: string) => locationStock(getRows('products'), getRows('transfers')).get(product)?.at[loc] ?? 0
+
+const transfers: Entity = {
+  key: 'transfers', label: 'Transfer', plural: 'Transfer Orders', icon: 'truck', description: 'Move stock between locations: raise, dispatch, track in transit and receive.',
+  titleField: 'code', subtitleField: 'product', autoCode: { field: 'code', prefix: 'TRF-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
+  fields: [
+    f.code('code', 'Transfer #'), f.date('date', 'Raised on', { required: true }), f.ref('product', 'Product', 'products', { required: true }),
+    f.sel('from', 'From', LOC, { required: true, filter: true }), f.sel('to', 'To', LOC, { required: true, filter: true }), f.num('qty', 'Quantity', { required: true }),
+    f.sel('status', 'Status', ['Draft', 'In transit', 'Received', 'Cancelled'], { tabs: true, hideInForm: true }),
+    f.date('dispatched', 'Dispatched', { hideInForm: true, hideInTable: true }), f.date('received', 'Received', { hideInForm: true }),
+    f.text('by', 'Raised by', { hideInTable: true }), f.area('note', 'Note'),
+  ],
+  compute: (t) => ({ status: t.status || 'Draft' }),
+  stats: [{ label: 'In transit', agg: 'count', where: (r) => r.status === 'In transit' }, { label: 'Waiting to go', agg: 'count', where: (r) => r.status === 'Draft' }, { label: 'Received', agg: 'count', where: (r) => r.status === 'Received' }],
+  actions: [
+    { label: 'Dispatch', icon: 'truck', tone: 'blue', verb: 'dispatched', toast: 'Dispatched. The units now show as in transit.', when: (r) => r.status === 'Draft',
+      form: {
+        title: (r) => `Dispatch ${r.code} to ${r.to}`, submit: 'Dispatch',
+        note: (r) => `${onHand(r.product, r.from)} ${refLabel('products', r.product)} on hand at ${r.from}. The units leave ${r.from} now and reach ${r.to} when someone there marks them received.`,
+        fields: [{ key: 'qty', label: 'Quantity going', type: 'number' }, { key: 'date', label: 'Dispatched on', type: 'date' }],
+        defaults: (r) => ({ qty: r.qty, date: todayISO() }),
+        validate: (x, r) => r.from === r.to ? 'From and To are the same place. Edit the transfer first.' : !(+x.qty > 0) ? 'Enter how many units are going.' : +x.qty > onHand(r.product, r.from) ? `Only ${onHand(r.product, r.from)} on hand at ${r.from}.` : null,
+      },
+      run: (r, ctx, x) => ctx.save('stockMovements', { date: x.date || todayISO(), product: r.product, type: 'Transfer', qty: +x.qty, location: r.from, reference: `${r.code} out to ${r.to}` }),
+      patch: (_r, x) => ({ status: 'In transit', qty: +x.qty, dispatched: x.date || todayISO() }) },
+    { label: 'Receive', icon: 'check', tone: 'green', verb: 'received', toast: 'Received. Stock at the destination is updated.', when: (r) => r.status === 'In transit',
+      form: { title: (r) => `Receive ${r.code} at ${r.to}`, submit: 'Mark received', note: (r) => `${r.qty} ${refLabel('products', r.product)} sent from ${r.from}${r.dispatched ? ` on ${fmtDate(r.dispatched)}` : ''}.`, fields: [{ key: 'date', label: 'Received on', type: 'date' }], defaults: () => ({ date: todayISO() }) },
+      run: (r, ctx, x) => ctx.save('stockMovements', { date: x.date || todayISO(), product: r.product, type: 'Transfer', qty: +r.qty, location: r.to, reference: `${r.code} in from ${r.from}` }),
+      patch: (_r, x) => ({ status: 'Received', received: x.date || todayISO() }) },
+    { label: 'Cancel', tone: 'red', verb: 'cancelled', toast: 'Transfer cancelled', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Cancelled' }) },
+  ],
+  // A few moves between sites: some done, two on the road, one waiting to go.
+  seed: (r, get) => get('products').filter((p) => +p.stock >= 40).slice(0, 6).map((p, i) => {
+    const from = p.location || LOC[0], to = LOC[(LOC.indexOf(from) + 1 + (i % 2)) % 3], qty = Math.max(5, Math.round((+p.stock || 0) * (0.1 + r.next() * 0.15)))
+    const status = i < 3 ? 'Received' : i < 5 ? 'In transit' : 'Draft', made = -r.int(i < 3 ? 15 : 2, i < 3 ? 40 : i === 3 ? 9 : 4)
+    return { date: r.day(made), product: p.id, from, to, qty, status, dispatched: status === 'Draft' ? '' : r.day(made + 1), received: status === 'Received' ? r.day(made + r.int(2, 4)) : '', by: r.pick(['Rohan Mehta', 'Imran Shaikh', 'Pooja Joshi']) }
+  }),
+}
+
 const OPEN_PO = ['Draft', 'Approved', 'Ordered']
 /** The open purchase order for a stock item, if any (linked by item, or by the item name at the start of the PO lines). */
 export const openPOFor = (pos: Row[], p: Record<string, any>) => pos.find((o) => OPEN_PO.includes(o.status) && (o.product === p.id || String(o.items).toLowerCase().startsWith(String(p.name).toLowerCase())))
@@ -58,6 +114,7 @@ export function inventoryAlerts(): Alert[] {
   for (const p of ps.filter((p) => p.status === 'Low Stock' && !openPOFor(pos, p))) { const c = pace.get(p.id)?.cover; if (c !== null && c !== undefined && c <= 7) out.push({ id: `inv-low-${p.id}`, level: 'warn', title: `${p.name} runs out in about ${c} day${c === 1 ? '' : 's'}`, detail: `${p.stock} left, reorder at ${p.reorderLevel}`, to: '/m/inventory#reorder' }) }
   for (const s of getRows('stockLevels').filter((s) => s.expiryStatus === 'Expired').slice(0, 3)) out.push({ id: `inv-exp-${s.id}`, level: 'critical', title: `Batch ${s.batch} of ${ps.find((p) => p.id === s.product)?.name ?? 'an item'} has expired`, detail: `expired ${fmtDate(s.expiry)}, move it out of saleable stock`, to: '/m/inventory/e/stockLevels' })
   for (const s of getRows('stockLevels').filter((s) => s.expiryStatus === 'Expiring').slice(0, 2)) out.push({ id: `inv-soon-${s.id}`, level: 'info', title: `Sell batch ${s.batch} first`, detail: ps.find((p) => p.id === s.product)?.name, due: s.expiry, to: '/m/inventory/e/stockLevels' })
+  for (const x of getRows('transfers').filter((x) => x.status === 'In transit' && x.dispatched && daysBetween(x.dispatched, t) > 5)) out.push({ id: `inv-trf-${x.id}`, level: 'warn', title: `${x.code} has been on the road ${daysBetween(x.dispatched, t)} days`, detail: `${x.qty} ${ps.find((p) => p.id === x.product)?.name ?? ''}, ${x.from} to ${x.to}. Check with ${x.to}.`, to: '/m/inventory/e/transfers' })
   const slow = ps.filter((p) => +p.stock > 0 && (!pace.get(p.id)?.lastOut || daysBetween(pace.get(p.id)!.lastOut!, t) > 90))
   if (slow.length) out.push({ id: `inv-slow-${slow.length}`, level: 'info', title: `${moneyCompact(slow.reduce((a, p) => a + (+p.stockValue || 0), 0))} sits in stock that hasn’t sold in 90 days`, detail: `${slow.length} item${slow.length > 1 ? 's' : ''}`, to: '/m/inventory#slow' })
   return out
@@ -67,8 +124,9 @@ export const inventory: ModuleDef = {
   id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', accent: "#1F5F99", homeLabel: "Stock room", quote: "Either we're out of the fast movers or cash is stuck in the slow ones.", proof: [{ big: "35–40%", label: "lower inventory cost" }, { big: "Zero", label: "stockouts on tracked items" }],
   tagline: 'End stockouts and cash stuck in slow stock. Reorder alerts that raise the purchase order, scan-to-update stock, multi-location and expiry tracking.',
   problem: 'Stockouts & overstocking tying up capital', results: '35–40% cost reduction | Zero stockouts | 15–20% less wastage',
-  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Slow and dead stock in rupees', 'Multi-location visibility', 'Batch & expiry tracking'],
-  entities: [products, stockLevels, movements, purchaseOrders, vendors],
+  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'Batch & expiry tracking'],
+  entities: [products, stockLevels, transfers, movements, purchaseOrders, vendors],
+  pages: [{ path: 'labels', label: 'Barcode labels', icon: 'list', element: createElement(LabelsPage) }],
   alerts: inventoryAlerts,
   dashboard: [
     { type: 'kpi', label: 'Stock value', entity: 'products', agg: 'sum', field: 'stockValue', format: 'money', icon: 'wallet', tone: 'blue', hint: 'At cost, all locations' },
