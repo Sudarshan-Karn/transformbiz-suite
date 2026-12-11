@@ -127,7 +127,7 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
             {results.length > 0 && (
               <div className="card absolute left-0 right-0 top-11 z-50 p-1 shadow-xl">
                 {results.map(({ e, mod, row }, i) => { const I = icon(e.icon); return (
-                  <button key={i} onClick={() => { setQ(''); nav(`/m/${mod.id}/e/${e.key}`) }} className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-paper">
+                  <button key={i} onClick={() => { setQ(''); nav(recordPath(mods, mod, e, row)) }} className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-paper">
                     <I size={15} className="text-faint" /><span className="flex-1 truncate text-[13.5px] font-medium">{String(row[e.titleField])}</span><span className="text-[12px] text-faint">{e.label}</span>
                   </button>) })}
               </div>
@@ -290,6 +290,12 @@ function Gate({ mods, suite, home: CustomHome }: { mods: ModuleDef[]; suite: boo
 }
 
 /** home: optional landing page for the suite's '/' route; the built-in command centre is the default. */
+/** Where a search result opens: a customer opens on its Customer 360 page when a module has one; anything else on its list. */
+function recordPath(mods: ModuleDef[], mod: ModuleDef, e: Entity, row: any) {
+  if (e.key === 'customers') { const m = mods.find((x) => x.pages?.some((p) => p.path === 'customer-360')); if (m) return `/m/${m.id}/p/customer-360?c=${row.id}` }
+  return `/m/${mod.id}/e/${e.key}`
+}
+
 export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: boolean; home?: () => ReactNode }) {
   const ents = uniq(opts.modules)
   setRegistry(ents)
