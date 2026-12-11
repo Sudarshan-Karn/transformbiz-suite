@@ -63,6 +63,7 @@ export function SalesDesk() {
     <div>
       <PageHeader kicker="Sales Workflow Automation" title="Pipeline" actions={<>
         <Link to="/m/sales/p/activities" className="btn btn-ghost">Activities</Link>
+        <Link to="/m/sales/p/forecast" className="btn btn-ghost">Forecast</Link>
         <Link to="/m/sales/p/insights" className="btn btn-ghost">Insights & goals</Link>
         <Link to="/m/sales/p/web-forms" className="btn btn-ghost">Website forms</Link>
         <Link to="/m/sales/p/board" className="btn btn-primary">Open deal board</Link>
