@@ -10,14 +10,15 @@ import { workflow } from './workflow'
 export { delegation, kpi, sales, paymentsMod as payments, inventory, procurement, payrollMod as payroll, workflow }
 export const ALL_MODULES = [delegation, kpi, sales, paymentsMod, inventory, procurement, payrollMod, workflow]
 
-import { DelegationHome, KpiHome, SalesHome, PaymentsHome } from './homes'
+import { DelegationHome, SalesHome, PaymentsHome } from './homes'
 import { PayrollHome } from './payroll-home'
+import { KpiHome, KPI_PAGES } from './kpi-home'
 import { InventoryHome } from './inventory-home'
 import { ProcurementHome } from './procurement-home'
 import { WorkflowHome } from './workflow-home'
 import { createElement } from 'react'
 import { DecidePage } from './decide'
-delegation.home = DelegationHome; kpi.home = KpiHome; sales.home = SalesHome; paymentsMod.home = PaymentsHome
+delegation.home = DelegationHome; kpi.home = KpiHome; kpi.pages = KPI_PAGES; sales.home = SalesHome; paymentsMod.home = PaymentsHome
 delegation.pages = [...(delegation.pages ?? []), { path: 'decide', label: 'Decide on your phone', icon: 'phone', element: createElement(DecidePage) }]
 inventory.home = InventoryHome; procurement.home = ProcurementHome; payrollMod.home = PayrollHome; workflow.home = WorkflowHome
 export { bankStatementCsv, matchCredit } from './bank'
