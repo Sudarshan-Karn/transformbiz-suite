@@ -19,7 +19,7 @@ export function reminderText(inv: Record<string, any>, channel: string, tone: st
   const body = `${open} invoice ${inv.number} for ${money(inv.balance)} was due on ${fmtDate(inv.dueDate)}${late ? ` (${late} days ago)` : ''}. Please arrange payment by NEFT/UPI to the account on the invoice and share the UTR once done.`
   return channel === 'Email'
     ? `Subject: Payment reminder – ${inv.number}\n\nDear ${who} team,\n\n${body}\n\nThank you,\nAccounts, TransformBiz Demo Pvt. Ltd.`
-    : `Hello ${who}, ${body} Thank you – Accounts, TransformBiz Demo`
+    : `Hello ${who}. ${body} Thank you – Accounts, TransformBiz Demo`
 }
 
 const payments: Entity = {
