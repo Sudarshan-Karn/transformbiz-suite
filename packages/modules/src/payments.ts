@@ -3,7 +3,8 @@ import { createElement } from 'react'
 import type { Entity, ModuleDef } from '@tb/core'
 import { f, N, id, A } from './h'
 import { customers, invoices, MODES, refFor } from './common'
-import { todayISO, daysBetween, getRows, patchRow } from '@tb/core'
+import { todayISO, daysBetween, getRows, patchRow, waLink, mailLink, refLabel } from '@tb/core'
+import { bankStatementCsv } from './bank'
 import { reminderText } from './collect'
 import { activities } from './crm-data'
 import { Customer360 } from './crm360'
@@ -32,12 +33,21 @@ const payments: Entity = {
   }),
 }
 
+/** Open the owner's own WhatsApp or mail app with the reminder typed in; they press send there. */
+function openReminder(r: Row, body: string) {
+  const inv = getRows('invoices').find((i) => i.id === r.invoice), c = getRows('customers').find((x) => x.id === inv?.customer)
+  const url = r.channel === 'Email' ? (c?.email ? mailLink(c.email, `Payment reminder: ${refLabel('invoices', r.invoice)}`, body) : '')
+    : r.channel === 'WhatsApp' ? (c?.phone ? waLink(c.phone, body) : '') : ''
+  if (url && typeof window !== 'undefined') window.open(url, '_blank', 'noopener')
+}
+
 const reminders: Entity = {
   key: 'reminders', label: 'Reminder', plural: 'Auto Reminders', icon: 'send', description: 'Polite-to-firm reminders for WhatsApp, email and SMS. Preview the exact text before it goes. In this demo nothing is actually sent.',
   titleField: 'message', subtitleField: 'invoice', defaultSort: { key: 'scheduledOn', dir: 'desc' },
-  actions: [{ label: 'Send now', icon: 'send', tone: 'blue', toast: 'Marked as sent (demo: nothing left your browser)', when: (r) => r.status === 'Scheduled',
-    form: { title: (r) => `Preview: ${r.channel ?? 'WhatsApp'} reminder`, submit: 'Mark as sent', note: 'This is the exact message the customer gets. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number or email.',
+  actions: [{ label: 'Send now', icon: 'send', tone: 'blue', toast: 'Opened in your WhatsApp or mail with the message ready. Press send there.', when: (r) => r.status === 'Scheduled',
+    form: { title: (r) => `Preview: ${r.channel ?? 'WhatsApp'} reminder`, submit: 'Open and send', note: 'This is the exact message the customer gets. Pressing the button opens your own WhatsApp or mail app with it typed in, and you press send there. Nothing goes out on its own.',
       fields: [{ key: 'body', label: 'Message', type: 'textarea', hint: 'preview' }], defaults: (r) => { const inv = getRows('invoices').find((i) => i.id === r.invoice); return { body: r.body || (inv ? reminderText(inv, r.channel, r.tone) : r.message) } } },
+    run: (r, _ctx, x) => openReminder(r, x.body),
     patch: (_r, x) => ({ status: 'Sent', scheduledOn: todayISO(), body: x.body }) },
     { label: 'Log promise to pay', icon: 'calendar', tone: 'green', toast: 'Promise logged. It shows on the Collections desk until the money arrives.', when: (r) => ['Sent', 'Replied'].includes(r.status) && !r.promisedOn,
       form: { title: 'When did they promise to pay?', submit: 'Log promise', note: 'Promises show on the Collections desk, and a broken one is flagged the day after.',
@@ -59,10 +69,35 @@ const reminders: Entity = {
   }).concat([{ message: 'Gentle reminder due tomorrow', body: '', invoice: 'invoices-3', channel: 'WhatsApp', tone: 'Gentle', scheduledOn: r.day(1), status: 'Scheduled' }]),
 }
 
+/** A bank credit already reflected in Payments Received (same invoice, date and amount). */
+function recorded(t: Row, invoice: string) {
+  return getRows('payments').some((p) => p.invoice === invoice && p.date === t.date && Math.round(+p.amount) === Math.round(+t.amount))
+}
+/** Save a receipt for a bank credit, capped at what the invoice still owes, so the invoice balance updates. */
+function receipt(t: Row, invoice: string, ctx: { save: (k: string, row: Partial<Row>) => void }) {
+  const inv = getRows('invoices').find((i) => i.id === invoice)
+  if (!inv || recorded(t, invoice)) return
+  const amount = Math.min(+t.amount || 0, +inv.balance || 0)
+  if (!(amount > 0)) return
+  const d = String(t.description ?? '').toUpperCase()
+  const mode = /UPI/.test(d) ? 'UPI' : /RTGS/.test(d) ? 'RTGS' : /CLG|CHQ|CHEQUE/.test(d) ? 'Cheque' : /CASH/.test(d) ? 'Cash' : 'NEFT'
+  ctx.save('payments', { invoice, date: t.date, amount, mode, reference: String(t.description ?? '').slice(0, 35) })
+}
+
 const bank: Entity = {
   key: 'bankTxns', label: 'Bank entry', plural: 'Bank Reconciliation', icon: 'bank', description: 'Bank credits auto-matched to invoices. Review the exceptions.',
   titleField: 'description', subtitleField: 'matchedInvoice', defaultSort: { key: 'date', dir: 'desc' },
-  actions: [{ label: 'Confirm match', icon: 'check', tone: 'green', when: (r) => r.status === 'Review', patch: () => ({ status: 'Matched' }) }],
+  importer: bankStatementCsv,
+  actions: [
+    { label: 'Confirm match', icon: 'check', tone: 'green', when: (r) => r.status === 'Review' && !!r.matchedInvoice,
+      toast: 'Match confirmed and the receipt recorded against the invoice', run: (r, ctx) => receipt(r, r.matchedInvoice, ctx), patch: () => ({ status: 'Matched' }) },
+    { label: 'Record receipt', icon: 'receipt', tone: 'green', when: (r) => r.status === 'Matched' && !!r.matchedInvoice && !recorded(r, r.matchedInvoice),
+      toast: 'Receipt recorded. The invoice balance is updated.', run: (r, ctx) => receipt(r, r.matchedInvoice, ctx) },
+    { label: 'Match to an invoice', icon: 'bank', tone: 'blue', when: (r) => r.status !== 'Matched' && !r.matchedInvoice,
+      form: { title: 'Which invoice is this money for?', submit: 'Match and record', note: (r) => `Credit of ₹${Math.round(+r.amount).toLocaleString('en-IN')} on ${r.date}. A receipt is recorded against the invoice you pick.`,
+        fields: [{ key: 'invoice', label: 'Invoice', type: 'ref', ref: 'invoices' }], validate: (x) => (x.invoice ? null : 'Pick the invoice this payment is for.') },
+      toast: 'Matched and the receipt recorded', run: (r, ctx, x) => receipt(r, x.invoice, ctx), patch: (_r, x) => ({ matchedInvoice: x.invoice, status: 'Matched' }) },
+  ],
   fields: [f.date('date', 'Date', { required: true }), f.text('description', 'Narration', { required: true }), f.money('amount', 'Credit', { required: true }), f.ref('matchedInvoice', 'Matched invoice', 'invoices'), f.sel('status', 'Status', ['Matched', 'Unmatched', 'Review'], { tabs: true })],
   stats: [{ label: 'Entries', agg: 'count' }, { label: 'Auto-matched', agg: 'count', where: (r) => r.status === 'Matched' }, { label: 'Needs review', agg: 'count', where: (r) => r.status !== 'Matched' }],
   seed: (r, get) => get('payments').slice(0, 22).map((p, i) => { const un = i % 7 === 3; return { date: p.date, description: `${p.mode === 'Cash' ? 'CASH DEPOSIT BRANCH' : p.mode === 'Cheque' ? `CLG ${p.reference}` : `${p.mode} CR ${p.reference}`} ${un ? 'UNKNOWN PARTY' : ''}`.trim(), amount: p.amount, matchedInvoice: un ? '' : p.invoice, status: un ? 'Unmatched' : i % 7 === 5 ? 'Review' : 'Matched' } }),

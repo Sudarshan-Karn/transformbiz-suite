@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   useRows, getEntity, save, useAuth, permsFor, Link, Badge, Panel, PageHeader, Modal, Button, C,
-  MetricRow, WorkArea, Timeline, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel,
+  MetricRow, WorkArea, Timeline, waLink, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel,
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
 import { payProfile, health, reminderText, statementText } from './collect'
@@ -118,9 +118,10 @@ function Profile({ c }: { c: R }) {
   }
   const send = () => {
     if (!modal) return
-    if (modal.kind === 'remind' && modal.inv) run('reminders', { message: `${modal.inv.tone} reminder for ${modal.inv.number}`, body: modal.body, invoice: modal.inv.id, channel: 'WhatsApp', tone: modal.inv.tone, scheduledOn: todayISO(), status: 'Sent' }, `Reminder to ${c.name} marked as sent (demo)`)
-    else if (can('activities')) run('activities', { date: todayISO(), customer: c.id, type: 'WhatsApp', note: `Shared account statement: ${money(p.outstanding)} due`, by: user?.name }, `Statement marked as shared (demo)`)
-    else flash('Statement marked as shared (demo)')
+    if (c.phone) window.open(waLink(c.phone, modal.body), '_blank', 'noopener')
+    if (modal.kind === 'remind' && modal.inv) run('reminders', { message: `${modal.inv.tone} reminder for ${modal.inv.number}`, body: modal.body, invoice: modal.inv.id, channel: 'WhatsApp', tone: modal.inv.tone, scheduledOn: todayISO(), status: 'Sent' }, c.phone ? `Opened WhatsApp for ${c.name}. Press send there.` : `Reminder to ${c.name} marked as sent`)
+    else if (can('activities')) run('activities', { date: todayISO(), customer: c.id, type: 'WhatsApp', note: `Shared account statement: ${money(p.outstanding)} due`, by: user?.name }, c.phone ? `Opened WhatsApp for ${c.name}. Press send there.` : 'Statement marked as shared')
+    else flash('Statement marked as shared')
     setModal(null)
   }
   const addDeal = () => {
@@ -134,8 +135,8 @@ function Profile({ c }: { c: R }) {
     <div className="min-w-0 space-y-5">
       {toast}
       <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.title ?? ''}
-        footer={<><Button onClick={() => setModal(null)}>Cancel</Button><Button variant="primary" onClick={send}>{modal?.kind === 'remind' ? 'Mark as sent' : 'Mark as shared'}</Button></>}>
-        <p className="mb-2 text-[12.5px]">This is the exact message the customer gets. You can edit it. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number.</p>
+        footer={<><Button onClick={() => setModal(null)}>Cancel</Button><Button variant="primary" onClick={send}>{c.phone ? 'Open in WhatsApp' : modal?.kind === 'remind' ? 'Mark as sent' : 'Mark as shared'}</Button></>}>
+        <p className="mb-2 text-[12.5px]">This is the exact message the customer gets. You can edit it. The button opens your own WhatsApp with it typed in, and you press send there.</p>
         <textarea value={modal?.body ?? ''} onChange={(e) => modal && setModal({ ...modal, body: e.target.value })} rows={10} className="input !text-[13px]" />
       </Modal>
       <Modal open={dealOpen} onClose={() => setDealOpen(false)} title={`New deal with ${c.name}`}
@@ -221,7 +222,7 @@ function Profile({ c }: { c: R }) {
           )}
         </Panel>
       </WorkArea>
-      <p className="text-[12px] text-faint">Signed in as {user?.name}. Reminders and statements are previews; in the demo nothing leaves your browser.</p>
+      <p className="text-[12px] text-faint">Signed in as {user?.name}. Reminders and statements open in your own WhatsApp; nothing is sent until you press send there.</p>
     </div>
   )
 }

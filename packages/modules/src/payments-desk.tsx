@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import {
   useRows, getEntity, refLabel, save, useAuth, permsFor, Link, PageHeader, Panel, Brief, Hl, BarRows, SegBar, Modal, Button, C,
-  MetricRow, WorkArea, AlertList, Timeline, money, moneyCompact, fmtDate, daysBetween, todayISO,
+  waLink, mailLink, MetricRow, WorkArea, AlertList, Timeline, money, moneyCompact, fmtDate, daysBetween, todayISO,
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
 import { paymentsAlerts } from './alerts'
@@ -57,16 +57,19 @@ export function CollectionsDesk() {
     ...inv.filter((i) => i.date <= today).map((i) => ({ id: `i-${i.id}`, at: i.date, title: <>Invoice {i.number} to {refLabel('customers', i.customer)}</>, detail: moneyCompact(+i.total), tone: 'blue' as const, to: c360(i.customer) })),
   ]
 
-  const [draft, setDraft] = useState<{ title: string; body: string; save?: R } | null>(null)
+  const [draft, setDraft] = useState<{ title: string; body: string; save?: R; to?: R; channel?: string } | null>(null)
   const chase = (i: R, channel: string) => {
     const late = daysBetween(i.dueDate, today), tone = late > 45 ? 'Final notice' : late > 20 ? 'Firm' : 'Gentle'
     const body = reminderText(i, channel, tone)
-    setDraft({ title: `${channel} reminder to ${refLabel('customers', i.customer)}`, body, save: { message: `${tone} reminder for ${i.number}`, invoice: i.id, channel, tone, scheduledOn: today, status: 'Sent' } })
+    setDraft({ title: `${channel} reminder to ${refLabel('customers', i.customer)}`, body, channel, to: customers.find((c) => c.id === i.customer), save: { message: `${tone} reminder for ${i.number}`, invoice: i.id, channel, tone, scheduledOn: today, status: 'Sent' } })
   }
   const send = () => {
     if (!draft) return
+    const c = draft.to
+    const url = draft.channel === 'Email' ? (c?.email ? mailLink(c.email, draft.title, draft.body) : '') : c?.phone ? waLink(c.phone, draft.body) : ''
+    if (url) window.open(url, '_blank', 'noopener')
     if (draft.save) save(getEntity('reminders')!, { ...draft.save, body: draft.body }, user!.name)
-    setMsg(draft.save ? 'Reminder marked as sent (demo: nothing left your browser)' : 'Statement marked as shared (demo)'); setTimeout(() => setMsg(''), 2400)
+    setMsg(url ? 'Opened with the message ready. Press send there.' : draft.save ? 'Reminder marked as sent' : 'Statement marked as shared'); setTimeout(() => setMsg(''), 2400)
     setDraft(null)
   }
 
@@ -75,8 +78,8 @@ export function CollectionsDesk() {
       <PageHeader kicker="Customer Payment Manager" title="Collections desk" />
       {msg && <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{msg}</div>}
       <Modal open={!!draft} onClose={() => setDraft(null)} title={draft?.title ?? ''}
-        footer={<><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" onClick={send}>{draft?.save ? 'Mark as sent' : 'Mark as shared'}</Button></>}>
-        <p className="mb-2 text-[12.5px]">This is the exact message the customer gets, with your UPI ID. You can edit it. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number or email.</p>
+        footer={<><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" onClick={send}>{draft?.channel === 'Email' ? 'Open in mail' : 'Open in WhatsApp'}</Button></>}>
+        <p className="mb-2 text-[12.5px]">This is the exact message the customer gets, with your UPI ID. You can edit it. The button opens your own WhatsApp or mail with it typed in, and you press send there.</p>
         <textarea value={draft?.body ?? ''} onChange={(e) => draft && setDraft({ ...draft, body: e.target.value })} rows={9} className="input !text-[13px]" />
       </Modal>
 
@@ -133,7 +136,7 @@ export function CollectionsDesk() {
               { label: '31–60 days', value: bucket('31-60'), color: C.warn }, { label: '61–90 days', value: bucket('61-90'), color: '#c4501c' }, { label: '90+ days', value: bucket('90+'), color: C.bad },
             ]} />
           </Panel>
-          {overdue[0] && <button onClick={() => setDraft({ title: `Statement for ${refLabel('customers', overdue[0].customer)}`, body: statementText(overdue[0].customer, inv) })} className="card block w-full p-4 text-left transition hover:border-accent">
+          {overdue[0] && <button onClick={() => setDraft({ title: `Statement for ${refLabel('customers', overdue[0].customer)}`, body: statementText(overdue[0].customer, inv), channel: 'WhatsApp', to: customers.find((c) => c.id === overdue[0].customer) })} className="card block w-full p-4 text-left transition hover:border-accent">
             <p className="kicker !text-accent-ink">Account statement</p>
             <p className="mt-1 text-[14px] font-semibold">Send {refLabel('customers', overdue[0].customer)} every open invoice in one message</p>
             <p className="mt-1 text-[12.5px] text-mute">Preview the WhatsApp statement before it goes.</p>
