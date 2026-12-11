@@ -16,13 +16,17 @@ const addMonths = (iso: string, n: number) => { const d = new Date(iso + 'T12:00
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-/** Keep an invoice's "received" (cash) and "adjusted" (TDS deducted + credit notes) in step with what is recorded against it. */
+/** Money from a customer advance that has been set against an invoice. */
+export const advanceUses = (invoiceId?: string) => getRows('advances').flatMap((a) => ((a.uses ?? []) as Row[]).filter((u) => !invoiceId || u.invoice === invoiceId).map((u) => ({ ...u, advance: a.id, code: a.code }) as Row))
+
+/** Keep an invoice's "received" (cash and advances set against it), "adjusted" (TDS deducted + credit notes) and "debited" (debit notes) in step with what is recorded against it. */
 export function syncInvoice(invoiceId: string) {
   const inv = getRows('invoices').find((i) => i.id === invoiceId); if (!inv) return
-  const ps = getRows('payments').filter((x) => x.invoice === inv.id), cns = getRows('creditNotes').filter((x) => x.invoice === inv.id)
-  const paid = ps.reduce((a, x) => a + (+x.amount || 0), 0), adjusted = ps.reduce((a, x) => a + (+x.tds || 0), 0) + cns.reduce((a, x) => a + (+x.total || 0), 0)
-  const last = [...ps, ...cns].map((x) => x.date).sort().pop()
-  patchRow('invoices', inv.id, { paid, adjusted, collectDays: paid + adjusted >= inv.total - 0.5 && last ? Math.max(1, daysBetween(inv.date, last)) : undefined })
+  const ps = getRows('payments').filter((x) => x.invoice === inv.id), cns = getRows('creditNotes').filter((x) => x.invoice === inv.id), dns = getRows('debitNotes').filter((x) => x.invoice === inv.id), uses = advanceUses(inv.id)
+  const paid = ps.reduce((a, x) => a + (+x.amount || 0), 0) + uses.reduce((a, x) => a + (+x.amount || 0), 0)
+  const adjusted = ps.reduce((a, x) => a + (+x.tds || 0), 0) + cns.reduce((a, x) => a + (+x.total || 0), 0), debited = dns.reduce((a, x) => a + (+x.total || 0), 0)
+  const last = [...ps, ...cns, ...uses].map((x) => x.date).sort().pop()
+  patchRow('invoices', inv.id, { paid, adjusted, debited, collectDays: paid + adjusted >= inv.total + debited - 0.5 && last ? Math.max(1, daysBetween(inv.date, last)) : undefined })
 }
 
 /** Income-tax sections a customer may deduct TDS under, with the usual rate on the taxable value. */
@@ -56,6 +60,31 @@ const payments: Entity = {
   }),
 }
 
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const STATES: Record<string, string> = { '03': 'Punjab', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh', '19': 'West Bengal', '23': 'Madhya Pradesh', '24': 'Gujarat', '27': 'Maharashtra', '29': 'Karnataka', '32': 'Kerala', '33': 'Tamil Nadu', '36': 'Telangana' }
+const csvQ = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
+const gstDate = (iso: string) => `${iso.slice(8, 10)}-${MON[+iso.slice(5, 7) - 1]}-${iso.slice(0, 4)}`
+/** "27-Maharashtra" from a customer's GSTIN, as the GST offline tool wants the place of supply. */
+const placeOf = (customerId: string) => { const cu = getRows('customers').find((x) => x.id === customerId), code = String(cu?.gstin ?? '').slice(0, 2); return { cu, gstin: String(cu?.gstin ?? ''), pos: code ? `${code}-${STATES[code] ?? ''}` : '' } }
+
+/** GSTR-1 credit or debit notes to registered buyers, in the column order of the GST offline tool's cdnr sheet. */
+function cdnrExport(type: 'C' | 'D') {
+  const what = type === 'C' ? 'credit' : 'debit'
+  return {
+    label: `GSTR-1: ${what} notes to registered buyers (CSV)`,
+    hint: `One row per note, in the column order of the GST offline tool’s cdnr sheet (note type ${type}). Check each note against your books, then file the return yourself on the GST portal.`,
+    month: (r: Row) => (r.date ? String(r.date).slice(0, 7) : undefined),
+    build: (rows: Row[], m: string) => {
+      const out = [['GSTIN/UIN of Recipient', 'Receiver Name', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Reverse Charge', 'Note Supply Type', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount']]
+      for (const c of [...rows].sort((a, b) => String(a.date).localeCompare(String(b.date)))) {
+        const { cu, gstin, pos } = placeOf(c.customer)
+        out.push([gstin, String(cu?.name ?? ''), c.number, gstDate(c.date), type, pos, 'N', 'Regular B2B', (+c.total).toFixed(2), '', c.gstRate, (+c.taxable).toFixed(2), '0.00'])
+      }
+      return { name: `GSTR1_CDNR_${type === 'C' ? 'credit' : 'debit'}_${MON[+m.slice(5, 7) - 1]}_${m.slice(0, 4)}.csv`, text: out.map((r) => r.map(csvQ).join(',')).join('\n') }
+    },
+  }
+}
+
 /** Credit notes: a return, a rate difference or a discount given after the invoice. They cut what the customer owes. */
 const creditNotes: Entity = {
   key: 'creditNotes', label: 'Credit note', plural: 'Credit Notes', icon: 'file', printable: true,
@@ -68,22 +97,7 @@ const creditNotes: Entity = {
     f.area('note', 'Note to customer')],
   compute: (c) => { const inv = getRows('invoices').find((i) => i.id === c.invoice), gst = r2(((+c.taxable || 0) * (parseFloat(c.gstRate) || 0)) / 100); return { customer: inv?.customer ?? c.customer, gst, total: r2((+c.taxable || 0) + gst) } },
   stats: [{ label: 'Credit notes', agg: 'count' }, { label: 'Value', agg: 'sum', field: 'total', format: 'money' }],
-  exports: [{
-    label: 'GSTR-1: credit notes to registered buyers (CSV)',
-    hint: 'One row per note, in the column order of the GST offline tool’s cdnr sheet. Check each note against your books, then file the return yourself on the GST portal.',
-    month: (r) => (r.date ? String(r.date).slice(0, 7) : undefined),
-    build: (rows, m) => {
-      const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-      const ST: Record<string, string> = { '03': 'Punjab', '07': 'Delhi', '08': 'Rajasthan', '19': 'West Bengal', '24': 'Gujarat', '27': 'Maharashtra', '29': 'Karnataka', '33': 'Tamil Nadu', '36': 'Telangana' }
-      const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
-      const out = [['GSTIN/UIN of Recipient', 'Receiver Name', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Reverse Charge', 'Note Supply Type', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount']]
-      for (const c of [...rows].sort((a, b) => String(a.date).localeCompare(String(b.date)))) {
-        const cu = getRows('customers').find((x) => x.id === c.customer), gstin = String(cu?.gstin ?? ''), code = gstin.slice(0, 2)
-        out.push([gstin, String(cu?.name ?? ''), c.number, `${c.date.slice(8, 10)}-${MON[+c.date.slice(5, 7) - 1]}-${c.date.slice(0, 4)}`, 'C', `${code}-${ST[code] ?? ''}`, 'N', 'Regular B2B', (+c.total).toFixed(2), '', c.gstRate, (+c.taxable).toFixed(2), '0.00'])
-      }
-      return { name: `GSTR1_CDNR_${MON[+m.slice(5, 7) - 1]}_${m.slice(0, 4)}.csv`, text: out.map((r) => r.map(q).join(',')).join('\n') }
-    },
-  }],
+  exports: [cdnrExport('C')],
   seed: (r, get) => {
     const open = get('invoices').filter((i) => i.status === 'Overdue' && i.paid === 0 && i.amount > 60000).slice(0, 3)
     return open.map((i, k) => {
@@ -95,6 +109,104 @@ const creditNotes: Entity = {
   },
 }
 
+/** Debit notes: extra charged after the invoice (freight or packing billed later, a rate revised upward, short billing, interest on late payment). They add to what the customer owes. */
+const debitNotes: Entity = {
+  key: 'debitNotes', label: 'Debit note', plural: 'Debit Notes', icon: 'file', printable: true, seedAfter: ['creditNotes', 'payments'],
+  description: 'Extra charges raised after billing: freight or packing billed later, a rate revised upward, short billing or interest on late payment. Each one adds to the invoice balance and goes into GSTR-1 as a debit note.',
+  titleField: 'number', subtitleField: 'invoice', autoCode: { field: 'number', prefix: 'DN-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
+  afterWrite: (d) => syncInvoice(d.invoice),
+  fields: [f.code('number', 'Note #'), f.ref('invoice', 'Against invoice', 'invoices', { required: true }), f.calc('customer', 'Customer', 'ref', { ref: 'customers' }), f.date('date', 'Date', { required: true }),
+    f.sel('reason', 'Reason', ['Freight or packing billed later', 'Rate revised upward', 'Short billing', 'Interest on late payment'], { filter: true, required: true }),
+    f.money('taxable', 'Taxable value', { required: true, hint: 'Before GST. For late-payment interest, use the interest worked out on the desk or your own figure' }), f.sel('gstRate', 'GST %', ['0', '5', '18', '40'], { required: true, hint: 'Use the same rate as the original supply' }), f.calc('gst', 'GST', 'money'), f.calc('total', 'Debit note value', 'money'),
+    f.area('note', 'Note to customer')],
+  compute: (d) => { const inv = getRows('invoices').find((i) => i.id === d.invoice), gst = r2(((+d.taxable || 0) * (parseFloat(d.gstRate) || 0)) / 100); return { customer: inv?.customer ?? d.customer, gst, total: r2((+d.taxable || 0) + gst) } },
+  stats: [{ label: 'Debit notes', agg: 'count' }, { label: 'Value', agg: 'sum', field: 'total', format: 'money' }],
+  exports: [cdnrExport('D')],
+  seed: (r, get) => {
+    const used = new Set(get('creditNotes').map((c) => c.invoice))
+    const late = get('invoices').find((i) => i.ageBucket === '90+' && i.balance > 50000 && !used.has(i.id))
+    const fresh = get('invoices').find((i) => i.status === 'Sent' && i.paid === 0 && i.amount > 40000 && !used.has(i.id))
+    const out: Partial<Row>[] = []
+    if (fresh) { const taxable = 3500, total = r2(taxable * 1.18); patchRow('invoices', fresh.id, { debited: total }); out.push({ invoice: fresh.id, customer: fresh.customer, date: addDays(fresh.date, 2), reason: 'Freight or packing billed later', taxable, gstRate: '18', note: `Freight to your site for ${fresh.number}, billed separately as agreed.` }) }
+    if (late) { const days = daysBetween(late.dueDate, todayISO()), taxable = Math.round((late.balance * 0.18 * days) / 365 / 10) * 10, total = r2(taxable * 1.18); patchRow('invoices', late.id, { debited: total }); out.push({ invoice: late.id, customer: late.customer, date: addDays(todayISO(), -3), reason: 'Interest on late payment', taxable, gstRate: '18', note: `Interest at 18% a year for ${days} days past the due date of ${late.number}.` }) }
+    return out
+  },
+}
+
+/** Interest a customer owes for paying late, at `ratePct` a year on the balance for the days past due. Rounded to ₹10. */
+export function lateInterest(inv: Row, ratePct = 18, asOf = todayISO()) {
+  const days = inv.dueDate ? Math.max(0, daysBetween(inv.dueDate, asOf)) : 0
+  return { days, amount: Math.round(((+inv.balance || 0) * ratePct * days) / 100 / 365 / 10) * 10 }
+}
+
+/** Customer advances: money received before the invoice. Set it against invoices as they are raised, or refund what is left. */
+export const advanceLeft = (a: Row) => r2((+a.amount || 0) - ((a.uses ?? []) as Row[]).reduce((x, u) => x + (+u.amount || 0), 0) - (+a.refunded || 0))
+const ADV_MODES = MODES.filter((m) => m !== 'Card')
+const advances: Entity = {
+  key: 'advances', label: 'Advance', plural: 'Customer Advances', icon: 'wallet', printable: true, seedAfter: ['creditNotes', 'debitNotes', 'payments'],
+  description: 'Money a customer paid before you invoiced. Set it against their invoices as they come, and the balance comes down without new cash. What is left shows as their credit.',
+  titleField: 'code', subtitleField: 'customer', autoCode: { field: 'code', prefix: 'ADV-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
+  afterWrite: (a) => { for (const inv of new Set(((a.uses ?? []) as Row[]).map((u) => u.invoice))) syncInvoice(inv) },
+  compute: (a) => { const used = r2(((a.uses ?? []) as Row[]).reduce((x, u) => x + (+u.amount || 0), 0)), left = advanceLeft(a), rate = parseFloat(a.gstRate) || 0
+    return { used, left, gstIncluded: a.kind === 'Services' && rate ? r2(((+a.amount || 0) * rate) / (100 + rate)) : 0, status: left <= 0.5 ? (+a.refunded > 0 && !used ? 'Refunded' : 'Used up') : used > 0 || +a.refunded > 0 ? 'Partly used' : 'Unused' } },
+  fields: [f.code('code', 'Advance #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Received on', { required: true }), f.money('amount', 'Amount received', { required: true }),
+    f.sel('mode', 'Mode', ADV_MODES, { required: true, filter: true }), f.text('reference', 'UTR / cheque / UPI ref', { hint: 'Leave blank for cash' }),
+    f.sel('kind', 'Advance for', ['Goods', 'Services'], { required: true, filter: true, hint: 'GST is payable on advances for services when received, not on advances for goods' }),
+    f.sel('gstRate', 'GST % (services)', ['0', '5', '18', '40'], { hideInTable: true, hint: 'Only for services' }), f.calc('gstIncluded', 'GST inside the advance', 'money', { hideInTable: true }),
+    f.text('purpose', 'For', { hint: 'e.g. order PO-1182, or the next 3 months of rent' }),
+    f.calc('used', 'Set against invoices', 'money'), f.money('refunded', 'Refunded', { hideInTable: true, hideInForm: true }), f.calc('left', 'Still with you', 'money'),
+    f.sel('status', 'Status', ['Unused', 'Partly used', 'Used up', 'Refunded'], { tabs: true, hideInForm: true })],
+  actions: [
+    { label: 'Set against an invoice', icon: 'receipt', tone: 'green', when: (r) => advanceLeft(r) > 0.5, toast: 'Set against the invoice. Its balance is down and the advance shows what is left.',
+      form: { title: (r) => `Use ${refLabel('advances', r.id)} against an invoice`, submit: 'Set against invoice',
+        note: (r) => `₹${Math.round(advanceLeft(r)).toLocaleString('en-IN')} of this advance is still unused. No cash moves: the invoice is marked paid from the advance.`,
+        fields: [{ key: 'invoice', label: 'Invoice', type: 'ref', ref: 'invoices' }, { key: 'amount', label: 'Amount to use (₹)', type: 'money' }],
+        defaults: (r) => { const inv = oldestOpen(r.customer); return { invoice: inv?.id ?? '', amount: inv ? Math.min(advanceLeft(r), +inv.balance) : advanceLeft(r) } },
+        validate: (x, r) => { const inv = getRows('invoices').find((i) => i.id === x.invoice)
+          return !inv ? 'Pick the invoice to set this advance against.' : inv.customer !== r.customer ? `That invoice is for ${refLabel('customers', inv.customer)}, not this customer.` : !(+x.amount > 0) ? 'Enter the amount to use.' : +x.amount > advanceLeft(r) + 0.5 ? 'That is more than what is left of the advance.' : +x.amount > +inv.balance + 0.5 ? `That is more than the ${Math.round(+inv.balance).toLocaleString('en-IN')} still due on the invoice.` : null } },
+      patch: (r, x) => ({ uses: [...((r.uses ?? []) as Row[]), { invoice: x.invoice, amount: r2(+x.amount), date: todayISO() }] }) },
+    { label: 'Record refund', icon: 'cash', tone: 'slate', when: (r) => advanceLeft(r) > 0.5, toast: 'Refund recorded. Nothing is paid from here: make the transfer from your bank.',
+      form: { title: 'Record money paid back to the customer', submit: 'Record refund', note: 'This only records a refund you have made or will make from your bank. No money moves from here.',
+        fields: [{ key: 'amount', label: 'Amount refunded (₹)', type: 'money' }], defaults: (r) => ({ amount: advanceLeft(r) }),
+        validate: (x, r) => (!(+x.amount > 0) ? 'Enter the amount refunded.' : +x.amount > advanceLeft(r) + 0.5 ? 'That is more than what is left of the advance.' : null) },
+      patch: (r, x) => ({ refunded: r2((+r.refunded || 0) + +x.amount), refundedOn: todayISO() }) },
+  ],
+  stats: [{ label: 'Advances', agg: 'count' }, { label: 'Received', agg: 'sum', field: 'amount', format: 'money' }, { label: 'Still with you', agg: 'sum', field: 'left', format: 'money' }],
+  exports: [{
+    label: 'GSTR-1 Table 11: advances for services (CSV)',
+    hint: 'Two blocks for the GST offline tool: advances for services received this month and not yet invoiced (at), and earlier advances set against this month’s invoices (atadj). Advances for goods carry no GST and are left out. Check with your CA before filing.',
+    month: (r) => (r.kind === 'Services' && r.date ? String(r.date).slice(0, 7) : undefined),
+    build: (_rows, m) => {
+      const all = getRows('advances').filter((a) => a.kind === 'Services' && parseFloat(a.gstRate) > 0), invMonth = (id: string) => String(getRows('invoices').find((i) => i.id === id)?.date ?? '').slice(0, 7)
+      const add = (map: Map<string, number>, k: string, v: number) => map.set(k, (map.get(k) ?? 0) + v)
+      const at = new Map<string, number>(), adj = new Map<string, number>()
+      for (const a of all) {
+        const key = `${placeOf(a.customer).pos}|${a.gstRate}`, uses = (a.uses ?? []) as Row[]
+        if (String(a.date).slice(0, 7) === m) add(at, key, (+a.amount || 0) - uses.filter((u) => invMonth(u.invoice) === m).reduce((x, u) => x + (+u.amount || 0), 0))
+        else if (String(a.date).slice(0, 7) < m) for (const u of uses.filter((u) => invMonth(u.invoice) === m)) add(adj, key, +u.amount || 0)
+      }
+      const block = (title: string, head: string, map: Map<string, number>) => [[title], ['Place Of Supply', 'Applicable % of Tax Rate', 'Rate', head, 'Cess Amount'], ...[...map].filter(([, v]) => v > 0.5).map(([k, v]) => { const [pos, rate] = k.split('|'); return [pos, '', rate, v.toFixed(2), '0.00'] })]
+      const out = [...block('at: advance received', 'Gross Advance Received', at), [], ...block('atadj: advance adjusted', 'Gross Advance Adjusted', adj)]
+      return { name: `GSTR1_Table11_advances_${MON[+m.slice(5, 7) - 1]}_${m.slice(0, 4)}.csv`, text: out.map((r) => r.map(csvQ).join(',')).join('\n') }
+    },
+  }],
+  seed: (r, get) => {
+    const cs = get('customers').filter((c) => c.status === 'Active'), inv = get('invoices'), busy = new Set([...get('creditNotes'), ...get('debitNotes')].map((x) => x.invoice))
+    const openFor = (cid: string) => inv.filter((i) => i.customer === cid && i.status !== 'Paid' && i.paid === 0 && !busy.has(i.id)).sort((a, b) => a.date.localeCompare(b.date))[0]
+    const out: Partial<Row>[] = []
+    // 1. Advance for goods, not yet used, while the customer has an open invoice: the desk suggests setting it off.
+    const c1 = cs.find((c) => openFor(c.id)); if (c1) out.push({ customer: c1.id, date: addDays(todayISO(), -18), amount: 100000, mode: 'RTGS', reference: refFor(r, 'RTGS'), kind: 'Goods', purpose: 'Advance against the next order', uses: [] })
+    // 2. Rent paid in advance for services, partly set against an invoice already.
+    const c2 = cs.find((c) => c.id !== c1?.id && openFor(c.id))
+    if (c2) { const i = openFor(c2.id)!, use = Math.min(60000, +i.balance); patchRow('invoices', i.id, { paid: use })
+      out.push({ customer: c2.id, date: addDays(i.date, -10), amount: 150000, mode: 'NEFT', reference: refFor(r, 'NEFT'), kind: 'Services', gstRate: '18', purpose: 'Three months of warehouse services, paid upfront', uses: [{ invoice: i.id, amount: use, date: i.date }] }) }
+    // 3. A small advance from a customer with nothing open: keep it for the next order or refund it.
+    const c3 = cs.find((c) => c.id !== c1?.id && c.id !== c2?.id && !inv.some((i) => i.customer === c.id && i.status !== 'Paid')); if (c3) out.push({ customer: c3.id, date: addDays(todayISO(), -40), amount: 25000, mode: 'UPI', reference: refFor(r, 'UPI'), kind: 'Goods', purpose: 'Booking amount for a sample lot', uses: [] })
+    return out
+  },
+}
+/** The customer's oldest invoice that still has money due. */
+export const oldestOpen = (customerId: string) => getRows('invoices').filter((i) => i.customer === customerId && +i.balance > 0.5).sort((a, b) => String(a.date).localeCompare(String(b.date)))[0]
 const FREQ: Record<string, number> = { Monthly: 1, Quarterly: 3, 'Half-yearly': 6, Yearly: 12 }
 /** Turn a repeat-billing plan into a GST invoice dated today. */
 export function repeatInvoice(rb: Row) {
@@ -180,10 +292,10 @@ function receipt(t: Row, invoice: string, ctx: { save: (k: string, row: Partial<
   if (!inv || recorded(t, invoice)) return
   const amount = Math.min(+t.amount || 0, +inv.balance || 0)
   if (!(amount > 0)) return
-  const d = String(t.description ?? '').toUpperCase()
-  const mode = /UPI/.test(d) ? 'UPI' : /RTGS/.test(d) ? 'RTGS' : /CLG|CHQ|CHEQUE/.test(d) ? 'Cheque' : /CASH/.test(d) ? 'Cash' : 'NEFT'
-  ctx.save('payments', { invoice, date: t.date, amount, mode, reference: String(t.description ?? '').slice(0, 35) })
+  ctx.save('payments', { invoice, date: t.date, amount, mode: modeOf(t), reference: String(t.description ?? '').slice(0, 35) })
 }
+/** Payment mode read from a bank narration. */
+function modeOf(t: Row) { const d = String(t.description ?? '').toUpperCase(); return /UPI/.test(d) ? 'UPI' : /RTGS/.test(d) ? 'RTGS' : /CLG|CHQ|CHEQUE/.test(d) ? 'Cheque' : /CASH/.test(d) ? 'Cash' : 'NEFT' }
 
 const bank: Entity = {
   key: 'bankTxns', label: 'Bank entry', plural: 'Bank Reconciliation', icon: 'bank', description: 'Bank credits auto-matched to invoices. Review the exceptions.',
@@ -198,8 +310,15 @@ const bank: Entity = {
       form: { title: 'Which invoice is this money for?', submit: 'Match and record', note: (r) => `Credit of ₹${Math.round(+r.amount).toLocaleString('en-IN')} on ${r.date}. A receipt is recorded against the invoice you pick.`,
         fields: [{ key: 'invoice', label: 'Invoice', type: 'ref', ref: 'invoices' }], validate: (x) => (x.invoice ? null : 'Pick the invoice this payment is for.') },
       toast: 'Matched and the receipt recorded', run: (r, ctx, x) => receipt(r, x.invoice, ctx), patch: (_r, x) => ({ matchedInvoice: x.invoice, status: 'Matched' }) },
+    { label: 'Record as customer advance', icon: 'wallet', tone: 'slate', when: (r) => r.status !== 'Matched' && !r.matchedInvoice,
+      form: { title: 'Which customer paid this in advance?', submit: 'Record advance', note: (r) => `Credit of ₹${Math.round(+r.amount).toLocaleString('en-IN')} on ${r.date}, before any invoice. It is kept as the customer's advance and set against their next invoices.`,
+        fields: [{ key: 'customer', label: 'Customer', type: 'ref', ref: 'customers' }, { key: 'kind', label: 'Advance for', type: 'select', options: ['Goods', 'Services'] }], defaults: () => ({ kind: 'Goods' }),
+        validate: (x) => (!x.customer ? 'Pick the customer who paid.' : !x.kind ? 'Pick goods or services.' : null) },
+      toast: 'Recorded as an advance. It is under Customer Advances, ready to set against their invoices.',
+      run: (r, ctx, x) => ctx.save('advances', { customer: x.customer, date: r.date, amount: +r.amount, mode: modeOf(r), reference: String(r.description ?? '').slice(0, 35), kind: x.kind, ...(x.kind === 'Services' ? { gstRate: '18' } : {}), purpose: 'Received in the bank before an invoice', uses: [] }),
+      patch: (_r, x) => ({ status: 'Matched', advanceFrom: x.customer }) },
   ],
-  fields: [f.date('date', 'Date', { required: true }), f.text('description', 'Narration', { required: true }), f.money('amount', 'Credit', { required: true }), f.ref('matchedInvoice', 'Matched invoice', 'invoices'), f.sel('status', 'Status', ['Matched', 'Unmatched', 'Review'], { tabs: true })],
+  fields: [f.date('date', 'Date', { required: true }), f.text('description', 'Narration', { required: true }), f.money('amount', 'Credit', { required: true }), f.ref('matchedInvoice', 'Matched invoice', 'invoices'), f.ref('advanceFrom', 'Advance from', 'customers', { hideInTable: true }), f.sel('status', 'Status', ['Matched', 'Unmatched', 'Review'], { tabs: true })],
   stats: [{ label: 'Entries', agg: 'count' }, { label: 'Auto-matched', agg: 'count', where: (r) => r.status === 'Matched' }, { label: 'Needs review', agg: 'count', where: (r) => r.status !== 'Matched' }],
   seed: (r, get) => get('payments').slice(0, 22).map((p, i) => { const un = i % 7 === 3; return { date: p.date, description: `${p.mode === 'Cash' ? 'CASH DEPOSIT BRANCH' : p.mode === 'Cheque' ? `CLG ${p.reference}` : `${p.mode} CR ${p.reference}`} ${un ? 'UNKNOWN PARTY' : ''}`.trim(), amount: p.amount, matchedInvoice: un ? '' : p.invoice, status: un ? 'Unmatched' : i % 7 === 5 ? 'Review' : 'Matched' } }),
 }
@@ -208,8 +327,8 @@ export const paymentsMod: ModuleDef = {
   id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
-  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit notes that cut the balance and go into GSTR-1', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices'],
-  entities: [invoices, payments, creditNotes, reminders, repeatBilling, bank, activities, customers],
+  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices'],
+  entities: [invoices, payments, creditNotes, debitNotes, advances, reminders, repeatBilling, bank, activities, customers],
   pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }, { path: 'ledger', label: 'Customer ledger', icon: 'sheet', element: createElement(CustomerLedger) }],
   alerts: paymentsAlerts,
   dashboard: [

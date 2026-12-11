@@ -66,6 +66,8 @@ export function paymentsAlerts(): Alert[] {
   if (raise.length) out.push({ id: `pay-repeat-${today}`, level: 'warn', title: `${plural(raise.length, 'repeat invoice')} to raise`, detail: `${moneyCompact(raise.reduce((a, b) => a + (+b.amount || 0) * (1 + (parseFloat(b.gstRate) || 0) / 100), 0))} incl. GST`, due: raise.map((b) => b.nextOn).sort()[0], to: '/m/payments/e/repeatBilling' })
   const tds = (getRows('payments') as R[]).filter((p) => +p.tds > 0 && p.form16a !== 'Received' && form16aDue(p.date) < today)
   if (tds.length) out.push({ id: `pay-16a-${today}`, level: sum(tds, 'tds') >= 5000 ? 'warn' : 'info', title: `${plural(tds.length, 'Form 16A')} overdue from customers`, detail: `${moneyCompact(sum(tds, 'tds'))} of TDS you can claim only once it shows in your 26AS`, to: '/m/payments/e/payments' })
+  const advUnused = (getRows('advances') as R[]).filter((a) => +a.left > 0.5 && owing.some((i) => i.customer === a.customer))
+  if (advUnused.length) out.push({ id: `pay-adv-${today}`, level: 'warn', title: `${plural(advUnused.length, 'customer advance')} can be set against open invoices`, detail: `${moneyCompact(sum(advUnused, 'left'))} paid in advance while the same customers show money due`, to: '/m/payments' })
   const soon = owing.filter((i) => i.status !== 'Overdue' && i.dueDate >= today && i.dueDate <= addDays(3))
   if (soon.length) out.push({ id: `pay-soon-${today}`, level: 'info', title: `${moneyCompact(sum(soon, 'balance'))} falls due in the next 3 days`, detail: plural(soon.length, 'invoice'), to: '/m/payments' })
   const failed = rem.filter((r) => r.status === 'Failed')

@@ -163,15 +163,16 @@ export const invoices: Entity = {
     f.code('number', 'Invoice #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Invoice date', { required: true }), f.date('dueDate', 'Due date', { required: true }),
     LINE_FIELDS.linesField,
     f.calc('amount', 'Taxable value', 'money', { hideInTable: true }), f.calc('cgst', 'CGST', 'money', { hideInTable: true }), f.calc('sgst', 'SGST', 'money', { hideInTable: true }), f.calc('igst', 'IGST', 'money', { hideInTable: true }),
-    f.hidden('gst', 'GST', 'money'), f.calc('total', 'Total', 'money'), f.calc('paid', 'Received', 'money'), f.calc('adjusted', 'TDS & credit notes', 'money', { hideInTable: true }), f.calc('balance', 'Balance', 'money'),
+    f.hidden('gst', 'GST', 'money'), f.calc('total', 'Total', 'money'), f.calc('paid', 'Received', 'money'), f.calc('debited', 'Debit notes', 'money', { hideInTable: true }), f.calc('adjusted', 'TDS & credit notes', 'money', { hideInTable: true }), f.calc('balance', 'Balance', 'money'),
     f.calc('status', 'Status', 'select', { options: ['Sent', 'Partial', 'Overdue', 'Paid'], tabs: true }),
     f.calc('ageBucket', 'Ageing', 'select', { options: ['Current', '1-30', '31-60', '61-90', '90+', 'Paid'], hideInTable: true }), f.hidden('collectDays', 'Days to collect'),
   ],
   compute: (v) => {
     // adjusted = TDS the customer deducted + credit notes; it settles the invoice without being cash received
-    const t = lineTotals(v), adjusted = Math.min(+v.adjusted || 0, t.total), paid = Math.min(+v.paid || 0, t.total - adjusted), balance = t.total - adjusted - paid
+    // debited = debit notes raised later (extra freight, rate revised up); they add to what the customer owes
+    const t = lineTotals(v), debited = +v.debited || 0, owed = t.total + debited, adjusted = Math.min(+v.adjusted || 0, owed), paid = Math.min(+v.paid || 0, owed - adjusted), balance = owed - adjusted - paid
     const od = balance > 0 && v.dueDate ? daysBetween(v.dueDate, todayISO()) : 0
-    return { ...t, adjusted, paid, balance, status: balance <= 0 ? 'Paid' : od > 0 ? 'Overdue' : paid > 0 ? 'Partial' : 'Sent', ageBucket: balance <= 0 ? 'Paid' : od <= 0 ? 'Current' : od <= 30 ? '1-30' : od <= 60 ? '31-60' : od <= 90 ? '61-90' : '90+' }
+    return { ...t, debited, adjusted, paid, balance, status: balance <= 0 ? 'Paid' : od > 0 ? 'Overdue' : paid > 0 ? 'Partial' : 'Sent', ageBucket: balance <= 0 ? 'Paid' : od <= 0 ? 'Current' : od <= 30 ? '1-30' : od <= 60 ? '31-60' : od <= 90 ? '61-90' : '90+' }
   },
   stats: [
     { label: 'Invoices', agg: 'count' }, { label: 'Billed (incl. GST)', agg: 'sum', field: 'total', format: 'money' },

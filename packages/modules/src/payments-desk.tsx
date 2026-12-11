@@ -6,7 +6,7 @@ import {
 import type { TimelineItem } from '@tb/core'
 import { paymentsAlerts } from './alerts'
 import { reminderText, statementText, payProfile, expectedOn, planStep, planReminder } from './collect'
-import { repeatInvoice, nextAfterRaise, quarterOf } from './payments'
+import { repeatInvoice, nextAfterRaise, quarterOf, advanceLeft, lateInterest } from './payments'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -22,7 +22,7 @@ const addDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n
 
 /** Collections desk: what is owed, what will come in and when, who promised, and who to chase today. */
 export function CollectionsDesk() {
-  const inv = useRows('invoices'), pay = useRows('payments'), rem = useRows('reminders'), customers = useRows('customers'), repeat = useRows('repeatBilling'), cns = useRows('creditNotes')
+  const inv = useRows('invoices'), pay = useRows('payments'), rem = useRows('reminders'), customers = useRows('customers'), repeat = useRows('repeatBilling'), cns = useRows('creditNotes'), dns = useRows('debitNotes'), adv = useRows('advances')
   const { user } = useAuth()
   const [msg, setMsg] = useState('')
   const can = (k: string) => { const e = getEntity(k); return !!e && !!user && permsFor(e, user.role).includes('create') }
@@ -49,11 +49,13 @@ export function CollectionsDesk() {
   const promises = rem.filter((r) => r.promisedOn).map((r) => ({ r, i: inv.find((x) => x.id === r.invoice) })).filter((x) => x.i && +x.i.balance > 0)
   const upcoming = promises.filter((x) => x.r.promisedOn >= today).sort((a, b) => a.r.promisedOn.localeCompare(b.r.promisedOn))
   const bucket = (b: string) => sum(owing.filter((i) => i.ageBucket === b), 'balance')
-  const collectedM = sum(pay.filter((p) => String(p.date).startsWith(today.slice(0, 7))), 'amount')
-  const months = lastMonths(6), byMonth = months.map((m) => sum(pay.filter((p) => String(p.date).startsWith(m.key)), 'amount'))
+  // Cash in = receipts against invoices + advances received (money set off from an advance is not counted twice).
+  const cash = [...pay, ...adv]
+  const collectedM = sum(cash.filter((p) => String(p.date).startsWith(today.slice(0, 7))), 'amount')
+  const months = lastMonths(6), byMonth = months.map((m) => sum(cash.filter((p) => String(p.date).startsWith(m.key)), 'amount'))
   // Same days of last month, so the comparison is fair early in the month.
   const lmKey = months[months.length - 2]?.key ?? '', dayNo = today.slice(8, 10)
-  const lastSoFar = sum(pay.filter((p) => String(p.date).startsWith(lmKey) && String(p.date).slice(8, 10) <= dayNo), 'amount')
+  const lastSoFar = sum(cash.filter((p) => String(p.date).startsWith(lmKey) && String(p.date).slice(8, 10) <= dayNo), 'amount')
   const collDelta = lastSoFar > 0 ? ((collectedM - lastSoFar) / lastSoFar) * 100 : undefined
 
   // Reminder plan: invoices that reached a step today with no reminder yet, and reminders queued but not sent.
@@ -64,12 +66,33 @@ export function CollectionsDesk() {
   const tdsOpen = pay.filter((p) => +p.tds > 0 && p.form16a !== 'Received')
   const tdsByCust = [...tdsOpen.reduce((m, p) => { const c = custOf(p.invoice) ?? ''; const x = m.get(c) ?? { c, amt: 0, n: 0, q: new Set<string>() }; x.amt += +p.tds; x.n++; x.q.add(quarterOf(p.date)); return m.set(c, x) }, new Map<string, { c: string; amt: number; n: number; q: Set<string> }>()).values()].sort((a, b) => b.amt - a.amt)
 
+  // Advances still with you, and the oldest open invoice of the same customer to set each one against.
+  const advOpen = adv.map((a) => ({ a, left: advanceLeft(a), inv: owing.filter((i) => i.customer === a.customer).sort((x, y) => String(x.date).localeCompare(String(y.date)))[0] })).filter((x) => x.left > 0.5).sort((x, y) => Number(!!y.inv) - Number(!!x.inv) || y.left - x.left)
+  const advMatch = advOpen.filter((x) => x.inv)
+  // Late-payment interest at 18% a year on invoices over 30 days late that have not been charged interest yet.
+  const charged = new Set(dns.filter((d) => d.reason === 'Interest on late payment').map((d) => d.invoice))
+  const interest = overdue.filter((i) => daysBetween(i.dueDate, today) > 30 && !charged.has(i.id)).map((i) => ({ i, ...lateInterest(i) })).filter((x) => x.amount >= 100).sort((a, b) => b.amount - a.amount)
+  const setOff = (a: R, i: R, left: number) => {
+    const e = getEntity('advances'); if (!e || !user) return
+    const amount = Math.round(Math.min(left, +i.balance) * 100) / 100
+    save(e, { ...a, uses: [...(a.uses ?? []), { invoice: i.id, amount, date: today }] }, user.name, 'set off')
+    flash(`${money(amount)} of ${a.code} set against ${i.number}`)
+  }
+  const chargeInterest = (x: { i: R; days: number; amount: number }) => {
+    const e = getEntity('debitNotes'); if (!e || !user) return
+    const rate = String((x.i.lines ?? [])[0]?.gstRate ?? 18)
+    save(e, { invoice: x.i.id, customer: x.i.customer, date: today, reason: 'Interest on late payment', taxable: x.amount, gstRate: ['0', '5', '18', '40'].includes(rate) ? rate : '18', note: `Interest at 18% a year for ${x.days} days past the due date of ${x.i.number}.` }, user.name)
+    flash(`Debit note raised on ${x.i.number}. Share it with the customer from Debit Notes.`)
+  }
+
   const alerts = paymentsAlerts()
   const c360 = (id?: string) => (id ? `/m/payments/p/customer-360?c=${id}` : undefined)
   const events: TimelineItem[] = [
     ...pay.filter((p) => p.date <= today).map((p) => ({ id: `p-${p.id}`, at: p.date, title: <>{refLabel('customers', custOf(p.invoice))} paid {moneyCompact(+p.amount)}</>, detail: p.mode, tone: 'green' as const, to: c360(custOf(p.invoice)) })),
     ...rem.filter((r) => r.status !== 'Scheduled' && r.scheduledOn <= today).map((r) => ({ id: `r-${r.id}`, at: r.scheduledOn, title: <>{r.channel} reminder for {refLabel('invoices', r.invoice)}</>, detail: `${r.status}${r.promisedOn ? `, promised ${fmtDate(r.promisedOn)}` : ''}`, tone: r.status === 'Failed' ? 'red' as const : 'amber' as const, to: c360(custOf(r.invoice)) })),
     ...inv.filter((i) => i.date <= today).map((i) => ({ id: `i-${i.id}`, at: i.date, title: <>Invoice {i.number} to {refLabel('customers', i.customer)}</>, detail: moneyCompact(+i.total), tone: 'blue' as const, to: c360(i.customer) })),
+    ...dns.filter((d) => d.date <= today).map((d) => ({ id: `d-${d.id}`, at: d.date, title: <>Debit note {d.number} to {refLabel('customers', d.customer)}</>, detail: `${d.reason}, ${moneyCompact(+d.total)}`, tone: 'amber' as const, to: c360(d.customer) })),
+    ...adv.filter((a) => a.date <= today).map((a) => ({ id: `a-${a.id}`, at: a.date, title: <>{refLabel('customers', a.customer)} paid {moneyCompact(+a.amount)} in advance</>, detail: `${a.mode}, ${a.status}`, tone: 'green' as const, to: c360(a.customer) })),
     ...cns.filter((c) => c.date <= today).map((c) => ({ id: `c-${c.id}`, at: c.date, title: <>Credit note {c.number} to {refLabel('customers', c.customer)}</>, detail: `${c.reason}, ${moneyCompact(+c.total)}`, tone: 'violet' as const, to: c360(c.customer) })),
   ]
 
@@ -132,6 +155,7 @@ export function CollectionsDesk() {
         Expect about <Hl tone="good">{moneyCompact(in4)}</Hl> in the next four weeks.
         {planDue.length > 0 && <> Your reminder plan has <Hl tone="warn">{plural(planDue.length, 'reminder')}</Hl> due today.</>}
         {toRaise.length > 0 && <> {plural(toRaise.length, 'repeat invoice')} {toRaise.length === 1 ? 'is' : 'are'} ready to raise.</>}
+        {advMatch.length > 0 && <> <Hl tone="warn">{moneyCompact(advMatch.reduce((a, x) => a + Math.min(x.left, +x.inv!.balance), 0))}</Hl> of customer advances can be set against open invoices.</>}
       </Brief>
 
       <MetricRow className="mb-5" metrics={[
@@ -202,6 +226,33 @@ export function CollectionsDesk() {
               </ul>
             )}
           </Panel>
+          {(advOpen.length > 0 || interest.length > 0) && <div className="grid gap-5 lg:grid-cols-2">
+            <Panel title="Customer advances" kicker={advOpen.length ? `${moneyCompact(advOpen.reduce((a, x) => a + x.left, 0))} still with you` : 'All used'} action={more('/m/payments/e/advances', 'All advances →')} pad={false}>
+              {advOpen.length === 0 ? <Nothing>Every advance has been set against an invoice or refunded.</Nothing> : (
+                <ul className="px-5">
+                  {advOpen.slice(0, 4).map(({ a, left, inv: i }, k, arr) => (
+                    <Item key={a.id} last={k === arr.length - 1}>
+                      <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{refLabel('customers', a.customer)}</p><p className="text-[12px] text-mute">{a.code} · {i ? `${i.number} has ${moneyCompact(+i.balance)} due` : 'No open invoice yet'}</p></div>
+                      <span className="mono text-[13px]">{moneyCompact(left)}</span>
+                      {i && can('advances') && <Mini onClick={() => setOff(a, i, left)}>Set against {i.number}</Mini>}
+                    </Item>))}
+                </ul>
+              )}
+            </Panel>
+            <Panel title="Late-payment interest" kicker="18% a year, over 30 days late" action={more('/m/payments/e/debitNotes', 'Debit notes →')} pad={false}>
+              {interest.length === 0 ? <Nothing>No invoice over 30 days late is waiting for an interest charge.</Nothing> : (
+                <ul className="px-5">
+                  {interest.slice(0, 4).map((x, k, arr) => (
+                    <Item key={x.i.id} last={k === arr.length - 1}>
+                      <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{refLabel('customers', x.i.customer)}</p><p className="text-[12px] text-mute">{x.i.number} · {x.days} days late</p></div>
+                      <span className="mono text-[13px]">{money(x.amount)}</span>
+                      {can('debitNotes') && <Mini onClick={() => chargeInterest(x)}>Raise debit note</Mini>}
+                    </Item>))}
+                  <p className="pb-3 text-[12px] text-mute">Plus GST at the invoice rate. Charge it where your terms or the MSME rules allow, and talk to the customer first if the relationship matters more.</p>
+                </ul>
+              )}
+            </Panel>
+          </div>}
           <Panel title="When the money will come in" kicker="Next four weeks, from promises and each customer’s habit">
             <BarRows format={moneyCompact} color={C.good} rows={[...fc.map((w) => ({ label: w.label, value: w.value, right: <>{moneyCompact(w.value)} <span className="text-faint">· {w.n}</span></> })),
               { label: 'Later', value: later, color: C.mute }, { label: 'Doubtful (90+ days)', value: doubtful, color: C.bad }]} />

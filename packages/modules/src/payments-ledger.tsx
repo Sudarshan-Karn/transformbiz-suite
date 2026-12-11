@@ -4,14 +4,15 @@ import { useRows, PageHeader, Button, Link, money, fmtDate, todayISO, download, 
 import { statementText } from './collect'
 
 type R = Record<string, any>
-type Entry = { id: string; date: string; kind: 'Invoice' | 'Receipt' | 'TDS' | 'Credit note'; ref: string; detail: string; debit: number; credit: number; to?: string }
+type Entry = { id: string; date: string; kind: 'Invoice' | 'Receipt' | 'TDS' | 'Credit note' | 'Debit note' | 'Advance' | 'Refund'; ref: string; detail: string; debit: number; credit: number; to?: string }
 
 /** Start of the Indian financial year (1 April) that `iso` falls in. */
 const fyStart = (iso: string) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7); return `${m <= 3 ? y - 1 : y}-04-01` }
 const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
-/** Every invoice, receipt, TDS deduction and credit note for one customer, with a running balance. */
-export function customerEntries(customerId: string, invoices: R[], payments: R[], credits: R[]): Entry[] {
+/** Every invoice, receipt, TDS deduction, credit and debit note, and advance for one customer, with a running balance.
+ *  An advance is credited when it arrives; setting it against an invoice later moves no money, so it adds no line. */
+export function customerEntries(customerId: string, invoices: R[], payments: R[], credits: R[], debits: R[] = [], advances: R[] = []): Entry[] {
   const mine = invoices.filter((i) => i.customer === customerId), num = new Map(mine.map((i) => [i.id, String(i.number)]))
   const out: Entry[] = []
   for (const i of mine) out.push({ id: `i-${i.id}`, date: i.date, kind: 'Invoice', ref: i.number, detail: `Due ${fmtDate(i.dueDate)}`, debit: +i.total || 0, credit: 0, to: '/m/payments/e/invoices' })
@@ -20,20 +21,26 @@ export function customerEntries(customerId: string, invoices: R[], payments: R[]
     if (+p.tds > 0) out.push({ id: `t-${p.id}`, date: p.date, kind: 'TDS', ref: p.code, detail: `TDS${p.tdsSection ? ` u/s ${p.tdsSection}` : ''} on ${num.get(p.invoice)}${p.form16a === 'Received' ? ', Form 16A received' : ', Form 16A pending'}`, debit: 0, credit: +p.tds, to: '/m/payments/e/payments' })
   }
   for (const c of credits.filter((c) => num.has(c.invoice))) out.push({ id: `c-${c.id}`, date: c.date, kind: 'Credit note', ref: c.number, detail: `${c.reason} on ${num.get(c.invoice)}`, debit: 0, credit: +c.total || 0, to: '/m/payments/e/creditNotes' })
-  const rank = { Invoice: 0, 'Credit note': 1, Receipt: 2, TDS: 3 }
+  for (const d of debits.filter((d) => num.has(d.invoice))) out.push({ id: `d-${d.id}`, date: d.date, kind: 'Debit note', ref: d.number, detail: `${d.reason} on ${num.get(d.invoice)}`, debit: +d.total || 0, credit: 0, to: '/m/payments/e/debitNotes' })
+  for (const a of advances.filter((a) => a.customer === customerId)) {
+    const used = (a.uses ?? []).map((u: R) => num.get(u.invoice)).filter(Boolean)
+    out.push({ id: `a-${a.id}`, date: a.date, kind: 'Advance', ref: a.code, detail: `${a.mode}${a.reference ? ` ${a.reference}` : ''}, advance${used.length ? `, set against ${used.join(', ')}` : ''}`, debit: 0, credit: +a.amount || 0, to: '/m/payments/e/advances' })
+    if (+a.refunded > 0) out.push({ id: `ar-${a.id}`, date: a.refundedOn || a.date, kind: 'Refund', ref: a.code, detail: 'Advance paid back', debit: +a.refunded, credit: 0, to: '/m/payments/e/advances' })
+  }
+  const rank = { Invoice: 0, 'Debit note': 1, 'Credit note': 2, Advance: 3, Receipt: 4, TDS: 5, Refund: 6 }
   return out.sort((a, b) => a.date.localeCompare(b.date) || rank[a.kind] - rank[b.kind])
 }
 
 /** Customer ledger / statement of account: what Swipe calls the payment ledger, printable and shareable. */
 export function CustomerLedger() {
-  const customers = useRows('customers'), invoices = useRows('invoices'), payments = useRows('payments'), credits = useRows('creditNotes')
+  const customers = useRows('customers'), invoices = useRows('invoices'), payments = useRows('payments'), credits = useRows('creditNotes'), dnotes = useRows('debitNotes'), advances = useRows('advances')
   const [params, setParams] = useSearchParams()
   const today = todayISO()
   const owing = useMemo(() => customers.map((c) => ({ c, due: invoices.filter((i) => i.customer === c.id).reduce((a, i) => a + (+i.balance || 0), 0) })).sort((a, b) => b.due - a.due), [customers, invoices])
   const sel = params.get('c') ?? owing[0]?.c.id
   const [from, setFrom] = useState(fyStart(today))
   const c = customers.find((x) => x.id === sel)
-  const all = useMemo(() => (sel ? customerEntries(sel, invoices, payments, credits) : []), [sel, invoices, payments, credits])
+  const all = useMemo(() => (sel ? customerEntries(sel, invoices, payments, credits, dnotes, advances) : []), [sel, invoices, payments, credits, dnotes, advances])
   const before = all.filter((e) => e.date < from), rows = all.filter((e) => e.date >= from && e.date <= today)
   const opening = before.reduce((a, e) => a + e.debit - e.credit, 0)
   let run = opening
@@ -88,7 +95,7 @@ export function CustomerLedger() {
           </div>
           <div className="grid grid-cols-3 gap-6 text-right">
             <div><p className="kicker">Opening</p><p className="mono mt-1 text-[15px]">{money(opening)}</p></div>
-            <div><p className="kicker">Closing</p><p className="mono mt-1 text-[22px] font-semibold">{money(closing)}</p></div>
+            <div><p className="kicker">Closing</p><p className="mono mt-1 text-[22px] font-semibold">{money(closing)}</p>{closing < -0.5 && <p className="text-[12px] text-mute">Their advance with you</p>}</div>
             <div><p className="kicker">Overdue now</p><p className="mono mt-1 text-[15px]" style={{ color: overdue > 0 ? C.bad : undefined }}>{money(overdue)}</p></div>
           </div>
         </div>
