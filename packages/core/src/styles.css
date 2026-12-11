@@ -38,7 +38,7 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 
 .display { font-family: var(--font-display); letter-spacing: -0.022em; font-feature-settings: "tnum" 1, "lnum" 1; }
 .wordmark { font-family: var(--font-brand); font-optical-sizing: auto; letter-spacing: -0.015em; }
-.mono { font-family: var(--font-mono); font-feature-settings: "tnum" 1; }
+.mono { font-feature-settings: "tnum" 1, "lnum" 1; letter-spacing: -0.005em; }
 
 @layer components {
   :where(button, a, select, input, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
