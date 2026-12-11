@@ -1,3 +1,4 @@
+import { getBusinessUpi, setBusinessUpi, UPI_RE } from './paylink'
 import { useState } from 'react'
 import { Check, Minus, Plus, Pencil, Trash2, RotateCcw } from 'lucide-react'
 import type { Entity, Role, User } from './types'
@@ -108,6 +109,7 @@ export function SettingsPage() {
         {!isAdmin && <p className="mt-3 text-[12.5px] text-mute">Only the Owner can edit company settings.</p>}
         {isAdmin && <div className="mt-4 flex items-center gap-3"><Button variant="primary" onClick={() => { setOk(true); setTimeout(() => setOk(false), 2000) }}>Save changes</Button>{ok && <span className="text-[13px] font-medium text-emerald-700">Saved</span>}</div>}
       </div>
+      <UpiCard canEdit={isAdmin} />
       <div className="card p-6">
         <h3 className="display text-[19px] font-semibold">Demo data</h3>
         <p className="mt-1 text-[13.5px] text-mute">Changes are saved only in your browser. Reset any time to restore the original sample data before your next client meeting.</p>
@@ -115,6 +117,24 @@ export function SettingsPage() {
         {!isAdmin && <p className="mt-2 text-[12px] text-faint">Signed in as {user?.role}. Switch to Owner to reset.</p>}
       </div>
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Reset all demo data?" footer={<><Button onClick={() => setConfirm(false)}>Cancel</Button><Button variant="primary" onClick={() => { resetDB(); setConfirm(false) }}>Reset</Button></>}>Everything you added or changed will be replaced with the original sample data.</Modal>
+    </div>
+  )
+}
+
+function UpiCard({ canEdit }: { canEdit: boolean }) {
+  const [v, setV] = useState(getBusinessUpi())
+  const [ok, setOk] = useState(false)
+  const bad = !!v && !UPI_RE.test(v)
+  return (
+    <div className="card mb-5 p-6">
+      <h3 className="display text-[19px] font-semibold">Payments by UPI</h3>
+      <p className="mt-1 text-[13.5px] text-mute">Invoices with money due show a scan-to-pay QR and a UPI payment link for this ID, on screen and on the printed invoice.</p>
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <div className="min-w-[240px] flex-1"><label htmlFor="biz-upi" className="mb-1.5 block text-[12.5px] font-semibold">Business UPI ID</label><input id="biz-upi" className="input" placeholder="yourname@okhdfcbank" value={v} disabled={!canEdit} onChange={(e) => setV(e.target.value.trim())} /></div>
+        {canEdit && <Button variant="primary" disabled={bad} onClick={() => { setBusinessUpi(v); setOk(true); setTimeout(() => setOk(false), 2000) }}>Save</Button>}
+        {ok && <span className="text-[13px] font-medium text-emerald-700">Saved</span>}
+      </div>
+      {bad && <p className="mt-2 text-[12px] font-medium text-red-700">A UPI ID looks like name@bank.</p>}
     </div>
   )
 }

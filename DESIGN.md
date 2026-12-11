@@ -76,3 +76,14 @@ primary button. Charts come from `viz.tsx` so they share colours and spacing.
   Use `ascending` for upcoming items.
 - `useDataVersion()`: re-render when any record changes.
 - `createApp({ ..., home })`: optional landing page for the suite's `/` route.
+
+## Collect, share and import (shared)
+- `collect: (r) => Collectable | null` on an entity puts a UPI scan-to-pay QR, a copyable
+  UPI link and WhatsApp / email buttons in the record drawer, and the QR on the print.
+  Invoices use it. The business UPI ID is set once in Settings (or in the drawer).
+- `upiLink`, `waLink`, `mailLink`, `<QR text />` are exported for other screens (for
+  example a reminder's "Send now" can open `waLink(phone, body)`).
+- `importer: Importer` on an entity adds an Import button that reads a file the user
+  picks; `bankStatementCsv` (from `@tb/modules`) reads HDFC, ICICI, SBI, Axis and Kotak
+  CSV statements, keeps credits and matches them to open invoices.
+- Invoices also export e-invoice JSON (IRP schema 1.1) and e-way bill bulk JSON.

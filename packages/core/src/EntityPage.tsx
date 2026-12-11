@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, FileDown, Kanban, Lock, Pencil, Plus, Printer, Table2, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, FileDown, Upload, Kanban, Lock, Pencil, Plus, Printer, Table2, Trash2, X } from 'lucide-react'
 import type { Entity, Field, Line, QuickAction, Row } from './types'
 import { getRows, removeRow, saveRow, useRows } from './db'
 import { useAuth } from './auth'
@@ -7,6 +7,7 @@ import { cell, getEntity } from './registry'
 import { aggregate, cn, download, fmtDate, fmtTime, money, moneyCompact, num, toCSV, gstTotals, GST_RATES, SELLER } from './util'
 import { Badge, Button, Drawer, Empty, Modal, PageHeader, SearchBox } from './ui'
 import { icon as iconOf } from './icons'
+import { CollectPanel, QR, getBusinessUpi, upiLink, UPI_RE } from './paylink'
 
 const PAGE = 12
 const isNum = (f: Field) => f.type === 'money' || f.type === 'number' || f.type === 'percent'
@@ -128,6 +129,7 @@ function PrintSheet({ e, r }: { e: Entity; r: Row }) {
           {e.fields.filter((f) => f.type === 'lines' && f.party).map((f) => { const g = buyerGstin(f, r); return g ? <tr key="gstin" className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">Buyer GSTIN</td><td className="py-2 font-semibold">{g}</td></tr> : null })}
         </tbody></table>
         {e.fields.filter((f) => f.type === 'lines').map((f) => <div key={f.key} className="mt-6"><LinesTable f={f} row={r} print /></div>)}
+        {(() => { const c = e.collect?.(r), vpa = getBusinessUpi(); return c && c.amount > 0 && UPI_RE.test(vpa) ? <div className="mt-6 flex items-center gap-4"><QR text={upiLink({ vpa, amount: c.amount, note: c.note, ref: c.ref })} size={110} /><p className="text-sm">Scan with any UPI app to pay <b>{money(c.amount)}</b><br /><span className="text-stone-600">UPI ID {vpa}</span></p></div> : null })()}
         <p className="mt-10 text-xs text-stone-500">Generated from the TransformBiz demo. Sample data for demonstration only.</p>
       </div>
     </div>
@@ -164,6 +166,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
   const [del, setDel] = useState<Row | null>(null)
   const [toast, setToast] = useState('')
   const [exp, setExp] = useState<{ i: number; month: string } | null>(null)
+  const [imp, setImp] = useState<{ file: string; rows: Partial<Row>[]; note?: string; error?: string } | null>(null)
   const monthsOf = (i: number) => { const x = e.exports?.[i]; return x ? [...new Set(rows.map(x.month).filter(Boolean) as string[])].sort().reverse() : [] }
   const months = monthsOf(exp?.i ?? 0)
   const [ask, setAsk] = useState<{ a: QuickAction; r: Row; input: Row; err?: string } | null>(null)
@@ -232,6 +235,11 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
       <PageHeader kicker={`${e.label} register`} title={e.plural} subtitle={e.description}
         actions={<>
           <Button onClick={() => download(`${e.key}.csv`, toCSV(filtered, e.fields))}><Download size={15} />Export CSV</Button>
+          {e.importer && canCreate ? <label className="btn btn-ghost cursor-pointer"><Upload size={15} />{e.importer.label}<input type="file" className="sr-only" accept={e.importer.accept ?? '.csv,text/csv,text/plain'} onChange={(ev) => {
+            const file = ev.target.files?.[0]; ev.target.value = ''
+            if (!file) return
+            file.text().then((t) => { try { setImp({ file: file.name, ...e.importer!.parse(t) }) } catch { setImp({ file: file.name, rows: [], error: 'This file could not be read. Save it as CSV and try again.' }) } })
+          }} /></label> : null}
           {e.exports?.length ? <Button onClick={() => setExp({ i: 0, month: months[0] ?? '' })}><FileDown size={15} />{e.exports.length === 1 ? e.exports[0].label : 'Returns & files'}</Button> : null}
           {canCreate ? <Button variant="primary" onClick={openCreate}><Plus size={15} />New {e.label}</Button>
             : <span className="flex items-center gap-1.5 border border-line2 px-3 py-1.5 text-[12.5px] text-mute"><Lock size={12} />Read-only for your role</span>}
@@ -369,6 +377,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
           <dl className="grid gap-x-8 sm:grid-cols-2">
             {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <div key={f.key} className={cn('border-b border-line py-3', (f.type === 'textarea' || f.type === 'lines') && 'sm:col-span-2')}><dt className="kicker">{f.label}</dt><dd className={cn('mt-1 text-[14.5px]', isNum(f) && 'mono')}><Cell f={f} r={drawer.row} /></dd></div>)}
           </dl>
+          {e.collect && (() => { const c = e.collect!(rows.find((x) => x.id === drawer.row.id) ?? drawer.row); return c && c.amount > 0 ? <CollectPanel c={c} /> : null })()}
           <History e={e} r={drawer.row} />
         </>) : (
           <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
@@ -397,6 +406,20 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
           {ask.a.form!.note && <p className="text-[13px] text-mute">{typeof ask.a.form!.note === 'function' ? ask.a.form!.note(ask.r) : ask.a.form!.note}</p>}
           {ask.a.form!.fields.map((f) => <div key={f.key}><label className="mb-1 block text-[12.5px] font-semibold">{f.label}</label><Input f={f} value={ask.input[f.key]} row={ask.input} onChange={(v) => setAsk({ ...ask, err: undefined, input: { ...ask.input, [f.key]: v } })} />{f.hint && f.hint !== 'preview' && <p className="mt-1 text-[12px] text-faint">{f.hint}</p>}</div>)}
           {ask.err && <p className="text-[12.5px] font-medium text-red-700">{ask.err}</p>}
+        </div>}
+      </Modal>
+
+      <Modal open={!!imp} onClose={() => setImp(null)} title={e.importer?.label ?? 'Import'}
+        footer={<><Button onClick={() => setImp(null)}>Cancel</Button><Button variant="primary" disabled={!imp?.rows.length} onClick={() => {
+          if (!imp) return
+          ;[...imp.rows].reverse().forEach((r) => saveRow(e, r, user!.name, 'imported'))
+          flash(`${imp.rows.length} ${imp.rows.length === 1 ? e.label.toLowerCase() : e.plural.toLowerCase()} added`); setImp(null)
+        }}><Upload size={15} />Add {imp?.rows.length ?? 0}</Button></>}>
+        {imp && <div className="space-y-2.5 text-ink">
+          <p className="text-[13px]"><b>{imp.file}</b></p>
+          {imp.error ? <p className="text-[13px] font-medium text-red-700">{imp.error}</p> : <p className="text-[13px]">{imp.rows.length} {imp.rows.length === 1 ? 'entry' : 'entries'} ready to add.</p>}
+          {imp.note && <p className="text-[12.5px] leading-relaxed text-mute">{imp.note}</p>}
+          {e.importer?.hint && <p className="text-[12px] leading-relaxed text-faint">{e.importer.hint}</p>}
         </div>}
       </Modal>
 

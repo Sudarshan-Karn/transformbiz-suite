@@ -13,3 +13,5 @@ export const ALL_MODULES = [delegation, kpi, sales, paymentsMod, inventory, proc
 import { DelegationHome, KpiHome, SalesHome, PaymentsHome, InventoryHome, ProcurementHome, PayrollHome, WorkflowHome } from './homes'
 delegation.home = DelegationHome; kpi.home = KpiHome; sales.home = SalesHome; paymentsMod.home = PaymentsHome
 inventory.home = InventoryHome; procurement.home = ProcurementHome; payrollMod.home = PayrollHome; workflow.home = WorkflowHome
+export { bankStatementCsv, matchCredit } from './bank'
+export { eInvoiceJson, eWayBillJson, gstr1B2B, gstr1HSN, tallySales, pfEcr } from './filings'

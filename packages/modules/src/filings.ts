@@ -101,3 +101,69 @@ export const pfEcr: ExportDef = {
     return { name: `ECR_${tag(m)}.txt`, text: lines.join('\n') + '\n', type: 'text/plain' }
   },
 }
+
+/* ---------------- e-invoice (IRP) and e-way bill (NIC) JSON ---------------- */
+
+/** Central PIN code of each sample city; real customers carry their own address and PIN. */
+const PIN: Record<string, number> = { Mumbai: 400001, Delhi: 110001, Bengaluru: 560001, Chennai: 600001, Pune: 411001, Ahmedabad: 380001, Surat: 395003, Jaipur: 302001, Kolkata: 700001, Hyderabad: 500001, Ludhiana: 141001, Coimbatore: 641001 }
+/** '2026-11-27' -> '27/11/2026', the date style the IRP and e-way bill portal read */
+const slashDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
+const sellerAddr = () => { const m = SELLER.address.match(/^(.*),\s*([A-Za-z ]+)\s+(\d{6})$/); return { addr: m?.[1] ?? SELLER.address, place: m?.[2] ?? 'Mumbai', pin: +(m?.[3] ?? 400001) } }
+function party(inv: Row) {
+  const c = getRows('customers').find((x) => x.id === inv.customer)
+  const b = buyer(inv), city = String(c?.city ?? '')
+  return { ...b, addr: String(c?.address || city || 'Address'), place: city || 'City', pin: +(c?.pincode || PIN[city] || 0) }
+}
+const b2b = (rows: Row[]) => [...rows].filter((r) => /^\d{2}[A-Z0-9]{13}$/.test(buyer(r).gstin)).sort(byDate)
+
+/** IRP e-invoice JSON (schema 1.1): a list of invoices to upload in the e-invoice portal's bulk tool or send through a GSP. */
+export const eInvoiceJson: ExportDef = {
+  label: 'e-Invoice: IRP JSON (schema 1.1)',
+  hint: 'One e-invoice per B2B invoice in the month, in the IRP’s JSON format. Upload it on the e-invoice portal (or through your GSP) to get each IRN and signed QR, then add the IRN to the invoice. Buyer address and PIN are taken from the customer record; check them first.',
+  month: invMonth,
+  build: (rows, m) => {
+    const s = sellerAddr()
+    const list = b2b(rows).map((inv) => {
+      const p = party(inv)
+      const items = ((inv.lines ?? []) as Line[]).map((l, i) => {
+        const t = lineTax(l, p.inter)
+        return { SlNo: String(i + 1), PrdDesc: l.item, IsServc: 'N', HsnCd: String(l.hsn ?? ''), Qty: +l.qty || 0, Unit: UQC[l.unit ?? ''] ?? 'OTH', UnitPrice: r2(+l.rate || 0), TotAmt: r2(t.taxable), AssAmt: r2(t.taxable), GstRt: +l.gstRate || 0, IgstAmt: r2(t.igst), CgstAmt: r2(t.cgst), SgstAmt: r2(t.sgst), TotItemVal: r2(t.taxable + t.igst + t.cgst + t.sgst) }
+      })
+      const sum = (k: 'AssAmt' | 'CgstAmt' | 'SgstAmt' | 'IgstAmt' | 'TotItemVal') => r2(items.reduce((a, x) => a + x[k], 0))
+      return {
+        Version: '1.1',
+        TranDtls: { TaxSch: 'GST', SupTyp: 'B2B', RegRev: 'N', IgstOnIntra: 'N' },
+        DocDtls: { Typ: 'INV', No: String(inv.number).slice(0, 16), Dt: slashDate(inv.date) },
+        SellerDtls: { Gstin: SELLER.gstin, LglNm: SELLER.name, Addr1: s.addr, Loc: s.place, Pin: s.pin, Stcd: SELLER.state },
+        BuyerDtls: { Gstin: p.gstin, LglNm: p.name, Pos: p.code, Addr1: p.addr, Loc: p.place, Pin: p.pin, Stcd: p.code },
+        ItemList: items,
+        ValDtls: { AssVal: sum('AssAmt'), CgstVal: sum('CgstAmt'), SgstVal: sum('SgstAmt'), IgstVal: sum('IgstAmt'), TotInvVal: sum('TotItemVal') },
+      }
+    })
+    return { name: `eInvoice_${tag(m)}.json`, text: JSON.stringify(list, null, 2), type: 'application/json' }
+  },
+}
+
+/** NIC e-way bill bulk JSON for invoices over ₹50,000 (goods moving by road). */
+export const eWayBillJson: ExportDef = {
+  label: 'e-Way bills: bulk JSON (over ₹50,000)',
+  hint: 'Part A for every invoice over ₹50,000 in the month, in the e-way bill portal’s bulk upload format, by road with distance worked out from the PIN codes. Add the vehicle number (Part B) on the portal or in the file before the goods move.',
+  month: invMonth,
+  build: (rows, m) => {
+    const s = sellerAddr()
+    const billLists = [...rows].filter((r) => (+r.total || 0) > 50000).sort(byDate).map((inv) => {
+      const p = party(inv), lines = (inv.lines ?? []) as Line[]
+      const t = lines.map((l) => lineTax(l, p.inter)), sum = (k: 'taxable' | 'igst' | 'cgst' | 'sgst') => r2(t.reduce((a, x) => a + x[k], 0))
+      return {
+        userGstin: SELLER.gstin, supplyType: 'O', subSupplyType: 1, subSupplyDesc: '', docType: 'INV', docNo: String(inv.number), docDate: slashDate(inv.date),
+        fromGstin: SELLER.gstin, fromTrdName: SELLER.name, fromAddr1: s.addr, fromAddr2: '', fromPlace: s.place, fromPincode: s.pin, fromStateCode: +SELLER.state, actFromStateCode: +SELLER.state,
+        toGstin: p.gstin || 'URP', toTrdName: p.name, toAddr1: p.addr, toAddr2: '', toPlace: p.place, toPincode: p.pin, toStateCode: +p.code, actToStateCode: +p.code,
+        transactionType: 1, totalValue: sum('taxable'), cgstValue: sum('cgst'), sgstValue: sum('sgst'), igstValue: sum('igst'), cessValue: 0, cessNonAdvolValue: 0, otherValue: 0,
+        totInvValue: r2(sum('taxable') + sum('cgst') + sum('sgst') + sum('igst')),
+        transMode: 1, transDistance: 0, transporterId: '', transporterName: '', transDocNo: '', transDocDate: '', vehicleNo: '', vehicleType: 'R',
+        itemList: lines.map((l, i) => ({ itemNo: i + 1, productName: l.item, productDesc: l.item, hsnCode: +String(l.hsn ?? '').replace(/\D/g, '') || 0, quantity: +l.qty || 0, qtyUnit: UQC[l.unit ?? ''] ?? 'OTH', taxableAmount: r2(t[i].taxable), sgstRate: p.inter ? 0 : (+l.gstRate || 0) / 2, cgstRate: p.inter ? 0 : (+l.gstRate || 0) / 2, igstRate: p.inter ? +l.gstRate || 0 : 0, cessRate: 0, cessNonAdvol: 0 })),
+      }
+    })
+    return { name: `EWayBills_${tag(m)}.json`, text: JSON.stringify({ version: '1.0.0621', billLists }, null, 2), type: 'application/json' }
+  },
+}

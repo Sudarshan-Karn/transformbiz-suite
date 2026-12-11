@@ -1,7 +1,7 @@
 import type { Entity, Field, Line, Row } from '@tb/core'
-import { COMPANY_A, COMPANY_B, CITIES, NAMES, daysBetween, todayISO, makeRng, gstTotals, getRows, getEntity, money } from '@tb/core'
+import { COMPANY_A, COMPANY_B, CITIES, NAMES, daysBetween, todayISO, makeRng, gstTotals, getRows, getEntity, money, fmtDate, SELLER } from '@tb/core'
 import { f, N, id, A } from './h'
-import { gstr1B2B, gstr1HSN, tallySales } from './filings'
+import { gstr1B2B, gstr1HSN, tallySales, eInvoiceJson, eWayBillJson } from './filings'
 
 const phone = (r: ReturnType<typeof makeRng>) => `+91 9${r.int(100, 999)}${r.int(10, 99)}${r.int(100, 999)}`.replace(/(\d{5})(\d{5})$/, '$1 $2')
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, '')
@@ -119,7 +119,17 @@ export const products: Entity = {
 export const invoices: Entity = {
   key: 'invoices', label: 'Invoice', plural: 'Invoices', icon: 'receipt', description: 'GST invoices with HSN-wise items, CGST/SGST or IGST worked out from the buyer’s state, and part payments.', printable: true,
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'INV-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
-  exports: [gstr1B2B, gstr1HSN, tallySales],
+  exports: [gstr1B2B, gstr1HSN, eInvoiceJson, eWayBillJson, tallySales],
+  collect: (r) => {
+    if (!(r.balance > 0)) return null
+    const c = getRows('customers').find((x) => x.id === r.customer)
+    const overdue = r.status === 'Overdue'
+    return {
+      amount: r.balance, note: `Invoice ${r.number}`, ref: String(r.number), to: { name: c?.contact || c?.name, phone: c?.phone, email: c?.email },
+      subject: `${overdue ? 'Payment reminder' : 'Payment due'}: ${r.number} for ${money(r.balance)}`,
+      message: (upi) => `Dear ${c?.contact || c?.name || 'Sir/Madam'},\n\n${overdue ? 'A reminder that' : 'This is to let you know that'} ${money(r.balance)} is ${overdue ? 'pending' : 'due'} on invoice ${r.number} dated ${fmtDate(r.date)}${r.dueDate ? `, due on ${fmtDate(r.dueDate)}` : ''}.${upi ? `\n\nYou can pay by UPI to ${upi} (note: ${r.number}), or by bank transfer quoting the invoice number.` : ' Please quote the invoice number when you pay.'}\n\nThank you,\nAccounts, ${SELLER.name}`,
+    }
+  },
   actions: [{ label: 'Record payment', icon: 'cash', tone: 'green', toast: 'Payment recorded & receipt created', when: (r) => r.balance > 0,
     form: {
       title: (r) => `Record a payment for ${r.number}`, submit: 'Record payment',

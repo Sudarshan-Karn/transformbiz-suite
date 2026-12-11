@@ -54,6 +54,14 @@ export interface QuickAction {
   toast?: string
 }
 
+/** Reads a file (CSV or text) into new rows; the page shows the note and count before anything is added. */
+export interface Importer {
+  label: string
+  hint?: string
+  accept?: string
+  parse: (text: string) => { rows: Partial<Row>[]; note?: string; error?: string }
+}
+
 /** A file built from one month of a register. */
 export interface ExportDef {
   label: string
@@ -90,6 +98,10 @@ export interface Entity {
   /** downloads built from the whole register for one month, e.g. a GSTR-1 sheet or a PF ECR file */
   exports?: ExportDef[]
   defaultSort?: { key: string; dir: 'asc' | 'desc' }
+  /** money still to collect on a record: shows a UPI QR, a payment link and WhatsApp / email buttons in its drawer and on the print */
+  collect?: (r: Row) => import('./paylink').Collectable | null
+  /** bring rows in from a file the user picks, e.g. a bank statement CSV */
+  importer?: Importer
   /** summary chips above the table */
   stats?: { label: string; agg: 'count' | 'sum'; field?: string; where?: (r: Row) => boolean; format?: 'money' | 'number' }[]
 }
