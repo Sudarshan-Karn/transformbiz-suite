@@ -188,7 +188,7 @@ export function InventoryHome() {
             )}
           </Panel>
 
-          <div id="slow" className="scroll-mt-6"><Panel title="Cash stuck in slow stock" kicker="No sale in 90 days" pad={false}>
+          <div id="slow" className="scroll-mt-6"><Panel title="Cash stuck in slow stock" kicker="No sale in 90 days" action={more('/m/inventory/p/abc', 'ABC and ageing →')} pad={false}>
             {slow.length === 0 ? <Nothing>Every item has sold in the last 90 days.</Nothing> : (
               <ul className="px-5">
                 {slow.slice(0, 5).map((p, i, a) => { const last = pace.get(p.id)?.lastOut; return (

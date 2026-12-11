@@ -3,6 +3,7 @@ import type { Entity, ModuleDef, Row, Alert } from '@tb/core'
 import { daysBetween, todayISO, getRows, fmtDate, moneyCompact, refLabel } from '@tb/core'
 import { LabelsPage } from './inventory-labels'
 import { PickPage, CountPage } from './inventory-ops'
+import { AnalysisPage } from './inventory-analysis'
 import { f, N, id, A } from './h'
 import { products, vendors, CATALOG, PERISHABLE } from './common'
 import { purchaseOrders } from './procurement'
@@ -140,9 +141,9 @@ export const inventory: ModuleDef = {
   id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', accent: "#1F5F99", homeLabel: "Stock room", quote: "Either we're out of the fast movers or cash is stuck in the slow ones.", proof: [{ big: "35–40%", label: "lower inventory cost" }, { big: "Zero", label: "stockouts on tracked items" }],
   tagline: 'End stockouts and cash stuck in slow stock. Reorder alerts that raise the purchase order, scan-to-update stock, multi-location and expiry tracking.',
   problem: 'Stockouts & overstocking tying up capital', results: '35–40% cost reduction | Zero stockouts | 15–20% less wastage',
-  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Pick lists by bin, oldest expiry first', 'Stock counts that post the difference', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'Batch & expiry tracking'],
+  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Pick lists by bin, oldest expiry first', 'Stock counts that post the difference', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'ABC classes and stock ageing', 'Batch & expiry tracking'],
   entities: [products, stockLevels, transfers, pickLists, movements, purchaseOrders, vendors],
-  pages: [{ path: 'pick', label: 'Pick an order', icon: 'cart', element: createElement(PickPage) }, { path: 'count', label: 'Stock count', icon: 'check', element: createElement(CountPage) }, { path: 'labels', label: 'Barcode labels', icon: 'list', element: createElement(LabelsPage) }],
+  pages: [{ path: 'pick', label: 'Pick an order', icon: 'cart', element: createElement(PickPage) }, { path: 'count', label: 'Stock count', icon: 'check', element: createElement(CountPage) }, { path: 'labels', label: 'Barcode labels', icon: 'list', element: createElement(LabelsPage) }, { path: 'abc', label: 'ABC and ageing', icon: 'chart', element: createElement(AnalysisPage) }],
   alerts: inventoryAlerts,
   dashboard: [
     { type: 'kpi', label: 'Stock value', entity: 'products', agg: 'sum', field: 'stockValue', format: 'money', icon: 'wallet', tone: 'blue', hint: 'At cost, all locations' },
