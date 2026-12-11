@@ -219,62 +219,6 @@ export function DelegationHome() {
   )
 }
 
-/* ───────────── Sales ───────────── */
-export function SalesHome() {
-  const ls = useRows('leads'), fu = useRows('followUps'), { can, run, toast } = useAct()
-  const STAGES = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Won']
-  const open = ls.filter((l) => !['Won', 'Lost'].includes(l.stage))
-  const cold = by(open.filter((l) => l.risk === 'High'), (l) => -l.value)
-  const won = ls.filter((l) => l.stage === 'Won'), lost = ls.filter((l) => l.stage === 'Lost')
-  const rate = won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : 0
-  const due = by(fu.filter((f) => f.status !== 'Done' && f.dueDate <= todayISO()), (f) => +new Date(f.dueDate))
-  return (
-    <Page title="Pipeline" kicker="Sales Workflow Automation" toast={toast}>
-      <Brief kicker="This week">
-        <Hl>{moneyCompact(sum(open, 'value'))}</Hl> is open across {plural(open.length, 'deal')}.{' '}
-        {cold.length ? <><Hl tone="bad">{moneyCompact(sum(cold, 'value'))}</Hl> of it in {plural(cold.length, 'deal')} is going cold.</> : 'Every deal has had recent contact.'}{' '}
-        {due.length ? <><Hl tone="warn">{plural(due.length, 'follow-up')}</Hl> {due.length === 1 ? 'is' : 'are'} due or late.</> : 'Follow-ups are up to date.'}
-      </Brief>
-      <Grid>
-        <Stack>
-          <Panel title="Where the money sits" kicker="Pipeline by stage" action={more('/m/sales/e/leads', 'Open board →')}>
-            <BarRows format={moneyCompact} rows={STAGES.map((s) => { const g = ls.filter((l) => l.stage === s); return { label: s, value: sum(g, 'value'), color: s === 'Won' ? C.good : undefined, right: <>{moneyCompact(sum(g, 'value'))} <span className="text-faint">· {g.length}</span></> } })} />
-            <p className="mt-4 border-t border-line pt-3 text-[12.5px] text-mute">Win rate on closed deals: <b className="mono text-ink">{rate}%</b> · {won.length} won, {lost.length} lost</p>
-          </Panel>
-          <Panel title="Going cold" kicker="High-risk deals" pad={false}>
-            {cold.length === 0 ? <Nothing>No deals at risk.</Nothing> : (
-              <ul className="px-5">
-                {cold.slice(0, 5).map((l, i, a) => (
-                  <Row key={l.id} last={i === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{l.name}</p><p className="text-[12.5px] text-mute">{l.stage} · {refLabel('employees', l.owner)} · quiet for {daysBetween(l.lastActivity, todayISO())}d</p></div>
-                    <span className="mono text-[13px]">{moneyCompact(l.value)}</span>
-                    {can('followUps', 'create') && <Mini onClick={() => run('followUps', { title: `Re-engage ${l.name}`, lead: l.id, type: 'Call', dueDate: todayISO(), assignee: l.owner, status: 'Open' }, `Follow-up created for ${l.name}`)}>Nudge</Mini>}
-                  </Row>
-                ))}
-              </ul>
-            )}
-          </Panel>
-        </Stack>
-        <Panel title="Follow-ups due" kicker="Today and earlier" action={more('/m/sales/e/followUps', 'All →')} pad={false}>
-          {due.length === 0 ? <Nothing>Nothing due.</Nothing> : (
-            <ul className="px-5">
-              {due.slice(0, 7).map((f, i, a) => {
-                const late = daysBetween(f.dueDate, todayISO())
-                return (
-                  <Row key={f.id} last={i === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[13.5px]">{f.title}</p><p className="text-[12px] text-mute">{f.type} · <span style={{ color: late > 0 ? C.bad : undefined }}>{late > 0 ? `${late}d late` : 'today'}</span></p></div>
-                    {can('followUps', 'edit') && <Mini onClick={() => run('followUps', { ...f, status: 'Done' }, 'Marked done')}>Done</Mini>}
-                  </Row>
-                )
-              })}
-            </ul>
-          )}
-        </Panel>
-      </Grid>
-    </Page>
-  )
-}
-
 /* ───────────── Payments ───────────── */
 export function PaymentsHome() {
   const inv = useRows('invoices'), pay = useRows('payments'), bank = useRows('bankTxns'), { can, run, toast } = useAct()
