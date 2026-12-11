@@ -1,7 +1,12 @@
+import { paymentsAlerts } from './alerts'
+import { createElement } from 'react'
 import type { Entity, ModuleDef } from '@tb/core'
 import { f, N, id, A } from './h'
 import { customers, invoices, MODES, refFor } from './common'
-import { todayISO, daysBetween, getRows, patchRow, refLabel, money, fmtDate } from '@tb/core'
+import { todayISO, daysBetween, getRows, patchRow } from '@tb/core'
+import { reminderText } from './collect'
+import { activities } from './crm-data'
+import { Customer360 } from './crm360'
 import type { Row } from '@tb/core'
 
 /** Keep an invoice's "received" in step with the receipts recorded against it. */
@@ -12,15 +17,7 @@ function syncInvoice(p: Row) {
   patchRow('invoices', inv.id, { paid, collectDays: paid >= inv.total && last ? Math.max(1, daysBetween(inv.date, last)) : undefined })
 }
 
-/** The text a customer would receive, so the owner sees exactly what goes out. */
-export function reminderText(inv: Record<string, any>, channel: string, tone: string) {
-  const who = refLabel('customers', inv.customer), late = Math.max(0, daysBetween(inv.dueDate, todayISO()))
-  const open = tone === 'Final notice' ? `This is a final reminder that` : tone === 'Firm' ? `A reminder that` : `Hope you are well. Just a gentle reminder that`
-  const body = `${open} invoice ${inv.number} for ${money(inv.balance)} was due on ${fmtDate(inv.dueDate)}${late ? ` (${late} days ago)` : ''}. Please arrange payment by NEFT/UPI to the account on the invoice and share the UTR once done.`
-  return channel === 'Email'
-    ? `Subject: Payment reminder – ${inv.number}\n\nDear ${who} team,\n\n${body}\n\nThank you,\nAccounts, TransformBiz Demo Pvt. Ltd.`
-    : `Hello ${who}. ${body} Thank you – Accounts, TransformBiz Demo`
-}
+export { reminderText } from './collect'
 
 const payments: Entity = {
   key: 'payments', label: 'Payment', plural: 'Payments Received', icon: 'cash', description: 'Every rupee received, linked to its invoice.',
@@ -41,13 +38,25 @@ const reminders: Entity = {
   actions: [{ label: 'Send now', icon: 'send', tone: 'blue', toast: 'Marked as sent (demo: nothing left your browser)', when: (r) => r.status === 'Scheduled',
     form: { title: (r) => `Preview: ${r.channel ?? 'WhatsApp'} reminder`, submit: 'Mark as sent', note: 'This is the exact message the customer gets. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number or email.',
       fields: [{ key: 'body', label: 'Message', type: 'textarea', hint: 'preview' }], defaults: (r) => { const inv = getRows('invoices').find((i) => i.id === r.invoice); return { body: r.body || (inv ? reminderText(inv, r.channel, r.tone) : r.message) } } },
-    patch: (_r, x) => ({ status: 'Sent', scheduledOn: todayISO(), body: x.body }) }],
-  fields: [f.text('message', 'Message', { required: true }), f.area('body', 'Full text'), f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.sel('channel', 'Channel', ['WhatsApp', 'Email', 'SMS', 'Call'], { filter: true }), f.sel('tone', 'Tone', ['Gentle', 'Firm', 'Final notice'], { hideInTable: true }), f.date('scheduledOn', 'Scheduled'), f.sel('status', 'Status', ['Scheduled', 'Sent', 'Replied', 'Failed'], { tabs: true })],
+    patch: (_r, x) => ({ status: 'Sent', scheduledOn: todayISO(), body: x.body }) },
+    { label: 'Log promise to pay', icon: 'calendar', tone: 'green', toast: 'Promise logged. It shows on the Collections desk until the money arrives.', when: (r) => ['Sent', 'Replied'].includes(r.status) && !r.promisedOn,
+      form: { title: 'When did they promise to pay?', submit: 'Log promise', note: 'Promises show on the Collections desk, and a broken one is flagged the day after.',
+        fields: [{ key: 'promisedOn', label: 'Promised date', type: 'date' }, { key: 'promisedAmount', label: 'Amount promised (₹)', type: 'money' }],
+        defaults: (r) => { const inv = getRows('invoices').find((i) => i.id === r.invoice); const d = new Date(); d.setDate(d.getDate() + 3); return { promisedOn: d.toISOString().slice(0, 10), promisedAmount: inv?.balance ?? 0 } },
+        validate: (x) => !x.promisedOn ? 'Pick the date they promised.' : x.promisedOn < todayISO() ? 'The promised date can’t be in the past.' : !(+x.promisedAmount > 0) ? 'Enter the amount they promised.' : null },
+      patch: (_r, x) => ({ status: 'Replied', promisedOn: x.promisedOn, promisedAmount: +x.promisedAmount }) }],
+  fields: [f.text('message', 'Message', { required: true }), f.area('body', 'Full text'), f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.sel('channel', 'Channel', ['WhatsApp', 'Email', 'SMS', 'Call'], { filter: true }), f.sel('tone', 'Tone', ['Gentle', 'Firm', 'Final notice'], { hideInTable: true }), f.date('scheduledOn', 'Scheduled'), f.sel('status', 'Status', ['Scheduled', 'Sent', 'Replied', 'Failed'], { tabs: true }),
+    f.date('promisedOn', 'Promised to pay on'), f.money('promisedAmount', 'Promised amount', { hideInTable: true })],
   seed: (r, get) => get('invoices').filter((i) => i.status === 'Overdue' || i.status === 'Partial').flatMap((i) => {
     const tone = i.ageBucket === '90+' || i.ageBucket === '61-90' ? 'Final notice' : i.ageBucket === '31-60' ? 'Firm' : 'Gentle'
     const channel = r.pick(['WhatsApp', 'WhatsApp', 'Email', 'SMS'])
     return [{ message: `${tone} reminder for ${i.number}`, body: reminderText(i, channel, tone), invoice: i.id, channel, tone, scheduledOn: r.day(-r.int(0, 12)), status: r.pick(['Sent', 'Replied', 'Sent', 'Failed']) }]
-  }).slice(0, 18).concat([{ message: 'Gentle reminder due tomorrow', body: '', invoice: 'invoices-3', channel: 'WhatsApp', tone: 'Gentle', scheduledOn: r.day(1), status: 'Scheduled' }]),
+  }).slice(0, 18).map((x, k) => {
+    // Customers who replied promised a date: some still ahead, a couple already missed.
+    if (x.status !== 'Replied') return x
+    const inv = get('invoices').find((i) => i.id === x.invoice), d = new Date(); d.setDate(d.getDate() + ((k * 3) % 11) - 3)
+    return { ...x, promisedOn: d.toISOString().slice(0, 10), promisedAmount: inv?.balance ?? 0 }
+  }).concat([{ message: 'Gentle reminder due tomorrow', body: '', invoice: 'invoices-3', channel: 'WhatsApp', tone: 'Gentle', scheduledOn: r.day(1), status: 'Scheduled' }]),
 }
 
 const bank: Entity = {
@@ -63,8 +72,10 @@ export const paymentsMod: ModuleDef = {
   id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
-  features: ['Payment reminders you preview before they go', 'GST invoices with part payments', 'Ageing reports & analytics', 'GSTR-1 and Tally files from your invoices', 'Bank entries matched to invoices'],
-  entities: [invoices, payments, reminders, bank, customers],
+  features: ['Expected cash in for the next four weeks, customer by customer', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing reports & analytics', 'GSTR-1 and Tally files from your invoices', 'Bank entries matched to invoices'],
+  entities: [invoices, payments, reminders, bank, activities, customers],
+  pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }],
+  alerts: paymentsAlerts,
   dashboard: [
     { type: 'kpi', label: 'Total outstanding', entity: 'invoices', agg: 'sum', field: 'balance', format: 'money', icon: 'wallet', tone: 'blue', hint: 'Yet to be collected' },
     { type: 'kpi', label: 'Overdue amount', entity: 'invoices', agg: 'sum', field: 'balance', where: (r) => r.status === 'Overdue', format: 'money', icon: 'alert', tone: 'red', hint: 'Past due date' },

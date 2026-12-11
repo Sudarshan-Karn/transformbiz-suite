@@ -1,0 +1,229 @@
+import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import {
+  useRows, getEntity, save, useAuth, permsFor, Link, Badge, Panel, PageHeader, Modal, Button, C,
+  MetricRow, WorkArea, Timeline, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel,
+} from '@tb/core'
+import type { TimelineItem } from '@tb/core'
+import { payProfile, health, reminderText, statementText } from './collect'
+
+type R = Record<string, any>
+const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
+const plural = (n: number, w: string) => `${n} ${n === 1 ? w : w + 's'}`
+const OPEN = (l: R) => !['Won', 'Lost'].includes(l.stage)
+const TONE = { good: C.good, warn: C.warn, bad: C.bad }
+
+function useAct() {
+  const { user } = useAuth()
+  const [msg, setMsg] = useState('')
+  const can = (key: string, a: 'view' | 'create' | 'edit' = 'create') => { const e = getEntity(key); return !!e && !!user && permsFor(e, user.role).includes(a) }
+  const run = (key: string, row: R, toast: string, verb?: string) => {
+    const e = getEntity(key); if (e) save(e, row, user!.name, verb)
+    setMsg(toast); setTimeout(() => setMsg(''), 2400)
+  }
+  const flash = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2400) }
+  const toast = msg ? <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{msg}</div> : null
+  return { can, run, flash, toast, user }
+}
+
+/** Everything about one customer on one page: what they buy, owe and say, and what to do next. */
+export function Customer360() {
+  const customers = useRows('customers'), invoices = useRows('invoices'), leads = useRows('leads')
+  const [params, setParams] = useSearchParams()
+  const [q, setQ] = useState('')
+  const scored = useMemo(() => customers.map((c) => {
+    const p = payProfile(c.id, invoices), deals = leads.filter((l) => l.customer === c.id && OPEN(l)).length
+    return { c, p, h: health(p, +c.creditLimit || 0, deals) }
+  }).sort((a, b) => a.h.score - b.h.score || b.p.outstanding - a.p.outstanding), [customers, invoices, leads])
+  const sel = params.get('c') ?? scored[0]?.c.id
+  const pick = (id: string) => setParams({ c: id }, { replace: true })
+  const shown = scored.filter(({ c }) => !q || `${c.name} ${c.city} ${c.contact}`.toLowerCase().includes(q.toLowerCase()))
+  const cur = scored.find((s) => s.c.id === sel)
+  const atRisk = scored.filter((s) => s.h.label === 'At risk')
+  return (
+    <div className="fade-in">
+      <PageHeader kicker="360° view" title="Customer 360"
+        subtitle={`One page per customer: what they buy, what they owe, how they pay and what was said. ${atRisk.length ? `${plural(atRisk.length, 'customer')} need attention, worst first.` : 'All customers look healthy.'}`} />
+      <div className="grid items-start gap-5 2xl:grid-cols-[280px_minmax(0,1fr)]">
+        <aside className="card overflow-hidden">
+          <div className="border-b border-line p-3"><input className="input" placeholder="Find a customer…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a customer" /></div>
+          <select className="input m-3 !w-[calc(100%-24px)] 2xl:hidden" value={sel} onChange={(e) => pick(e.target.value)} aria-label="Customer">
+            {shown.map(({ c, h }) => <option key={c.id} value={c.id}>{c.name} · {h.label}</option>)}
+          </select>
+          <ul className="hidden max-h-[720px] overflow-y-auto 2xl:block">
+            {shown.map(({ c, p, h }) => (
+              <li key={c.id}>
+                <button onClick={() => pick(c.id)} className={`flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left transition hover:bg-paper ${c.id === sel ? 'bg-accent-soft' : ''}`} style={c.id === sel ? { boxShadow: 'inset 3px 0 0 var(--accent)' } : undefined}>
+                  <span className="mono w-8 shrink-0 text-[13px] font-semibold" style={{ color: TONE[h.tone] }}>{h.score}</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] font-medium">{c.name}</span><span className="block truncate text-[12px] text-mute">{c.city}{p.overdue > 0 ? ` · ${moneyCompact(p.overdue)} overdue` : p.outstanding > 0 ? ` · ${moneyCompact(p.outstanding)} due` : ''}</span></span>
+                </button>
+              </li>
+            ))}
+            {shown.length === 0 && <li className="p-6 text-center text-[13px] text-mute">No customer matches “{q}”.</li>}
+          </ul>
+        </aside>
+        {cur ? <Profile key={cur.c.id} c={cur.c} /> : <div className="card p-10 text-center text-mute">Pick a customer.</div>}
+      </div>
+    </div>
+  )
+}
+
+function Profile({ c }: { c: R }) {
+  const invoices = useRows('invoices'), payments = useRows('payments'), quotes = useRows('quotations'), leads = useRows('leads')
+  const reminders = useRows('reminders'), acts = useRows('activities'), followUps = useRows('followUps')
+  const { can, run, flash, toast, user } = useAct()
+  const p = payProfile(c.id, invoices)
+  const mine = invoices.filter((i) => i.customer === c.id), ids = new Set(mine.map((i) => i.id))
+  const deals = leads.filter((l) => l.customer === c.id), open = deals.filter(OPEN)
+  const h = health(p, +c.creditLimit || 0, open.length)
+  const myQuotes = quotes.filter((x) => x.customer === c.id)
+  const owing = mine.filter((i) => +i.balance > 0).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))
+  const overdue = owing.filter((i) => i.status === 'Overdue')
+  const staleQuote = myQuotes.filter((x) => x.status === 'Sent' && daysBetween(x.date, todayISO()) >= 5).sort((a, b) => String(a.date).localeCompare(String(b.date)))[0]
+  const use = +c.creditLimit > 0 ? p.outstanding / +c.creditLimit : 0
+  const firstDate = mine.map((i) => String(i.date)).sort()[0]
+
+  const [modal, setModal] = useState<null | { kind: 'remind' | 'statement'; title: string; body: string; inv?: R }>(null)
+  const [dealOpen, setDealOpen] = useState(false); const [dealValue, setDealValue] = useState('')
+  const [act, setAct] = useState({ type: 'Call', note: '' })
+
+  // The one thing most worth doing for this customer today.
+  const next: { title: string; why: string; button?: { label: string; go: () => void } } = overdue.length
+    ? { title: `Chase ${money(sum(overdue, 'balance'))} overdue`, why: `${overdue[0].number} is ${daysBetween(overdue[0].dueDate, todayISO())} days past due.${p.late != null ? ` They usually pay ${p.late > 0 ? `${p.late} days late` : 'on time'}.` : ''}`,
+        button: can('reminders') ? { label: 'Preview reminder', go: () => { const i = overdue[0], d = daysBetween(i.dueDate, todayISO()), tone = d > 45 ? 'Final notice' : d > 20 ? 'Firm' : 'Gentle'; setModal({ kind: 'remind', title: `WhatsApp reminder to ${c.name}`, body: reminderText(i, 'WhatsApp', tone), inv: { ...i, tone } }) } } : undefined }
+    : staleQuote
+    ? { title: `Follow up quote ${staleQuote.number}`, why: `${moneyCompact(staleQuote.total)} quoted ${daysBetween(staleQuote.date, todayISO())} days ago with no answer yet.`, button: can('activities') ? { label: 'Log a follow-up call', go: () => setAct({ type: 'Call', note: `Followed up on ${staleQuote.number}` }) } : undefined }
+    : p.quietDays != null && p.quietDays > 45 && open.length === 0
+    ? { title: 'Win them back', why: `No order in ${p.quietDays} days and no open deal.`, button: can('leads') ? { label: 'Start a deal', go: () => setDealOpen(true) } : undefined }
+    : open.length
+    ? { title: `Move ${open[0].name === c.name ? 'the open deal' : open[0].name} forward`, why: `${moneyCompact(sum(open, 'value'))} open in ${plural(open.length, 'deal')}, furthest at ${[...open].sort((a, b) => STAGE_I(b.stage) - STAGE_I(a.stage))[0].stage}.` }
+    : { title: 'Good standing', why: 'Nothing overdue, no stale quotes. A good moment to offer a repeat order.', button: can('leads') ? { label: 'Start a deal', go: () => setDealOpen(true) } : undefined }
+
+  const raw: (TimelineItem | null)[] = [
+    ...mine.map((i) => ({ id: `i-${i.id}`, at: i.date, title: <>Invoice {i.number} raised</>, detail: moneyCompact(+i.total), tone: 'blue' as const })),
+    ...payments.filter((x) => ids.has(x.invoice)).map((x) => ({ id: `p-${x.id}`, at: x.date, title: <>Paid {moneyCompact(+x.amount)} by {x.mode}</>, detail: refLabel('invoices', x.invoice), tone: 'green' as const })),
+    ...myQuotes.map((x) => ({ id: `q-${x.id}`, at: x.date, title: <>Quote {x.number} · {x.status}</>, detail: moneyCompact(+x.total), tone: 'violet' as const })),
+    ...reminders.filter((x) => ids.has(x.invoice) && x.status !== 'Scheduled').map((x) => ({ id: `r-${x.id}`, at: x.scheduledOn, title: <>{x.channel} reminder ({x.tone ?? 'Gentle'})</>, detail: `${x.status}${x.promisedOn ? `, promised ${fmtDate(x.promisedOn)}` : ''}`, tone: x.status === 'Failed' ? 'red' as const : 'amber' as const })),
+    ...acts.filter((x) => x.customer === c.id).map((x) => ({ id: `a-${x.id}`, at: x.date, title: <>{x.type}: {x.note}</>, who: x.by, tone: 'slate' as const })),
+    ...deals.map((l) => (l.lastActivity ? { id: `d-${l.id}`, at: l.lastActivity, title: <>Deal {l.stage === 'Won' ? 'won' : l.stage === 'Lost' ? 'lost' : `at ${l.stage}`}</>, detail: moneyCompact(+l.value), tone: l.stage === 'Won' ? 'green' as const : l.stage === 'Lost' ? 'red' as const : 'teal' as const } : null)),
+    ...followUps.filter((x) => deals.some((l) => l.id === x.lead) && x.status === 'Done').map((x) => ({ id: `f-${x.id}`, at: x.dueDate, title: <>{x.type}: {x.title}</>, tone: 'slate' as const })),
+  ]
+  const events = raw.filter((e): e is TimelineItem => !!e && !!e.at && e.at <= todayISO())
+  const [all, setAll] = useState(false)
+
+  const logAct = () => {
+    if (!act.note.trim()) return
+    run('activities', { date: todayISO(), customer: c.id, type: act.type, note: act.note.trim(), by: user?.name }, `${act.type} logged for ${c.name}`)
+    setAct({ type: act.type, note: '' })
+  }
+  const send = () => {
+    if (!modal) return
+    if (modal.kind === 'remind' && modal.inv) run('reminders', { message: `${modal.inv.tone} reminder for ${modal.inv.number}`, body: modal.body, invoice: modal.inv.id, channel: 'WhatsApp', tone: modal.inv.tone, scheduledOn: todayISO(), status: 'Sent' }, `Reminder to ${c.name} marked as sent (demo)`)
+    else if (can('activities')) run('activities', { date: todayISO(), customer: c.id, type: 'WhatsApp', note: `Shared account statement: ${money(p.outstanding)} due`, by: user?.name }, `Statement marked as shared (demo)`)
+    else flash('Statement marked as shared (demo)')
+    setModal(null)
+  }
+  const addDeal = () => {
+    const v = Math.round(+dealValue); if (!(v > 0)) return
+    const close = new Date(); close.setDate(close.getDate() + 30)
+    run('leads', { name: c.name, contact: c.contact, phone: c.phone, customer: c.id, source: 'Existing customer', stage: 'Qualified', value: v, owner: 'employees-1', lastActivity: todayISO(), expectedClose: close.toISOString().slice(0, 10) }, `Deal for ${c.name} added to the pipeline`)
+    setDealOpen(false); setDealValue('')
+  }
+
+  return (
+    <div className="min-w-0 space-y-5">
+      {toast}
+      <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.title ?? ''}
+        footer={<><Button onClick={() => setModal(null)}>Cancel</Button><Button variant="primary" onClick={send}>{modal?.kind === 'remind' ? 'Mark as sent' : 'Mark as shared'}</Button></>}>
+        <p className="mb-2 text-[12.5px]">This is the exact message the customer gets. You can edit it. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number.</p>
+        <textarea value={modal?.body ?? ''} onChange={(e) => modal && setModal({ ...modal, body: e.target.value })} rows={10} className="input !text-[13px]" />
+      </Modal>
+      <Modal open={dealOpen} onClose={() => setDealOpen(false)} title={`New deal with ${c.name}`}
+        footer={<><Button onClick={() => setDealOpen(false)}>Cancel</Button><Button variant="primary" onClick={addDeal} disabled={!(+dealValue > 0)}>Add to pipeline</Button></>}>
+        <label className="block text-[13px] text-ink">Expected value (₹)<input className="input mt-1" inputMode="numeric" value={dealValue} onChange={(e) => setDealValue(e.target.value.replace(/[^\d]/g, ''))} placeholder="e.g. 250000" autoFocus /></label>
+        <p className="mt-2 text-[12.5px]">It goes into the pipeline at Qualified, due to close in 30 days, linked to this customer.</p>
+      </Modal>
+
+      <section className="card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-5">
+          <div className="min-w-0">
+            <p className="kicker">{c.code} · {c.type} · {c.city}{c.status === 'Inactive' ? ' · Inactive' : ''}</p>
+            <h2 className="display mt-1 text-[28px] font-semibold leading-tight">{c.name}</h2>
+            <p className="mt-1 text-[13px] text-mute">{[c.contact, c.phone, c.email].filter(Boolean).join(' · ')}</p>
+            {c.gstin && <p className="mono mt-0.5 text-[12px] text-faint">GSTIN {c.gstin}</p>}
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="text-right">
+              <p className="kicker">Customer health</p>
+              <p className="display text-[40px] font-semibold leading-none" style={{ color: TONE[h.tone] }}>{h.score}<span className="text-[15px] text-faint">/100</span></p>
+              <p className="text-[13px] font-semibold" style={{ color: TONE[h.tone] }}>{h.label}</p>
+            </div>
+          </div>
+        </div>
+        <p className="mt-4 border-t border-line pt-4 text-[15.5px] leading-relaxed">
+          {mine.length ? <>Bought <b>{moneyCompact(p.billed)}</b> over {plural(p.invoices, 'invoice')} since {fmtDate(firstDate)}. </> : 'No invoices yet. '}
+          {p.outstanding > 0 ? <>Owes <b>{moneyCompact(p.outstanding)}</b>{p.overdue > 0 ? <>, <b style={{ color: C.bad }}>{moneyCompact(p.overdue)} overdue</b></> : ', none overdue'}. </> : mine.length ? 'Owes nothing. ' : ''}
+          {p.collect != null && <>Usually pays in <b>{p.collect} days</b>. </>}
+          {open.length ? <><b>{moneyCompact(sum(open, 'value'))}</b> is open in {plural(open.length, 'deal')}.</> : null}
+        </p>
+        <p className="mt-2 text-[12.5px] text-mute">Health is based on: {h.why.join('; ')}.</p>
+      </section>
+
+      <section className="card flex flex-wrap items-center gap-4 p-5" style={{ background: 'var(--accent-soft)', borderColor: 'color-mix(in srgb, var(--accent) 25%, transparent)' }}>
+        <div className="min-w-0 flex-1"><p className="kicker !text-accent-ink">Next best step</p><p className="display text-[20px] font-semibold leading-snug">{next.title}</p><p className="text-[13px] text-mute">{next.why}</p></div>
+        <div className="flex flex-wrap gap-2">
+          {next.button && <Button variant="primary" onClick={next.button.go}>{next.button.label}</Button>}
+          <Button icon="send" onClick={() => setModal({ kind: 'statement', title: `Statement for ${c.name}`, body: statementText(c.id, invoices) })}>Share statement</Button>
+          {can('leads') && next.button?.label !== 'Start a deal' && <Button icon="target" onClick={() => setDealOpen(true)}>New deal</Button>}
+        </div>
+      </section>
+
+      <MetricRow metrics={[
+        { label: 'Lifetime billed', value: moneyCompact(p.billed), sub: plural(p.invoices, 'invoice'), icon: 'receipt' },
+        { label: 'Outstanding', value: moneyCompact(p.outstanding), sub: p.overdue > 0 ? `${moneyCompact(p.overdue)} overdue` : 'Nothing overdue', icon: 'cash', tone: p.overdue > 0 ? 'red' : undefined },
+        { label: 'Pays in', value: p.collect != null ? `${p.collect}d` : '—', sub: p.late == null ? 'No paid invoices yet' : p.late > 0 ? `${p.late} days after due date` : 'On or before the due date', icon: 'clock', tone: p.late != null && p.late > 15 ? 'amber' : undefined },
+        { label: 'Credit used', value: `${Math.round(use * 100)}%`, sub: `of ${moneyCompact(+c.creditLimit || 0)} limit`, icon: 'gauge', tone: use > 1 ? 'red' : use > 0.8 ? 'amber' : undefined },
+      ]} />
+
+      <WorkArea aside={
+        <Panel title="Timeline" kicker="Everything, newest first" pad={false}>
+        {can('activities') && (
+          <form onSubmit={(e) => { e.preventDefault(); logAct() }} className="flex flex-wrap gap-2 border-b border-line p-3">
+            <select className="input !w-auto" value={act.type} onChange={(e) => setAct({ ...act, type: e.target.value })} aria-label="Activity type">{['Call', 'Meeting', 'WhatsApp', 'Email', 'Visit', 'Note'].map((t) => <option key={t}>{t}</option>)}</select>
+            <input className="input min-w-[160px] flex-1" placeholder={`What happened with ${c.contact || c.name}?`} value={act.note} onChange={(e) => setAct({ ...act, note: e.target.value })} aria-label="What happened" />
+            <Button variant="primary" type="submit" disabled={!act.note.trim()}>Log</Button>
+          </form>
+        )}
+          <Timeline items={events} limit={all ? 200 : 12} empty="Nothing yet. Log the first call above." />
+          {events.length > 12 && <button onClick={() => setAll(!all)} className="w-full border-t border-line px-4 py-2.5 text-left text-[12.5px] font-semibold text-accent-ink hover:bg-paper">{all ? 'Show fewer' : `Show all ${events.length}`}</button>}
+        </Panel>}>
+        <Panel title="Open invoices" kicker={owing.length ? `${moneyCompact(p.outstanding)} due` : 'All paid'} pad={false} action={getEntity('invoices') ? <Link className="text-accent-ink hover:underline" to={`/m/${getEntity('payments') ? 'payments' : 'sales'}/e/invoices`}>All invoices →</Link> : undefined}>
+          {owing.length === 0 ? <p className="py-6 text-center text-[13.5px] text-mute">Nothing outstanding.</p> : (
+            <ul className="px-5">
+              {owing.slice(0, 6).map((i, k, a) => { const late = daysBetween(i.dueDate, todayISO()); return (
+                <li key={i.id} className={`flex items-center gap-3 py-3 ${k === a.length - 1 ? '' : 'border-b border-line'}`}>
+                  <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{i.number}</p><p className="text-[12px] text-mute">{late > 0 ? <span style={{ color: C.bad }}>{late}d overdue</span> : `due ${fmtDate(i.dueDate)}`}{+i.paid > 0 ? ` · ${moneyCompact(i.paid)} paid` : ''}</p></div>
+                  <span className="mono text-[13.5px]">{money(i.balance)}</span>
+                </li>) })}
+            </ul>
+          )}
+        </Panel>
+        <Panel title="Deals and quotes" kicker={`${plural(open.length, 'open deal')} · ${plural(myQuotes.length, 'quote')}`} pad={false}>
+          {deals.length + myQuotes.length === 0 ? <p className="py-6 text-center text-[13.5px] text-mute">No deals or quotes yet.</p> : (
+            <ul className="px-5">
+              {[...open.map((l) => ({ id: l.id, a: `Deal · ${l.stage}`, b: l.expectedClose ? `closes ${fmtDate(l.expectedClose)}` : '', v: l.value, s: l.risk === 'High' ? 'Going cold' : l.stage })),
+                ...myQuotes.filter((x) => ['Draft', 'Sent', 'Accepted'].includes(x.status)).map((x) => ({ id: x.id, a: `Quote ${x.number}`, b: fmtDate(x.date), v: x.total, s: x.status }))].slice(0, 6).map((x, k, a) => (
+                <li key={x.id} className={`flex items-center gap-3 py-3 ${k === a.length - 1 ? '' : 'border-b border-line'}`}>
+                  <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{x.a}</p><p className="text-[12px] text-mute">{x.b}</p></div>
+                  <span className="mono text-[13px]">{moneyCompact(x.v)}</span><Badge value={x.s} tone={x.s === 'Going cold' ? 'red' : undefined} />
+                </li>))}
+            </ul>
+          )}
+        </Panel>
+      </WorkArea>
+      <p className="text-[12px] text-faint">Signed in as {user?.name}. Reminders and statements are previews; in the demo nothing leaves your browser.</p>
+    </div>
+  )
+}
+
+const STAGE_I = (s: string) => ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation'].indexOf(s)

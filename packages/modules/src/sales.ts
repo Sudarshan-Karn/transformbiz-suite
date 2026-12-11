@@ -1,7 +1,11 @@
+import { salesAlerts } from './alerts'
+import { createElement } from 'react'
 import type { Entity, ModuleDef, Row } from '@tb/core'
 import { daysBetween, todayISO, refLabel, money, fmtDate } from '@tb/core'
 import { f, N, id, A } from './h'
 import { employees, customers, invoices, LINE_FIELDS, lineTotals, sampleLines } from './common'
+import { activities } from './crm-data'
+import { Customer360 } from './crm360'
 
 /** The email a customer would receive with the quotation. */
 function quoteText(q: Row) {
@@ -10,6 +14,7 @@ function quoteText(q: Row) {
   return `Subject: Quotation ${q.number ?? ''} from TransformBiz Demo Pvt. Ltd.\n\nDear ${refLabel('customers', q.customer)} team,\n\nThank you for your enquiry. Our quotation:\n\n${items}\n\nTaxable value ${money(t.amount)}, ${tax}, total ${money(t.total)}.${q.validUntil ? ` Prices are valid until ${fmtDate(q.validUntil)}.` : ''}\n\nRegards,\nSales, TransformBiz Demo Pvt. Ltd.`
 }
 
+const SOURCES = ['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer']
 const STAGES = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Won', 'Lost']
 const PROB: Record<string, number> = { New: 10, Contacted: 20, Qualified: 40, Proposal: 60, Negotiation: 80, Won: 100, Lost: 0 }
 const LEADS = ['Shree Polymers', 'Sai Enterprises', 'Kisan Agro Foods', 'Apex Packaging', 'Royal Textiles', 'Balaji Metals', 'Prime Logistics', 'Navjeevan Chemicals', 'Bharat Plastics', 'Om Engineering', 'Ganga Exports', 'Star Industries', 'Jai Traders', 'Mahalaxmi Foods', 'Rajesh Fabrics', 'Delta Auto Parts', 'Sunrise Ceramics', 'Metro Steel', 'Orient Dyes', 'Zenith Tools']
@@ -23,7 +28,7 @@ const leads: Entity = {
   ],
   fields: [
     f.code('code', 'ID'), f.text('name', 'Company', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'),
-    f.sel('source', 'Source', ['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp'], { filter: true, required: true }),
+    f.sel('source', 'Source', SOURCES, { filter: true, required: true }), f.ref('customer', 'Existing customer', 'customers', { hideInTable: true, hint: 'Set for repeat business, so the deal shows on the Customer 360 page' }),
     f.sel('stage', 'Stage', STAGES, { tabs: true, required: true }), f.money('value', 'Deal value', { required: true }), f.ref('owner', 'Owner', 'employees'),
     f.date('lastActivity', 'Last activity'), f.date('expectedClose', 'Expected close', { hideInTable: true }),
     f.calc('risk', 'Deal risk', 'select', { options: ['Low', 'Medium', 'High'], filter: true }), f.calc('weighted', 'Weighted value', 'money', { hideInTable: true }), f.hidden('winFlag', 'Win flag'),
@@ -36,9 +41,12 @@ const leads: Entity = {
     { label: 'Open pipeline', agg: 'sum', field: 'value', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' }, { label: 'Weighted forecast', agg: 'sum', field: 'weighted', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' },
     { label: 'Won', agg: 'sum', field: 'value', where: (r) => r.stage === 'Won', format: 'money' }, { label: 'At risk deals', agg: 'count', where: (r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage) },
   ],
-  seed: (r) => LEADS.map((name, i) => {
+  seed: (r, get) => LEADS.map((name, i) => {
     const stage = i < 3 ? 'New' : r.pick(STAGES)
-    return { name, contact: ['Mr. Gupta', 'Ms. Reddy', 'Mr. Khan', 'Ms. Joshi', 'Mr. Patel'][i % 5], phone: `+91 98${r.int(100, 999)} ${r.int(10000, 99999)}`, source: r.pick(['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp']), stage, value: r.money(40000, 1200000, 5000), owner: id('employees', N.employees, r), lastActivity: r.day(-(stage === 'Won' || stage === 'Lost' ? r.int(10, 60) : r.int(0, 24))), expectedClose: r.dayBetween(5, 60) }
+    // Every fourth deal is repeat business from an existing customer, so Customer 360 shows deals too.
+    const cs = get('customers'), cu = i % 4 === 1 && cs.length ? cs[(i * 5) % cs.length] : null
+    const row = { name, contact: ['Mr. Gupta', 'Ms. Reddy', 'Mr. Khan', 'Ms. Joshi', 'Mr. Patel'][i % 5], phone: `+91 98${r.int(100, 999)} ${r.int(10000, 99999)}`, source: r.pick(['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp']), stage, value: r.money(40000, 1200000, 5000), owner: id('employees', N.employees, r), lastActivity: r.day(-(stage === 'Won' || stage === 'Lost' ? r.int(10, 60) : r.int(0, 24))), expectedClose: r.dayBetween(5, 60) }
+    return cu ? { ...row, name: cu.name, contact: cu.contact, phone: cu.phone, customer: cu.id, source: 'Existing customer' } : row
   }),
 }
 
@@ -74,8 +82,10 @@ export const sales: ModuleDef = {
   id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', accent: "#C2410C", homeLabel: "Pipeline", quote: "Leads go quiet because nobody remembers to follow up.", proof: [{ big: "25–35%", label: "faster deal closure" }, { big: "+15%", label: "win rate" }],
   tagline: 'From lead to invoice on autopilot. Smart follow-ups, funnel analytics and deal-risk alerts close deals faster.',
   problem: 'Deals stuck in pipeline, lost opportunities', results: 'Close deals 25–35% faster | 15% increase in win rate',
-  features: ['Lead-to-invoice automation', 'Smart follow-up reminders', 'Conversion funnel analytics', 'Deal risk identification'],
-  entities: [leads, quotations, invoices, followUps, customers, employees],
+  features: ['Customer 360: deals, quotes, invoices, payments and every call on one page', 'Close-date forecast, weighted by stage', 'Every open deal checked for a next step', 'GST quotations that convert into invoices', 'Deal risk flags and smart follow-ups'],
+  entities: [leads, quotations, invoices, followUps, activities, customers, employees],
+  pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }],
+  alerts: salesAlerts,
   dashboard: [
     { type: 'kpi', label: 'Open pipeline', entity: 'leads', agg: 'sum', field: 'value', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money', icon: 'target', tone: 'blue', hint: 'Across all open deals' },
     { type: 'kpi', label: 'Win rate', entity: 'leads', agg: 'avg', field: 'winFlag', where: (r) => ['Won', 'Lost'].includes(r.stage), format: 'percent', icon: 'trend', tone: 'green', hint: 'Won ÷ closed deals' },
