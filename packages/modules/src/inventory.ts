@@ -1,7 +1,7 @@
 import type { Entity, ModuleDef } from '@tb/core'
 import { daysBetween, todayISO } from '@tb/core'
 import { f, N, id, A } from './h'
-import { products } from './common'
+import { products, CATALOG, PERISHABLE } from './common'
 
 const LOC = ['Mumbai WH', 'Delhi WH', 'Pune Plant']
 const stockLevels: Entity = {
@@ -9,7 +9,7 @@ const stockLevels: Entity = {
   titleField: 'batch', subtitleField: 'product', defaultSort: { key: 'expiry', dir: 'asc' },
   fields: [f.ref('product', 'Product', 'products', { required: true }), f.text('batch', 'Batch / lot #', { required: true }), f.sel('location', 'Location', LOC, { filter: true, required: true }), f.num('qty', 'Quantity', { required: true }), f.date('expiry', 'Expiry date', { hint: 'Leave blank for non-perishable' }), f.calc('expiryStatus', 'Expiry', 'select', { options: ['Valid', 'Expiring', 'Expired', 'No Expiry'], tabs: true })],
   compute: (b) => { if (!b.expiry) return { expiryStatus: 'No Expiry' }; const d = daysBetween(todayISO(), b.expiry); return { expiryStatus: d < 0 ? 'Expired' : d <= 45 ? 'Expiring' : 'Valid' } },
-  seed: (r) => A(26).map((i) => ({ product: `products-${(i % N.products) + 1}`, batch: `B${r.int(2401, 2612)}-${String.fromCharCode(65 + (i % 6))}`, location: r.pick(LOC), qty: r.int(20, 600), expiry: [1, 4, 5, 9, 11, 13].includes(i % 14) ? r.day(r.int(-12, 140)) : '' })),
+  seed: (r) => A(26).map((i) => ({ product: `products-${(i % N.products) + 1}`, batch: `B${r.int(2401, 2612)}-${String.fromCharCode(65 + (i % 6))}`, location: r.pick(LOC), qty: r.int(20, 600), expiry: PERISHABLE.has(CATALOG[i % N.products]?.[0]) ? r.day(r.int(-12, 200)) : '' })),
 }
 
 const movements: Entity = {
@@ -23,7 +23,7 @@ export const inventory: ModuleDef = {
   id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', accent: "#1F5F99", homeLabel: "Stock room", quote: "Either we're out of the fast movers or cash is stuck in the slow ones.", proof: [{ big: "35–40%", label: "lower inventory cost" }, { big: "Zero", label: "stockouts on tracked items" }],
   tagline: 'End stockouts and overstocking. Multi-location visibility, auto-reorder points and expiry tracking.',
   problem: 'Stockouts & overstocking tying up capital', results: '35–40% cost reduction | Zero stockouts | 15–20% less wastage',
-  features: ['Multi-location visibility', 'Auto-reorder points', 'Barcode/RFID integration', 'Expiry date tracking'],
+  features: ['Multi-location visibility', 'Auto-reorder points', 'Stock movement history', 'Expiry date tracking'],
   entities: [products, stockLevels, movements],
   dashboard: [
     { type: 'kpi', label: 'Stock value', entity: 'products', agg: 'sum', field: 'stockValue', format: 'money', icon: 'wallet', tone: 'blue', hint: 'At cost, all locations' },

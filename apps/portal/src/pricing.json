@@ -1,0 +1,27 @@
+{
+  "_how": "Put a number in rupees (no commas) in setup and/or monthly to show it on the page. Leave null and the card shows 'Price on consult'. Prices are shown as excluding GST.",
+  "plans": [
+    {
+      "name": "Single module",
+      "for": "Fix the one problem that costs you most, first.",
+      "setup": null,
+      "monthly": null,
+      "includes": ["One module of your choice", "Set up around how you work today", "Your existing data brought in", "Training for each role on your team"]
+    },
+    {
+      "name": "360° CRM",
+      "for": "All eight tools on one set of records.",
+      "setup": null,
+      "monthly": null,
+      "featured": true,
+      "includes": ["All eight modules", "One login, one set of roles, one audit trail", "Your existing data brought in", "Training for each role on your team"]
+    },
+    {
+      "name": "Custom workflows",
+      "for": "Steps only your business has.",
+      "setup": null,
+      "monthly": null,
+      "includes": ["Designed with you on the consult", "Built on the same records and roles", "Priced once the scope is agreed"]
+    }
+  ]
+}

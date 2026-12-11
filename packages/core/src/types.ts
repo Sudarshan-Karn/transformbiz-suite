@@ -9,6 +9,7 @@ export type Row = { id: string; [k: string]: any }
 export type FieldType =
   | 'text' | 'number' | 'money' | 'date' | 'select' | 'textarea'
   | 'boolean' | 'ref' | 'email' | 'phone' | 'percent'
+  | 'lines' // GST line items: [{ item, product?, hsn, qty, unit?, rate, gstRate }]
 
 export interface Field {
   key: string
@@ -22,7 +23,12 @@ export interface Field {
   tabs?: boolean // use as status tabs on the list page
   filter?: boolean // show as filter dropdown
   hint?: string
+  /** for type 'lines': the ref field (and its entity) for the buyer whose GSTIN decides CGST+SGST vs IGST */
+  party?: { field: string; entity: string }
 }
+
+/** One GST line on an invoice or quotation */
+export interface Line { item: string; product?: string; hsn: string; qty: number; unit?: string; rate: number; gstRate: number }
 
 export interface Rng {
   next(): number
@@ -40,8 +46,10 @@ export interface QuickAction {
   icon?: string
   tone?: 'green' | 'red' | 'blue' | 'slate'
   when: (r: Row) => boolean
-  patch?: (r: Row) => Partial<Row>
-  run?: (r: Row, ctx: { save: (entityKey: string, row: Partial<Row>) => void }) => void
+  patch?: (r: Row, input: Row) => Partial<Row>
+  run?: (r: Row, ctx: { save: (entityKey: string, row: Partial<Row>) => void }, input: Row) => void
+  /** ask for these fields (or show a preview) in a dialog before running the action */
+  form?: { title: string | ((r: Row) => string); fields: Field[]; defaults?: (r: Row) => Partial<Row>; note?: string | ((r: Row) => string); submit?: string; validate?: (input: Row, r: Row) => string | null }
   verb?: string
   toast?: string
 }
@@ -60,6 +68,10 @@ export interface Entity {
   /** derive read-only fields; runs on seed and on every save */
   compute?: (row: Row) => Partial<Row>
   seed?: (r: Rng, get: (entityKey: string) => Row[]) => Partial<Row>[]
+  /** entities whose seed must exist before this one's (when the link isn't a ref field) */
+  seedAfter?: string[]
+  /** runs after a row of this entity is saved or deleted, e.g. to update a linked record */
+  afterWrite?: (row: Row) => void
   perms?: Partial<Record<Role, Action[]>>
   hideFrom?: Role[]
   kanban?: string // select field key to use as board columns

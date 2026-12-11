@@ -17,7 +17,7 @@ const purchaseOrders: Entity = {
 }
 
 const benchmarks: Entity = {
-  key: 'priceBenchmarks', label: 'Price check', plural: 'Price Benchmarking', icon: 'scale', description: 'Compare what you pay with live market rates and spot savings instantly.',
+  key: 'priceBenchmarks', label: 'Price check', plural: 'Price Benchmarking', icon: 'scale', description: 'Compare what you pay with the market rates you track and spot savings quickly.',
   titleField: 'item', subtitleField: 'supplier', defaultSort: { key: 'potentialSaving', dir: 'desc' },
   fields: [f.text('item', 'Item', { required: true }), f.ref('supplier', 'Supplier', 'vendors', { required: true }), f.num('qty', 'Monthly qty', { required: true }), f.money('ourPrice', 'Our price', { required: true }), f.money('marketPrice', 'Market price', { required: true }), f.calc('variance', 'Variance', 'percent'), f.calc('verdict', 'Verdict', 'select', { options: ['Savings', 'At Market', 'Overpaying'], tabs: true }), f.calc('potentialSaving', 'Monthly saving', 'money')],
   compute: (b) => { const our = +b.ourPrice || 0, mkt = +b.marketPrice || 1; const v = Math.round(((our - mkt) / mkt) * 1000) / 10; return { variance: v, verdict: v < -2 ? 'Savings' : v > 2 ? 'Overpaying' : 'At Market', potentialSaving: Math.max(0, our - mkt) * (+b.qty || 0) } },

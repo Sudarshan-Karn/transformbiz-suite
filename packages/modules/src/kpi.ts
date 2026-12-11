@@ -57,9 +57,9 @@ const alerts: Entity = {
 
 export const kpi: ModuleDef = {
   id: 'kpi', name: 'KPI Metrics & Tracker', short: 'KPI Tracker', icon: 'gauge', accent: "#0E7C7B", homeLabel: "Scorecard", quote: "I only find out a number slipped when the month-end report arrives.", proof: [{ big: "2 weeks", label: "earlier problem detection" }, { big: "20–30%", label: "metric improvement in 3 months" }],
-  tagline: 'Real-time visibility into business health. Catch problems two weeks earlier with live KPI dashboards and alerts.',
-  problem: 'No real-time visibility into business health', results: 'Identify issues 2 weeks earlier | 20–30% metric improvement in 3 months',
-  features: ['Custom KPI dashboards', 'Real-time data syncing', 'Mobile app access', 'Automated alerts & insights'],
+  tagline: 'Clear visibility into business health. Catch problems two weeks earlier with KPI dashboards and alerts.',
+  problem: 'No clear view of business health until month-end', results: 'Identify issues 2 weeks earlier | 20–30% metric improvement in 3 months',
+  features: ['Custom KPI dashboards', 'Trend lines for every metric', 'Works in any phone browser', 'Automated alerts & insights'],
   entities: [kpis, readings, alerts, employees],
   dashboard: [
     { type: 'kpi', label: 'KPIs on track', entity: 'kpis', agg: 'avg', field: 'onTrackPct', format: 'percent', icon: 'check', tone: 'green', hint: 'Share meeting 95%+ of target' },

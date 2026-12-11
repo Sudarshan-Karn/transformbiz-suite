@@ -1,4 +1,4 @@
-import type { Rng, Tone, Row, Field } from './types'
+import type { Rng, Tone, Row, Field, Line } from './types'
 
 export const cn = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(' ')
 
@@ -75,6 +75,7 @@ export function fieldDisplay(f: Field, v: any): string {
     case 'percent': return `${num(Number(v))}%`
     case 'date': return fmtDate(String(v))
     case 'boolean': return v ? 'Yes' : 'No'
+    case 'lines': { const n = Array.isArray(v) ? v.length : 0; return `${n} ${n === 1 ? 'item' : 'items'}` }
     default: return String(v)
   }
 }
@@ -87,7 +88,8 @@ export function aggregate(rows: Row[], agg: 'count' | 'sum' | 'avg', field?: str
 }
 
 export function toCSV(rows: Row[], fields: Field[]): string {
-  const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const flat = (v: any) => (Array.isArray(v) ? v.map((l: Line) => `${l.item} x${l.qty} @${l.rate} (HSN ${l.hsn}, GST ${l.gstRate}%)`).join('; ') : v)
+  const esc = (v: any) => `"${String(flat(v) ?? '').replace(/"/g, '""')}"`
   const head = fields.map((f) => esc(f.label)).join(',')
   const body = rows.map((r) => fields.map((f) => esc(r[f.key])).join(',')).join('\n')
   return head + '\n' + body
@@ -118,3 +120,20 @@ export const NAMES = ['Aarav Sharma','Priya Nair','Rohan Mehta','Sneha Iyer','Vi
 export const CITIES = ['Mumbai','Delhi','Bengaluru','Chennai','Pune','Ahmedabad','Surat','Jaipur','Kolkata','Hyderabad','Ludhiana','Coimbatore']
 export const COMPANY_A = ['Shree','Om','Balaji','Jai','Sai','Bharat','Kisan','Ganga','Rajesh','Mahalaxmi','Star','Royal','Prime','Apex','Navjeevan']
 export const COMPANY_B = ['Traders','Industries','Enterprises','Exports','Polymers','Textiles','Engineering','Foods','Agro','Plastics','Metals','Packaging','Logistics','Chemicals']
+
+/* ───────────── GST ───────────── */
+/** The demo seller: TransformBiz Demo Pvt. Ltd., Maharashtra (state code 27). */
+export const SELLER = { name: 'TransformBiz Demo Pvt. Ltd.', address: '12, Business Park, Mumbai 400001', gstin: '27ABCDE1234F1Z5', state: '27' }
+export const GST_RATES = [0, 5, 18, 40]
+
+export interface GstTotals { taxable: number; cgst: number; sgst: number; igst: number; tax: number; total: number; interState: boolean }
+/** Taxable value and tax split for a set of lines. Same state as the seller → CGST + SGST; other state → IGST. */
+export function gstTotals(lines: Line[] | undefined, buyerGstin?: string): GstTotals {
+  const ls = Array.isArray(lines) ? lines : []
+  const interState = !!buyerGstin && /^\d{2}/.test(buyerGstin) && buyerGstin.slice(0, 2) !== SELLER.state
+  let taxable = 0, tax = 0
+  for (const l of ls) { const v = (+l.qty || 0) * (+l.rate || 0); taxable += v; tax += (v * (+l.gstRate || 0)) / 100 }
+  taxable = Math.round(taxable); tax = Math.round(tax)
+  const cgst = interState ? 0 : Math.round(tax / 2), sgst = interState ? 0 : tax - cgst, igst = interState ? tax : 0
+  return { taxable, cgst, sgst, igst, tax, total: taxable + tax, interState }
+}

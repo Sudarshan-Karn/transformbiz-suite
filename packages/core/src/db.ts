@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Entity, Row, User } from './types'
 import { makeRng } from './util'
 
-const SEED_V = '4'
+const SEED_V = '5'
 let NS = 'tb'
 let ENTS: Entity[] = []
 let data: Record<string, Row[]> = {}
@@ -35,6 +35,7 @@ function order(ents: Entity[]): Entity[] {
     if (done.has(e.key)) return
     done.add(e.key)
     for (const f of e.fields) if (f.ref && byKey.has(f.ref)) visit(byKey.get(f.ref)!)
+    for (const k of e.seedAfter ?? []) if (byKey.has(k)) visit(byKey.get(k)!)
     out.push(e)
   }
   ents.forEach(visit)
@@ -100,6 +101,7 @@ export function saveRow(e: Entity, row: Partial<Row>, user: string, verb?: strin
   r = applyCompute(e, r)
   data[e.key] = isNew ? [r, ...rows] : rows.map((x) => (x.id === r.id ? r : x))
   log(user, verb ?? (isNew ? 'created' : 'updated'), e.label, String(r[e.titleField] ?? ''))
+  e.afterWrite?.(r)
   emit()
   return r
 }
@@ -107,7 +109,14 @@ export function removeRow(e: Entity, id: string, user: string) {
   const row = (data[e.key] ?? []).find((x) => x.id === id)
   data[e.key] = (data[e.key] ?? []).filter((x) => x.id !== id)
   log(user, 'deleted', e.label, row ? String(row[e.titleField] ?? '') : id)
+  if (row) e.afterWrite?.(row)
   emit()
+}
+
+/** Quietly update one row (recomputed, not logged) — used to keep linked records in step. */
+export function patchRow(key: string, id: string, patch: Partial<Row>) {
+  const e = ENTS.find((x) => x.key === key); if (!e) return
+  data[key] = (data[key] ?? []).map((x) => (x.id === id ? applyCompute(e, { ...x, ...patch }) : x))
 }
 
 // users (team management)

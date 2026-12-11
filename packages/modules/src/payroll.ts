@@ -1,4 +1,4 @@
-import type { Entity, ModuleDef } from '@tb/core'
+import type { Entity, ModuleDef, Row } from '@tb/core'
 import { daysBetween, todayISO } from '@tb/core'
 import { f, N, A } from './h'
 import { employees } from './common'
@@ -7,7 +7,7 @@ const attendance: Entity = {
   key: 'attendance', label: 'Attendance', plural: 'Attendance', icon: 'calendar', description: 'Daily attendance with check-in / check-out. Staff can mark and correct entries.',
   titleField: 'employee', subtitleField: 'date', defaultSort: { key: 'date', dir: 'desc' },
   fields: [f.date('date', 'Date', { required: true }), f.ref('employee', 'Employee', 'employees', { required: true }), f.sel('status', 'Status', ['Present', 'Absent', 'Half Day', 'Leave', 'WFH'], { tabs: true, required: true }), f.text('checkIn', 'Check-in'), f.text('checkOut', 'Check-out')],
-  seed: (r) => A(8).flatMap((d) => A(N.employees).map((e) => { const st = r.pick(['Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Absent', 'Half Day', 'Leave', 'WFH']); const p = ['Present', 'Half Day', 'WFH'].includes(st); return { date: r.day(-d), employee: `employees-${e + 1}`, status: st, checkIn: p ? `09:${String(r.int(0, 45)).padStart(2, '0')}` : '', checkOut: p ? (st === 'Half Day' ? '13:30' : `18:${String(r.int(0, 50)).padStart(2, '0')}`) : '' } })),
+  seed: (r) => A(14).flatMap((d) => A(N.employees).map((e) => { const st = r.pick(['Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Absent', 'Half Day', 'Leave', 'WFH']); const p = ['Present', 'Half Day', 'WFH'].includes(st); return { date: r.day(-d), employee: `employees-${e + 1}`, status: st, checkIn: p ? `09:${String(r.int(0, 45)).padStart(2, '0')}` : '', checkOut: p ? (st === 'Half Day' ? '13:30' : `18:${String(r.int(0, 50)).padStart(2, '0')}`) : '' } })),
 }
 
 const leaves: Entity = {
@@ -23,6 +23,12 @@ const leaves: Entity = {
 }
 
 const CUR = todayISO().slice(0, 7)
+/** Statutory split of one payslip. Employee shares are deducted; the employer adds its own PF and ESI share on top. */
+function split(p: Row) {
+  const basic = +p.basic || 0, gross = basic + (+p.hra || 0) + (+p.allowances || 0)
+  const pf = Math.round(Math.min(basic, 15000) * 0.12), esi = gross <= 21000 ? Math.round(gross * 0.0075) : 0, pt = gross > 15000 ? 200 : 0, tds = gross > 60000 ? Math.round((gross - 60000) * 0.1) : 0
+  return { gross, pf, esi, pt, tds, net: gross - pf - esi - pt - tds, esiEmployer: gross <= 21000 ? Math.round(gross * 0.0325) : 0 }
+}
 const payroll: Entity = {
   key: 'payroll', label: 'Payslip', plural: 'Payroll Runs', icon: 'wallet', printable: true, hideFrom: ['staff', 'viewer'], description: 'Auto-calculated salaries with PF, ESI, PT and TDS. Visible to Owner and Manager only.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'PS-', pad: 4 }, defaultSort: { key: 'payDate', dir: 'desc' },
@@ -32,19 +38,28 @@ const payroll: Entity = {
   ],
   fields: [f.code('code', 'Payslip'), f.ref('employee', 'Employee', 'employees', { required: true }), f.text('period', 'Period', { required: true, hint: 'e.g. Nov 2026' }), f.date('payDate', 'Pay date', { required: true }), f.money('basic', 'Basic', { required: true }), f.money('hra', 'HRA'), f.money('allowances', 'Allowances'),
     f.calc('gross', 'Gross', 'money'), f.calc('pf', 'PF (12%)', 'money', { hideInTable: true }), f.calc('esi', 'ESI', 'money', { hideInTable: true }), f.calc('pt', 'Prof. tax', 'money', { hideInTable: true }), f.calc('tds', 'TDS', 'money', { hideInTable: true }), f.calc('net', 'Net pay', 'money'), f.sel('status', 'Status', ['Draft', 'Processed', 'Paid'], { tabs: true })],
-  compute: (p) => { const basic = +p.basic || 0, gross = basic + (+p.hra || 0) + (+p.allowances || 0); const pf = Math.round(Math.min(basic, 15000) * 0.12), esi = gross <= 21000 ? Math.round(gross * 0.0075) : 0, pt = gross > 15000 ? 200 : 0, tds = gross > 60000 ? Math.round((gross - 60000) * 0.1) : 0; return { gross, pf, esi, pt, tds, net: gross - pf - esi - pt - tds } },
+  compute: (p) => { const { gross, pf, esi, pt, tds, net } = split(p); return { gross, pf, esi, pt, tds, net } },
   stats: [{ label: 'Payslips', agg: 'count' }, { label: 'Gross payroll', agg: 'sum', field: 'gross', format: 'money' }, { label: 'Net payable', agg: 'sum', field: 'net', format: 'money' }, { label: 'PF liability', agg: 'sum', field: 'pf', format: 'money' }],
   seed: (r, get) => [0, 1, 2].flatMap((m) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - m); const label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }); const pay = new Date(d.getFullYear(), d.getMonth() + 1, 0, 12).toISOString().slice(0, 10)
     return get('employees').filter((e) => e.status !== 'Resigned').map((e) => { const basic = Math.round(e.salary * 0.5 / 100) * 100; return { employee: e.id, period: label, payDate: m === 0 ? CUR + '-28' : pay, basic, hra: Math.round(basic * 0.4 / 100) * 100, allowances: Math.round((e.salary - basic * 1.4) / 100) * 100, status: m === 0 ? r.pick(['Draft', 'Processed']) : 'Paid' } }) }),
 }
 
 const statutory: Entity = {
-  key: 'statutory', label: 'Filing', plural: 'Compliance (PF/ESI/TDS)', icon: 'shield', hideFrom: ['staff', 'viewer'], description: 'Never miss a statutory due date. Late filings are flagged automatically.',
+  key: 'statutory', label: 'Filing', plural: 'Compliance (PF/ESI/TDS)', icon: 'shield', hideFrom: ['staff', 'viewer'], description: 'Never miss a statutory due date. Amounts add up from the payslips of the same month; late filings are flagged automatically.',
+  seedAfter: ['payroll'],
   titleField: 'type', subtitleField: 'period', defaultSort: { key: 'dueDate', dir: 'desc' },
   actions: [{ label: 'Mark filed', icon: 'check', tone: 'green', toast: 'Return marked as filed', when: (r) => r.status !== 'Filed', patch: () => ({ status: 'Filed' }) }],
-  fields: [f.sel('type', 'Return', ['PF', 'ESI', 'TDS', 'Professional Tax'], { filter: true, required: true }), f.text('period', 'Period', { required: true }), f.money('amount', 'Amount', { required: true }), f.date('dueDate', 'Due date', { required: true }), f.sel('status', 'Status', ['Pending', 'Filed', 'Late'], { tabs: true })],
+  fields: [f.sel('type', 'Return', ['PF', 'ESI', 'TDS', 'Professional Tax'], { filter: true, required: true }), f.text('period', 'Period', { required: true }), f.money('amount', 'Amount', { required: true, hint: 'PF and ESI include the employer share' }), f.date('dueDate', 'Due date', { required: true }), f.sel('status', 'Status', ['Pending', 'Filed', 'Late'], { tabs: true })],
   compute: (s) => ({ status: s.status === 'Filed' ? 'Filed' : s.dueDate && daysBetween(s.dueDate, todayISO()) > 0 ? 'Late' : 'Pending' }),
-  seed: (r) => [2, 1, 0].flatMap((m) => ['PF', 'ESI', 'TDS', 'Professional Tax'].map((type) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - m); const due = new Date(d.getFullYear(), d.getMonth() + 1, type === 'TDS' ? 7 : 15, 12).toISOString().slice(0, 10); return { type, period: d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }), amount: r.money(8000, 190000, 100), dueDate: due, status: m > 0 ? 'Filed' : 'Pending' } })),
+  seed: (_r, get) => [2, 1, 0].flatMap((m) => {
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - m); const period = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+    const slips = get('payroll').filter((p) => p.period === period).map(split), tot = (k: keyof ReturnType<typeof split>) => slips.reduce((a, x) => a + x[k], 0)
+    const amounts: Record<string, number> = { PF: tot('pf') * 2, ESI: tot('esi') + tot('esiEmployer'), TDS: tot('tds'), 'Professional Tax': tot('pt') }
+    return ['PF', 'ESI', 'TDS', 'Professional Tax'].filter((type) => amounts[type] > 0).map((type) => {
+      const due = (type === 'Professional Tax' ? new Date(d.getFullYear(), d.getMonth() + 2, 0, 12) : new Date(d.getFullYear(), d.getMonth() + 1, type === 'TDS' ? 7 : 15, 12)).toISOString().slice(0, 10)
+      return { type, period, amount: amounts[type], dueDate: due, status: m > 0 ? 'Filed' : 'Pending' }
+    })
+  }),
 }
 
 export const payrollMod: ModuleDef = {

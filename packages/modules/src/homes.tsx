@@ -2,8 +2,9 @@ import { useState, type ReactNode } from 'react'
 import {
   useRows, getEntity, refLabel, save, useAuth, permsFor, Link, Badge, Avatar, PageHeader,
   Panel, Brief, Hl, Figure, Spark, Bullet, SegBar, Dumbbell, Stepper, Heat, BarRows, Dot, C,
-  money, moneyCompact, fmtDate, daysBetween, todayISO, lastMonths,
+  money, moneyCompact, fmtDate, daysBetween, todayISO, lastMonths, Modal, Button,
 } from '@tb/core'
+import { reminderText } from './payments'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -70,8 +71,8 @@ export function DelegationHome() {
                       <div className="shrink-0 text-right">
                         <p className="mono text-[12.5px]" style={{ color: age > 3 ? C.bad : age > 1 ? C.warn : undefined }}>{age === 0 ? 'today' : `${age}d waiting`}</p>
                         {can('approvals', 'edit') && <div className="mt-2 flex justify-end gap-1.5">
-                          <Mini onClick={() => run('approvals', { ...r, status: 'Approved', decidedOn: todayISO(), hoursTaken: Math.max(1, Math.min(72, age * 8 + 2)) }, `Approved — ${r.title}`, 'approved')}>Approve</Mini>
-                          <Mini tone="no" onClick={() => run('approvals', { ...r, status: 'Rejected', decidedOn: todayISO(), hoursTaken: Math.max(1, Math.min(72, age * 8 + 2)) }, `Rejected — ${r.title}`, 'rejected')}>Reject</Mini>
+                          <Mini onClick={() => run('approvals', { ...r, status: 'Approved', decidedOn: todayISO(), hoursTaken: age === 0 ? 2 : age * 24 }, `Approved — ${r.title}`, 'approved')}>Approve</Mini>
+                          <Mini tone="no" onClick={() => run('approvals', { ...r, status: 'Rejected', decidedOn: todayISO(), hoursTaken: age === 0 ? 2 : age * 24 }, `Rejected — ${r.title}`, 'rejected')}>Reject</Mini>
                         </div>}
                       </div>
                     </Row>
@@ -130,14 +131,14 @@ export function KpiHome() {
         <Stack>
           {cats.map((c) => (
             <Panel key={c} title={c} kicker="Metrics" pad={false}>
-              <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Metric</th><th>Trend</th><th className="w-[26%]">Against target</th><th className="text-right">Actual</th><th>Status</th></tr></thead><tbody>
+              <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Metric</th><th className="hidden sm:table-cell">Trend</th><th className="hidden w-[26%] sm:table-cell">Against target</th><th className="text-right">Actual</th><th>Status</th></tr></thead><tbody>
                 {by(ks.filter((k) => k.category === c), (k) => +k.attainment).map((k) => {
                   const up = (+k.actual - +k.previous) * (k.direction === 'Lower' ? -1 : 1) >= 0
                   return (
                     <tr key={k.id}>
                       <td><p className="font-medium">{k.name}</p><p className="text-[12px] text-faint">{refLabel('employees', k.owner)} · {k.frequency}</p></td>
-                      <td><Spark data={series(k.id)} w={84} color={col(k.status)} /></td>
-                      <td><Bullet value={Math.min(+k.attainment, 120)} max={120} target={100} color={col(k.status)} /></td>
+                      <td className="hidden sm:table-cell"><Spark data={series(k.id)} w={84} color={col(k.status)} /></td>
+                      <td className="hidden sm:table-cell"><Bullet value={Math.min(+k.attainment, 120)} max={120} target={100} color={col(k.status)} /></td>
                       <td className="num"><span className="mono">{fmt(k, +k.actual)}</span><p className="text-[11.5px] text-faint">goal {fmt(k, +k.target)} · <span style={{ color: up ? C.good : C.bad }}>{up ? '▲' : '▼'}</span></p></td>
                       <td><Badge value={k.status} /></td>
                     </tr>
@@ -232,12 +233,24 @@ export function PaymentsHome() {
   const months = lastMonths(6).map((m) => ({ ...m, billed: sum(inv.filter((i) => String(i.date).startsWith(m.key)), 'total'), got: sum(pay.filter((p) => String(p.date).startsWith(m.key)), 'amount') }))
   const mx = Math.max(...months.flatMap((m) => [m.billed, m.got]), 1)
   const review = bank.filter((b) => b.status !== 'Matched')
+  const [draft, setDraft] = useState<{ i: R; channel: string; tone: string; body: string } | null>(null)
   const chase = (i: R, channel: string) => {
-    const late = daysBetween(i.dueDate, todayISO())
-    run('reminders', { message: `Payment reminder for ${i.number}`, invoice: i.id, channel, tone: late > 45 ? 'Final notice' : late > 20 ? 'Firm' : 'Gentle', scheduledOn: todayISO(), status: 'Sent' }, `${channel} reminder sent to ${refLabel('customers', i.customer)}`)
+    const late = daysBetween(i.dueDate, todayISO()), tone = late > 45 ? 'Final notice' : late > 20 ? 'Firm' : 'Gentle'
+    setDraft({ i, channel, tone, body: reminderText(i, channel, tone) })
+  }
+  const send = () => {
+    if (!draft) return
+    const { i, channel, tone, body } = draft
+    run('reminders', { message: `${tone} reminder for ${i.number}`, body, invoice: i.id, channel, tone, scheduledOn: todayISO(), status: 'Sent' }, `${channel} reminder to ${refLabel('customers', i.customer)} marked as sent (demo)`)
+    setDraft(null)
   }
   return (
     <Page title="Collections desk" kicker="Customer Payment Manager" toast={toast}>
+      <Modal open={!!draft} onClose={() => setDraft(null)} title={draft ? `Preview: ${draft.channel} to ${refLabel('customers', draft.i.customer)}` : ''}
+        footer={<><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" onClick={send}>Mark as sent</Button></>}>
+        <p className="mb-2 text-[12.5px] text-mute">This is the exact message the customer gets. You can edit it. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number or email.</p>
+        <textarea value={draft?.body ?? ''} onChange={(e) => draft && setDraft({ ...draft, body: e.target.value })} rows={8} className="w-full border border-line2 bg-paper p-2 text-[13px] text-ink" />
+      </Modal>
       <Brief kicker="Receivables">
         <Hl>{moneyCompact(sum(owing, 'balance'))}</Hl> is outstanding; <Hl tone="bad">{moneyCompact(sum(overdue, 'balance'))}</Hl> of it is overdue across {plural(overdue.length, 'invoice')}.{' '}
         Customers take <Hl tone={dso <= 45 ? 'good' : 'warn'}>{dso} days</Hl> to pay against your 45-day goal.
@@ -454,7 +467,7 @@ export function PayrollHome() {
           {canPay && (
             <Panel title="Compliance" kicker="PF · ESI · TDS" action={more('/m/payroll/e/statutory', 'All →')} pad={false}>
               <ul className="px-5">
-                {filings.slice(0, 5).map((s, i, a) => { const d = -daysBetween(todayISO(), s.dueDate) ; return (
+                {filings.slice(0, 5).map((s, i, a) => { const d = daysBetween(todayISO(), s.dueDate); return (
                   <Row key={s.id} last={i === a.length - 1}>
                     <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{s.type}</p><p className="text-[12px] text-faint">{s.period}</p></div>
                     <div className="text-right"><p className="mono text-[12.5px]" style={{ color: s.status === 'Late' || d < 0 ? C.bad : undefined }}>{d < 0 ? `${-d}d late` : d === 0 ? 'today' : `in ${d}d`}</p><p className="mono text-[11.5px] text-faint">{moneyCompact(s.amount)}</p></div>
@@ -485,9 +498,9 @@ export function WorkflowHome() {
       <Grid>
         <Stack>
           <Panel title="Your automations" kicker="Library" action={<span className="flex gap-4">{more('/m/workflow/p/builder', 'Open builder →')}{more('/m/workflow/e/workflows', 'Manage →')}</span>} pad={false}>
-            <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Automation</th><th>When this happens</th><th className="w-[22%]">Success</th><th className="text-right">Saves</th><th>Status</th></tr></thead><tbody>
+            <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Automation</th><th className="hidden sm:table-cell">When this happens</th><th className="w-[22%]">Success</th><th className="text-right">Saves</th><th>Status</th></tr></thead><tbody>
               {by(wf, (w) => -w.hoursSaved).map((w) => (
-                <tr key={w.id}><td className="font-medium">{w.name}</td><td className="text-mute">{w.trigger}</td>
+                <tr key={w.id}><td className="font-medium">{w.name}</td><td className="hidden text-mute sm:table-cell">{w.trigger}</td>
                   <td><div className="flex items-center gap-2"><div className="flex-1"><Bullet value={+w.successRate} max={100} color={+w.successRate >= 95 ? C.good : C.warn} h={6} /></div><span className="mono text-[12px]">{w.successRate}%</span></div></td>
                   <td className="num">{w.hoursSaved} hrs</td><td><Badge value={w.status} /></td></tr>
               ))}

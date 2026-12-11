@@ -44,7 +44,7 @@ function Builder() {
   return (
     <div className="fade-in">
       <PageHeader icon="branch" title="Workflow Builder" subtitle="Design your own automations — no code. Pick a trigger, then chain conditions, actions, delays and approvals."
-        actions={<><Button onClick={test} icon="play">Run test</Button><Button variant="primary" disabled={!editable} onClick={() => { saveRow(ent, { ...wf, trigger: trg, stepsJson: JSON.stringify(cur) }, user!.name); setSaved(true) }}><Save size={16} />{saved ? 'Saved ✓' : 'Save workflow'}</Button></>} />
+        actions={<><Button onClick={test} icon="play">Dry run</Button><Button variant="primary" disabled={!editable} onClick={() => { saveRow(ent, { ...wf, trigger: trg, stepsJson: JSON.stringify(cur) }, user!.name); setSaved(true) }}><Save size={16} />{saved ? 'Saved ✓' : 'Save workflow'}</Button></>} />
       {!editable && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-700 ring-1 ring-amber-200">Your role can view this workflow but not change it. Switch to Manager or Owner to edit.</p>}
       <div className="grid gap-5 lg:grid-cols-[280px_1fr]">
         <div className="card h-fit p-2">
@@ -78,7 +78,7 @@ function Builder() {
             {editable && (<><div className="flex justify-center py-1.5"><ArrowDown size={18} className="text-slate-300" /></div>
               <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-white/70 p-3"><p className="mb-2 text-center text-xs font-semibold text-slate-500">Add a step</p>
                 <div className="grid grid-cols-2 gap-2">{(Object.keys(STEP_STYLE) as Step['type'][]).map((t) => { const S = STEP_STYLE[t]; return <button key={t} onClick={() => add(t)} className={cn('flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ring-inset transition hover:brightness-95', S.cls)}><Plus size={14} />{S.name}</button> })}</div></div></>)}
-            {run > cur.length && <div className="fade-in mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-center text-sm font-semibold text-emerald-700 ring-1 ring-emerald-200">✓ Test run completed in {(cur.length * 0.4 + 0.6).toFixed(1)}s — all steps succeeded</div>}
+            {run > cur.length && <div className="fade-in mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-center text-sm font-semibold text-emerald-700 ring-1 ring-emerald-200">✓ Dry run finished: all {cur.length} steps are set up in order.<span className="mt-1 block text-[12.5px] font-normal">This is a walkthrough. No messages were sent and no records changed.</span></div>}
           </div>
         </div>
       </div>
@@ -112,7 +112,7 @@ const integrations: Entity = {
   titleField: 'name', subtitleField: 'category', defaultSort: { key: 'status', dir: 'asc' },
   actions: [
     { label: 'Disconnect', icon: 'plug', tone: 'slate', when: (r) => r.status === 'Connected', patch: () => ({ status: 'Disconnected' }) },
-    { label: 'Connect', icon: 'plug', tone: 'green', toast: 'Connected & synced', when: (r) => r.status !== 'Connected', patch: () => ({ status: 'Connected', lastSync: todayISO() }) },
+    { label: 'Connect', icon: 'plug', tone: 'green', toast: 'Marked as connected (demo: no data moves yet)', when: (r) => r.status !== 'Connected', patch: () => ({ status: 'Connected', lastSync: todayISO() }) },
   ],
   fields: [f.text('name', 'App', { required: true }), f.sel('category', 'Category', ['Messaging', 'Accounting', 'Payments', 'Email', 'Spreadsheet', 'Storage'], { filter: true }), f.sel('status', 'Status', ['Connected', 'Disconnected'], { tabs: true }), f.date('lastSync', 'Last sync'), f.text('account', 'Account')],
   seed: (r) => [['WhatsApp Business', 'Messaging'], ['Tally Prime', 'Accounting'], ['Zoho Books', 'Accounting'], ['Razorpay', 'Payments'], ['Gmail', 'Email'], ['Google Sheets', 'Spreadsheet'], ['Google Drive', 'Storage'], ['Slack', 'Messaging']].map(([name, category], i) => ({ name, category, status: i === 2 || i === 7 ? 'Disconnected' : 'Connected', lastSync: r.day(-r.int(0, 3)), account: i % 2 ? 'accounts@demo.transformbiz.in' : 'ops@demo.transformbiz.in' })),

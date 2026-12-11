@@ -1,7 +1,14 @@
-import type { Entity, ModuleDef } from '@tb/core'
-import { daysBetween, todayISO } from '@tb/core'
+import type { Entity, ModuleDef, Row } from '@tb/core'
+import { daysBetween, todayISO, refLabel, money, fmtDate } from '@tb/core'
 import { f, N, id, A } from './h'
-import { employees, customers, invoices } from './common'
+import { employees, customers, invoices, LINE_FIELDS, lineTotals, sampleLines } from './common'
+
+/** The email a customer would receive with the quotation. */
+function quoteText(q: Row) {
+  const t = lineTotals(q), tax = t.igst ? `IGST ${money(t.igst)}` : `CGST ${money(t.cgst)} + SGST ${money(t.sgst)}`
+  const items = t.lines.map((l) => `- ${l.item} (HSN ${l.hsn || '—'}): ${l.qty} ${l.unit ?? ''} × ${money(l.rate)} + ${l.gstRate}% GST`).join('\n')
+  return `Subject: Quotation ${q.number ?? ''} from TransformBiz Demo Pvt. Ltd.\n\nDear ${refLabel('customers', q.customer)} team,\n\nThank you for your enquiry. Our quotation:\n\n${items}\n\nTaxable value ${money(t.amount)}, ${tax}, total ${money(t.total)}.${q.validUntil ? ` Prices are valid until ${fmtDate(q.validUntil)}.` : ''}\n\nRegards,\nSales, TransformBiz Demo Pvt. Ltd.`
+}
 
 const STAGES = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Won', 'Lost']
 const PROB: Record<string, number> = { New: 10, Contacted: 20, Qualified: 40, Proposal: 60, Negotiation: 80, Won: 100, Lost: 0 }
@@ -36,16 +43,22 @@ const leads: Entity = {
 }
 
 const quotations: Entity = {
-  key: 'quotations', label: 'Quotation', plural: 'Quotations', icon: 'file', printable: true, description: 'Send quotes in minutes and convert accepted ones straight into invoices.',
+  key: 'quotations', label: 'Quotation', plural: 'Quotations', icon: 'file', printable: true, description: 'GST quotes with HSN-wise items. Convert accepted ones straight into invoices with the same items.',
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'QT-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
   actions: [
-    { label: 'Send to customer', icon: 'send', tone: 'blue', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Sent' }) },
+    { label: 'Send to customer', icon: 'send', tone: 'blue', toast: 'Marked as sent (demo: nothing left your browser)', when: (r) => r.status === 'Draft',
+      form: { title: (r) => `Preview: email for ${r.number}`, submit: 'Mark as sent', note: 'This is the email the customer gets, with the printable quotation attached. In the demo nothing is sent.',
+        fields: [{ key: 'body', label: 'Email', type: 'textarea', hint: 'preview' }], defaults: (r) => ({ body: quoteText(r) }) },
+      patch: () => ({ status: 'Sent' }) },
     { label: 'Mark accepted', icon: 'check', tone: 'green', when: (r) => r.status === 'Sent', patch: () => ({ status: 'Accepted' }) },
     { label: 'Convert to invoice', icon: 'receipt', tone: 'green', toast: 'Invoice created from quotation', when: (r) => r.status === 'Accepted',
-      run: (r, ctx) => { const d = new Date(); d.setDate(d.getDate() + 30); ctx.save('invoices', { customer: r.customer, date: todayISO(), dueDate: d.toISOString().slice(0, 10), amount: r.amount, gstRate: '18%', paid: 0 }) }, patch: () => ({ status: 'Invoiced' }) },
+      run: (r, ctx) => { const d = new Date(); d.setDate(d.getDate() + 30); ctx.save('invoices', { customer: r.customer, date: todayISO(), dueDate: d.toISOString().slice(0, 10), lines: lineTotals(r).lines.map((l) => ({ ...l })), paid: 0 }) }, patch: () => ({ status: 'Invoiced' }) },
   ],
-  fields: [f.code('number', 'Quote #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Date', { required: true }), f.date('validUntil', 'Valid until'), f.money('amount', 'Amount', { required: true }), f.ref('owner', 'Owner', 'employees'), f.sel('status', 'Status', ['Draft', 'Sent', 'Accepted', 'Invoiced', 'Rejected', 'Expired'], { tabs: true })],
-  seed: (r) => A(18).map(() => ({ customer: id('customers', N.customers, r), date: r.day(-r.int(2, 90)), validUntil: r.dayBetween(-10, 30), amount: r.money(30000, 600000, 1000), owner: id('employees', N.employees, r), status: r.pick(['Draft', 'Sent', 'Sent', 'Accepted', 'Accepted', 'Rejected', 'Expired']) })),
+  fields: [f.code('number', 'Quote #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Date', { required: true }), f.date('validUntil', 'Valid until'), LINE_FIELDS.linesField,
+    f.calc('amount', 'Taxable value', 'money', { hideInTable: true }), f.calc('cgst', 'CGST', 'money', { hideInTable: true }), f.calc('sgst', 'SGST', 'money', { hideInTable: true }), f.calc('igst', 'IGST', 'money', { hideInTable: true }), f.hidden('gst', 'GST', 'money'), f.calc('total', 'Total', 'money'),
+    f.ref('owner', 'Owner', 'employees'), f.sel('status', 'Status', ['Draft', 'Sent', 'Accepted', 'Invoiced', 'Rejected', 'Expired'], { tabs: true })],
+  compute: (v) => lineTotals(v),
+  seed: (r) => A(18).map(() => ({ customer: id('customers', N.customers, r), date: r.day(-r.int(2, 90)), validUntil: r.dayBetween(-10, 30), lines: sampleLines(r, 30000, 600000), owner: id('employees', N.employees, r), status: r.pick(['Draft', 'Sent', 'Sent', 'Accepted', 'Accepted', 'Rejected', 'Expired']) })),
 }
 
 const followUps: Entity = {

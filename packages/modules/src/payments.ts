@@ -1,28 +1,53 @@
 import type { Entity, ModuleDef } from '@tb/core'
 import { f, N, id, A } from './h'
-import { customers, invoices } from './common'
-import { todayISO } from '@tb/core'
+import { customers, invoices, MODES, refFor } from './common'
+import { todayISO, daysBetween, getRows, patchRow, refLabel, money, fmtDate } from '@tb/core'
+import type { Row } from '@tb/core'
+
+/** Keep an invoice's "received" in step with the receipts recorded against it. */
+function syncInvoice(p: Row) {
+  const inv = getRows('invoices').find((i) => i.id === p.invoice); if (!inv) return
+  const ps = getRows('payments').filter((x) => x.invoice === inv.id)
+  const paid = ps.reduce((a, x) => a + (+x.amount || 0), 0), last = ps.map((x) => x.date).sort().pop()
+  patchRow('invoices', inv.id, { paid, collectDays: paid >= inv.total && last ? Math.max(1, daysBetween(inv.date, last)) : undefined })
+}
+
+/** The text a customer would receive, so the owner sees exactly what goes out. */
+export function reminderText(inv: Record<string, any>, channel: string, tone: string) {
+  const who = refLabel('customers', inv.customer), late = Math.max(0, daysBetween(inv.dueDate, todayISO()))
+  const open = tone === 'Final notice' ? `This is a final reminder that` : tone === 'Firm' ? `A reminder that` : `Hope you are well. Just a gentle reminder that`
+  const body = `${open} invoice ${inv.number} for ${money(inv.balance)} was due on ${fmtDate(inv.dueDate)}${late ? ` (${late} days ago)` : ''}. Please arrange payment by NEFT/UPI to the account on the invoice and share the UTR once done.`
+  return channel === 'Email'
+    ? `Subject: Payment reminder – ${inv.number}\n\nDear ${who} team,\n\n${body}\n\nThank you,\nAccounts, TransformBiz Demo Pvt. Ltd.`
+    : `Hello ${who}, ${body} Thank you – Accounts, TransformBiz Demo`
+}
 
 const payments: Entity = {
   key: 'payments', label: 'Payment', plural: 'Payments Received', icon: 'cash', description: 'Every rupee received, linked to its invoice.',
   titleField: 'code', subtitleField: 'invoice', autoCode: { field: 'code', prefix: 'RCT-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' }, printable: true,
-  fields: [f.code('code', 'Receipt #'), f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.date('date', 'Received on', { required: true }), f.money('amount', 'Amount', { required: true }), f.sel('mode', 'Mode', ['UPI', 'NEFT', 'RTGS', 'Cheque', 'Cash', 'Card'], { filter: true, required: true }), f.text('reference', 'UTR / Ref')],
+  afterWrite: syncInvoice,
+  fields: [f.code('code', 'Receipt #'), f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.date('date', 'Received on', { required: true }), f.money('amount', 'Amount', { required: true, hint: 'Part payments are fine — the invoice keeps the rest as outstanding' }), f.sel('mode', 'Mode', MODES, { filter: true, required: true }), f.text('reference', 'UTR / cheque / UPI ref', { hint: 'Leave blank for cash' })],
   stats: [{ label: 'Receipts', agg: 'count' }, { label: 'Total received', agg: 'sum', field: 'amount', format: 'money' }],
   seed: (r, get) => get('invoices').filter((i) => i.paid > 0).map((i) => {
-    const d = new Date(i.date + 'T12:00:00'); d.setDate(d.getDate() + (i.collectDays ?? r.int(10, 40))); const date = d.toISOString().slice(0, 10)
-    return { invoice: i.id, date: date > todayISO() ? todayISO() : date, amount: i.paid, mode: r.pick(['UPI', 'NEFT', 'NEFT', 'RTGS', 'Cheque', 'Cash']), reference: `UTR${r.int(100000000, 999999999)}` }
+    const age = daysBetween(i.date, todayISO()), d = new Date(i.date + 'T12:00:00'); d.setDate(d.getDate() + (i.collectDays ?? r.int(Math.min(5, age), Math.min(40, age))))
+    const mode = i.paid > 200000 ? r.pick(['NEFT', 'RTGS']) : r.pick(['UPI', 'NEFT', 'NEFT', 'RTGS', 'Cheque', 'Cash'])
+    return { invoice: i.id, date: d.toISOString().slice(0, 10), amount: i.paid, mode, reference: refFor(r, mode) }
   }),
 }
 
 const reminders: Entity = {
-  key: 'reminders', label: 'Reminder', plural: 'Auto Reminders', icon: 'send', description: 'Polite-to-firm reminders sent automatically on WhatsApp, email and SMS.',
+  key: 'reminders', label: 'Reminder', plural: 'Auto Reminders', icon: 'send', description: 'Polite-to-firm reminders for WhatsApp, email and SMS. Preview the exact text before it goes. In this demo nothing is actually sent.',
   titleField: 'message', subtitleField: 'invoice', defaultSort: { key: 'scheduledOn', dir: 'desc' },
-  actions: [{ label: 'Send now', icon: 'send', tone: 'blue', toast: 'Reminder sent', when: (r) => r.status === 'Scheduled', patch: () => ({ status: 'Sent', scheduledOn: todayISO() }) }],
-  fields: [f.text('message', 'Message', { required: true }), f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.sel('channel', 'Channel', ['WhatsApp', 'Email', 'SMS', 'Call'], { filter: true }), f.sel('tone', 'Tone', ['Gentle', 'Firm', 'Final notice'], { hideInTable: true }), f.date('scheduledOn', 'Scheduled'), f.sel('status', 'Status', ['Scheduled', 'Sent', 'Replied', 'Failed'], { tabs: true })],
+  actions: [{ label: 'Send now', icon: 'send', tone: 'blue', toast: 'Marked as sent (demo: nothing left your browser)', when: (r) => r.status === 'Scheduled',
+    form: { title: (r) => `Preview: ${r.channel ?? 'WhatsApp'} reminder`, submit: 'Mark as sent', note: 'This is the exact message the customer gets. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number or email.',
+      fields: [{ key: 'body', label: 'Message', type: 'textarea', hint: 'preview' }], defaults: (r) => { const inv = getRows('invoices').find((i) => i.id === r.invoice); return { body: r.body || (inv ? reminderText(inv, r.channel, r.tone) : r.message) } } },
+    patch: (_r, x) => ({ status: 'Sent', scheduledOn: todayISO(), body: x.body }) }],
+  fields: [f.text('message', 'Message', { required: true }), f.area('body', 'Full text'), f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.sel('channel', 'Channel', ['WhatsApp', 'Email', 'SMS', 'Call'], { filter: true }), f.sel('tone', 'Tone', ['Gentle', 'Firm', 'Final notice'], { hideInTable: true }), f.date('scheduledOn', 'Scheduled'), f.sel('status', 'Status', ['Scheduled', 'Sent', 'Replied', 'Failed'], { tabs: true })],
   seed: (r, get) => get('invoices').filter((i) => i.status === 'Overdue' || i.status === 'Partial').flatMap((i) => {
     const tone = i.ageBucket === '90+' || i.ageBucket === '61-90' ? 'Final notice' : i.ageBucket === '31-60' ? 'Firm' : 'Gentle'
-    return [{ message: `${tone} reminder for ${i.number}`, invoice: i.id, channel: r.pick(['WhatsApp', 'WhatsApp', 'Email', 'SMS']), tone, scheduledOn: r.day(-r.int(0, 12)), status: r.pick(['Sent', 'Replied', 'Sent', 'Failed']) }]
-  }).slice(0, 18).concat([{ message: 'Gentle reminder due tomorrow', invoice: 'invoices-3', channel: 'WhatsApp', tone: 'Gentle', scheduledOn: r.day(1), status: 'Scheduled' }]),
+    const channel = r.pick(['WhatsApp', 'WhatsApp', 'Email', 'SMS'])
+    return [{ message: `${tone} reminder for ${i.number}`, body: reminderText(i, channel, tone), invoice: i.id, channel, tone, scheduledOn: r.day(-r.int(0, 12)), status: r.pick(['Sent', 'Replied', 'Sent', 'Failed']) }]
+  }).slice(0, 18).concat([{ message: 'Gentle reminder due tomorrow', body: '', invoice: 'invoices-3', channel: 'WhatsApp', tone: 'Gentle', scheduledOn: r.day(1), status: 'Scheduled' }]),
 }
 
 const bank: Entity = {
@@ -31,14 +56,14 @@ const bank: Entity = {
   actions: [{ label: 'Confirm match', icon: 'check', tone: 'green', when: (r) => r.status === 'Review', patch: () => ({ status: 'Matched' }) }],
   fields: [f.date('date', 'Date', { required: true }), f.text('description', 'Narration', { required: true }), f.money('amount', 'Credit', { required: true }), f.ref('matchedInvoice', 'Matched invoice', 'invoices'), f.sel('status', 'Status', ['Matched', 'Unmatched', 'Review'], { tabs: true })],
   stats: [{ label: 'Entries', agg: 'count' }, { label: 'Auto-matched', agg: 'count', where: (r) => r.status === 'Matched' }, { label: 'Needs review', agg: 'count', where: (r) => r.status !== 'Matched' }],
-  seed: (r, get) => get('payments').slice(0, 22).map((p, i) => { const un = i % 7 === 3; return { date: p.date, description: `${p.mode} CR ${p.reference} ${un ? 'UNKNOWN PARTY' : ''}`.trim(), amount: p.amount, matchedInvoice: un ? '' : p.invoice, status: un ? 'Unmatched' : i % 7 === 5 ? 'Review' : 'Matched' } }),
+  seed: (r, get) => get('payments').slice(0, 22).map((p, i) => { const un = i % 7 === 3; return { date: p.date, description: `${p.mode === 'Cash' ? 'CASH DEPOSIT BRANCH' : p.mode === 'Cheque' ? `CLG ${p.reference}` : `${p.mode} CR ${p.reference}`} ${un ? 'UNKNOWN PARTY' : ''}`.trim(), amount: p.amount, matchedInvoice: un ? '' : p.invoice, status: un ? 'Unmatched' : i % 7 === 5 ? 'Review' : 'Matched' } }),
 }
 
 export const paymentsMod: ModuleDef = {
   id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
-  features: ['Automated payment reminders', 'Online payment portal', 'Aging reports & analytics', 'Bank auto-reconciliation'],
+  features: ['Payment reminders you preview before they go', 'GST invoices with part payments', 'Ageing reports & analytics', 'Bank entries matched to invoices'],
   entities: [invoices, payments, reminders, bank, customers],
   dashboard: [
     { type: 'kpi', label: 'Total outstanding', entity: 'invoices', agg: 'sum', field: 'balance', format: 'money', icon: 'wallet', tone: 'blue', hint: 'Yet to be collected' },

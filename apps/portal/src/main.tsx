@@ -5,6 +5,7 @@ import { ALL_MODULES } from '@tb/modules'
 import { themeStyle, Logo } from '@tb/core/src/Login'
 import '@tb/core/src/styles.css'
 import fallback from './demos.json'
+import pricing from './pricing.json'
 
 const env = import.meta.env
 // A demo button is live only when the module is marked ready in demos.json AND it has a URL
@@ -32,6 +33,23 @@ const ROLES = [
   ['Viewer', 'Read-only. For your CA, auditor or a partner.'],
 ]
 
+const inr = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n)
+type Plan = { name: string; for: string; setup: number | null; monthly: number | null; featured?: boolean; includes: string[] }
+const PLANS = pricing.plans as Plan[]
+
+const STEPS = [
+  ['Free consult', 'We look at how you work today: the Tally or Excel files, the WhatsApp groups, and who approves what.'],
+  ['Set up around your process', 'Approval levels, roles, invoice formats and reorder levels are set to match how you already work.'],
+  ['Bring your data in', 'Customers, suppliers, items, opening stock and unpaid invoices come in from Tally, Excel or Google Sheets. We check the totals against your books before you switch.'],
+  ['Train, then go live', 'Each person practises on your own data in the screens their role uses, then you switch over.'],
+]
+const SAFETY = [
+  ['Each role sees only its part', 'Staff can’t see payroll; a viewer can’t change anything. You decide who is Owner, Manager, Staff or Viewer.'],
+  ['Every change is logged', 'Who created, edited or approved what, and when, is kept in the audit trail.'],
+  ['Your data is never locked in', 'Every register downloads as a CSV file whenever you want it.'],
+  ['Hosting and backups', 'We go through where your data is kept and how it is backed up on the consult, before anything goes live.'],
+]
+
 function Browser({ src, alt }: { src: string; alt: string }) {
   return (
     <div className="overflow-hidden border border-line2 bg-surface shadow-[0_30px_60px_-30px_rgba(26,24,18,.35)]">
@@ -53,6 +71,8 @@ function App() {
         <nav className="flex items-center gap-6 text-[14px]">
           <a href="#week" className="hidden text-mute hover:text-ink sm:inline">Your week</a>
           <a href="#crm" className="hidden text-mute hover:text-ink sm:inline">360° CRM</a>
+          <a href="#live" className="hidden text-mute hover:text-ink md:inline">Going live</a>
+          <a href="#pricing" className="hidden text-mute hover:text-ink sm:inline">Pricing</a>
           <a href={CONSULT} target="_blank" rel="noreferrer" className="btn btn-primary">Book a free consult</a>
         </nav>
       </header>
@@ -100,6 +120,7 @@ function App() {
                   </div>
                   <p className="mt-2 text-[11.5px] text-faint">Typical results our clients target — not a guarantee.</p>
                   <div className="mt-5 flex flex-wrap items-center gap-3"><Demo id={id} label={`Try the ${m.homeLabel}`} /></div>
+                  <p className="mt-3 text-[12px] leading-snug text-faint">The demo runs on sample data in your browser. Reminder and quote buttons show you the exact message, but nothing is actually sent.</p>
                 </div>
               </div>
             </div>
@@ -128,6 +149,54 @@ function App() {
           ))}
         </div>
         <p className="mt-6 text-[14px] text-mute">Every demo has a “Viewing as” switch at the top, so you can try each role in one click.</p>
+      </section>
+
+      <section id="live" className="border-t border-line2 bg-paper2/60">
+        <div className="mx-auto max-w-[1240px] px-6 py-20">
+          <p className="kicker mb-3">How you go live</p>
+          <h2 className="display max-w-[760px] text-[34px] font-medium leading-tight sm:text-[44px]">From your spreadsheets to a working system, without retyping a thing.</h2>
+          <ol className="mt-10 grid gap-8 border-t-2 border-ink pt-6 sm:grid-cols-2 lg:grid-cols-4">
+            {STEPS.map(([t, d], k) => (
+              <li key={t}><p className="mono text-[12px] text-faint">{String(k + 1).padStart(2, '0')}</p><p className="display mt-1 text-[22px] font-semibold leading-snug">{t}</p><p className="mt-2 text-[14px] leading-relaxed text-mute">{d}</p></li>
+            ))}
+          </ol>
+          <div className="mt-14 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div>
+              <p className="display text-[24px] font-semibold">Support</p>
+              <p className="mt-2 text-[14px] leading-relaxed text-mute">You talk to the people who set your system up, not a call centre. Support hours and how fast we respond are agreed with you before you go live.</p>
+            </div>
+            <div>
+              <p className="display text-[24px] font-semibold">Keeping your data safe</p>
+              <ul className="mt-3 grid gap-x-8 gap-y-4 sm:grid-cols-2">
+                {SAFETY.map(([t, d]) => <li key={t}><p className="text-[14.5px] font-semibold">{t}</p><p className="mt-1 text-[13.5px] leading-relaxed text-mute">{d}</p></li>)}
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pricing" className="mx-auto max-w-[1240px] px-6 py-20">
+        <p className="kicker mb-3">Pricing</p>
+        <h2 className="display max-w-[760px] text-[34px] font-medium leading-tight sm:text-[44px]">Start with one module, or take all eight.</h2>
+        <div className="mt-10 grid gap-5 lg:grid-cols-3">
+          {PLANS.map((p) => (
+            <div key={p.name} className={`flex flex-col border bg-surface p-6 ${p.featured ? 'border-ink border-2' : 'border-line2'}`}>
+              <p className="display text-[24px] font-semibold">{p.name}</p>
+              <p className="mt-1 text-[14px] text-mute">{p.for}</p>
+              <div className="mt-5 border-t border-line2 pt-4">
+                {p.setup == null && p.monthly == null
+                  ? <p className="display text-[28px] font-semibold leading-none">Price on consult</p>
+                  : <>
+                      {p.setup != null && <p><span className="display text-[32px] font-semibold leading-none">{inr(p.setup)}</span> <span className="text-[13px] text-mute">one-time setup</span></p>}
+                      {p.monthly != null && <p className="mt-1"><span className="display text-[22px] font-semibold">{p.setup != null ? '+ ' : ''}{inr(p.monthly)}</span> <span className="text-[13px] text-mute">a month</span></p>}
+                      <p className="mt-1 text-[11.5px] text-faint">Excluding GST</p>
+                    </>}
+              </div>
+              <ul className="mt-5 flex-1 space-y-1.5 text-[14px]">{p.includes.map((x) => <li key={x} className="flex gap-2"><span className="text-faint">—</span>{x}</li>)}</ul>
+              <a href={CONSULT} target="_blank" rel="noreferrer" className={`btn ${p.featured ? 'btn-primary' : 'btn-ghost'} mt-6 justify-center !py-2.5`}>Get a quote<ArrowUpRight size={15} /></a>
+            </div>
+          ))}
+        </div>
       </section>
 
       <section className="border-t border-line2 bg-paper2/60">

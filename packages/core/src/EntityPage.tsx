@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Kanban, Lock, Pencil, Plus, Printer, Table2, Trash2 } from 'lucide-react'
-import type { Entity, Field, QuickAction, Row } from './types'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Kanban, Lock, Pencil, Plus, Printer, Table2, Trash2, X } from 'lucide-react'
+import type { Entity, Field, Line, QuickAction, Row } from './types'
 import { getRows, removeRow, saveRow, useRows } from './db'
 import { useAuth } from './auth'
 import { cell, getEntity } from './registry'
-import { aggregate, cn, download, fmtDate, fmtTime, moneyCompact, num, toCSV } from './util'
+import { aggregate, cn, download, fmtDate, fmtTime, money, moneyCompact, num, toCSV, gstTotals, GST_RATES, SELLER } from './util'
 import { Badge, Button, Drawer, Empty, Modal, PageHeader, SearchBox } from './ui'
 import { icon as iconOf } from './icons'
 
@@ -19,10 +19,83 @@ function Cell({ f, r }: { f: Field; r: Row }) {
     return <div className="flex items-center justify-end gap-2"><div className="h-1 w-14 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(0, Math.min(100, n))}%` }} /></div><span>{n}%</span></div>
   }
   if (f.type === 'boolean') return <Badge value={v ? 'Yes' : 'No'} tone={v ? 'green' : 'slate'} />
+  if (f.type === 'lines') return <LinesTable f={f} row={r} />
   return <>{cell(f, r)}</>
 }
 
-function Input({ f, value, onChange }: { f: Field; value: any; onChange: (v: any) => void }) {
+/** GSTIN of the buyer named on this row (decides CGST+SGST vs IGST). */
+export function buyerGstin(f: Field, row: Row): string | undefined {
+  if (!f.party) return undefined
+  return getRows(f.party.entity).find((x) => x.id === row[f.party!.field])?.gstin
+}
+
+/** Read-only GST line items with the tax split, for the record view and the printed copy. */
+export function LinesTable({ f, row, print }: { f: Field; row: Row; print?: boolean }) {
+  const lines: Line[] = Array.isArray(row[f.key]) ? row[f.key] : []
+  const t = gstTotals(lines, buyerGstin(f, row))
+  if (!lines.length) return <span className="text-mute">No items</span>
+  const th = cn('py-1.5 text-left font-semibold', print ? 'text-stone-600' : 'kicker')
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[13px]">
+        <thead><tr className="border-b border-line2"><th className={th}>Item</th><th className={th}>HSN</th><th className={cn(th, 'text-right')}>Qty</th><th className={cn(th, 'text-right')}>Rate</th><th className={cn(th, 'text-right')}>GST</th><th className={cn(th, 'text-right')}>Amount</th></tr></thead>
+        <tbody>
+          {lines.map((l, i) => <tr key={i} className="border-b border-line"><td className="py-1.5 pr-3">{l.item}</td><td className="mono py-1.5 pr-3">{l.hsn || '—'}</td><td className="mono py-1.5 text-right">{num(l.qty)}{l.unit ? ` ${l.unit}` : ''}</td><td className="mono py-1.5 text-right">{money(l.rate)}</td><td className="mono py-1.5 text-right">{l.gstRate}%</td><td className="mono py-1.5 text-right">{money((+l.qty || 0) * (+l.rate || 0))}</td></tr>)}
+        </tbody>
+      </table>
+      <TaxSummary t={t} />
+    </div>
+  )
+}
+
+function TaxSummary({ t }: { t: ReturnType<typeof gstTotals> }) {
+  const rows: [string, number][] = [['Taxable value', t.taxable], ...(t.interState ? [['IGST', t.igst] as [string, number]] : [['CGST', t.cgst] as [string, number], ['SGST', t.sgst] as [string, number]]), ['Total', t.total]]
+  return (
+    <dl className="ml-auto mt-2 w-full max-w-[260px] text-[13px]">
+      {rows.map(([k, v]) => <div key={k} className={cn('flex justify-between py-0.5', k === 'Total' && 'mt-1 border-t border-line2 pt-1.5 font-semibold')}><dt>{k}</dt><dd className="mono">{money(v)}</dd></div>)}
+      <p className="mt-1 text-[11.5px] text-faint">{t.interState ? 'Buyer is in another state, so IGST applies.' : 'Buyer is in the same state, so CGST + SGST apply.'}</p>
+    </dl>
+  )
+}
+
+/** Editable GST line items with a live total. Picking a product fills its HSN, rate and GST. */
+function LinesEditor({ f, value, onChange, row }: { f: Field; value: any; onChange: (v: any) => void; row: Row }) {
+  const lines: Line[] = Array.isArray(value) ? value : []
+  const prod = getEntity('products') ? getRows('products') : []
+  const set = (i: number, p: Partial<Line>) => onChange(lines.map((l, k) => (k === i ? { ...l, ...p } : l)))
+  const add = () => onChange([...lines, { item: '', hsn: '', qty: 1, rate: 0, gstRate: 18 }])
+  const t = gstTotals(lines, buyerGstin(f, row))
+  return (
+    <div className="space-y-2.5">
+      {lines.map((l, i) => (
+        <div key={i} className="rounded-md border border-line2 bg-paper/50 p-3">
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              {prod.length > 0 && (
+                <select aria-label="Pick a product" className="input mb-2" value={l.product ?? ''} onChange={(e) => { const p = prod.find((x) => x.id === e.target.value); set(i, p ? { product: p.id, item: p.name, hsn: p.hsn ?? '', unit: p.unit, rate: +p.price || 0, gstRate: +p.gstRate || 18 } : { product: '' }) }}>
+                  <option value="">Pick a product, or type below…</option>{prod.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              )}
+              <input aria-label="Item description" className="input" placeholder="Item or service" value={l.item} onChange={(e) => set(i, { item: e.target.value })} />
+            </div>
+            <button type="button" aria-label="Remove line" onClick={() => onChange(lines.filter((_, k) => k !== i))} className="rounded p-1.5 text-faint hover:bg-red-50 hover:text-red-700"><X size={16} /></button>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <label className="text-[11.5px] text-mute">HSN / SAC<input className="input mt-0.5" value={l.hsn} onChange={(e) => set(i, { hsn: e.target.value })} /></label>
+            <label className="text-[11.5px] text-mute">Qty{l.unit ? ` (${l.unit})` : ''}<input className="input mt-0.5" type="number" min={0} value={l.qty} onChange={(e) => set(i, { qty: Number(e.target.value) })} /></label>
+            <label className="text-[11.5px] text-mute">Rate (₹)<input className="input mt-0.5" type="number" min={0} value={l.rate} onChange={(e) => set(i, { rate: Number(e.target.value) })} /></label>
+            <label className="text-[11.5px] text-mute">GST<select className="input mt-0.5" value={l.gstRate} onChange={(e) => set(i, { gstRate: Number(e.target.value) })}>{GST_RATES.map((g) => <option key={g} value={g}>{g}%</option>)}</select></label>
+          </div>
+          <p className="mono mt-2 text-right text-[12.5px] text-mute">{money((+l.qty || 0) * (+l.rate || 0))} + GST {money(((+l.qty || 0) * (+l.rate || 0) * (+l.gstRate || 0)) / 100)}</p>
+        </div>
+      ))}
+      <button type="button" onClick={add} className="btn btn-ghost"><Plus size={15} />Add item</button>
+      <TaxSummary t={t} />
+    </div>
+  )
+}
+
+function Input({ f, value, onChange, row }: { f: Field; value: any; onChange: (v: any) => void; row?: Row }) {
   const common = { className: 'input' }
   switch (f.type) {
     case 'select':
@@ -31,7 +104,8 @@ function Input({ f, value, onChange }: { f: Field; value: any; onChange: (v: any
       const e = getEntity(f.ref!)
       return <select {...common} value={value ?? ''} onChange={(ev) => onChange(ev.target.value)}><option value="">Select…</option>{getRows(f.ref!).map((r) => <option key={r.id} value={r.id}>{String(r[e?.titleField ?? 'id'])}</option>)}</select>
     }
-    case 'textarea': return <textarea {...common} rows={3} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
+    case 'textarea': return <textarea {...common} rows={f.hint === 'preview' ? 7 : 3} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
+    case 'lines': return <LinesEditor f={f} value={value} onChange={onChange} row={row ?? { id: '' }} />
     case 'boolean': return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-[var(--accent)]" />Yes</label>
     case 'number': case 'money': case 'percent':
       return <input {...common} type="number" value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} />
@@ -46,12 +120,14 @@ function PrintSheet({ e, r }: { e: Entity; r: Row }) {
     <div id="print-sheet" className="hidden print:block">
       <div className="p-10 text-black">
         <div className="flex items-start justify-between border-b-2 border-black pb-4">
-          <div><h1 className="display text-2xl font-bold">TransformBiz Demo Pvt. Ltd.</h1><p className="text-sm">12, Business Park, Mumbai 400001 · GSTIN 27ABCDE1234F1Z5</p></div>
+          <div><h1 className="display text-2xl font-bold">{SELLER.name}</h1><p className="text-sm">{SELLER.address} · GSTIN {SELLER.gstin}</p></div>
           <div className="text-right"><p className="display text-xl font-bold uppercase tracking-wide">{e.label}</p><p className="mono text-sm">{String(r[e.titleField] ?? '')}</p></div>
         </div>
         <table className="mt-6 w-full text-sm"><tbody>
-          {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <tr key={f.key} className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">{f.label}</td><td className="py-2 font-semibold">{cell(f, r)}</td></tr>)}
+          {e.fields.filter((f) => !(f.hideInForm && f.hideInTable) && f.type !== 'lines').map((f) => <tr key={f.key} className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">{f.label}</td><td className="py-2 font-semibold">{cell(f, r)}</td></tr>)}
+          {e.fields.filter((f) => f.type === 'lines' && f.party).map((f) => { const g = buyerGstin(f, r); return g ? <tr key="gstin" className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">Buyer GSTIN</td><td className="py-2 font-semibold">{g}</td></tr> : null })}
         </tbody></table>
+        {e.fields.filter((f) => f.type === 'lines').map((f) => <div key={f.key} className="mt-6"><LinesTable f={f} row={r} print /></div>)}
         <p className="mt-10 text-xs text-stone-500">Generated from the TransformBiz demo. Sample data for demonstration only.</p>
       </div>
     </div>
@@ -85,6 +161,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [del, setDel] = useState<Row | null>(null)
   const [toast, setToast] = useState('')
+  const [ask, setAsk] = useState<{ a: QuickAction; r: Row; input: Row; err?: string } | null>(null)
 
   const tabField = e.fields.find((f) => f.tabs)
   const filterFields = e.fields.filter((f) => f.filter)
@@ -118,6 +195,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
   const submit = () => {
     const errs: Record<string, string> = {}
     formFields.forEach((f) => { if (f.required && (draft[f.key] === undefined || draft[f.key] === '')) errs[f.key] = `${f.label} is required` })
+    formFields.filter((f) => f.type === 'lines').forEach((f) => { const ls: Line[] = Array.isArray(draft[f.key]) ? draft[f.key] : []; if (f.required && !ls.some((l) => String(l.item).trim() && +l.qty > 0)) errs[f.key] = 'Add at least one item with a quantity'; else if (ls.some((l) => String(l.item).trim() && !String(l.hsn ?? '').trim())) errs[f.key] = 'Every item needs an HSN or SAC code' })
     setErrors(errs)
     if (Object.keys(errs).length) return
     saveRow(e, draft, user!.name)
@@ -127,11 +205,15 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
 
   const labelOf = (a: QuickAction, r: Row) => (typeof a.label === 'function' ? a.label(r) : a.label)
   const actionsFor = (r: Row) => (canEdit ? (e.actions ?? []).filter((a) => a.when(r)) : [])
-  const runAction = (a: QuickAction, r: Row) => {
+  const runAction = (a: QuickAction, r: Row, input?: Row) => {
+    if (a.form && !input) { setAsk({ a, r, input: { id: '', ...(a.form.defaults?.(r) ?? {}) } }); return }
+    const inp = input ?? { id: '' }
+    if (a.form?.validate) { const err = a.form.validate(inp, r); if (err) { setAsk({ a, r, input: inp, err }); return } }
     const ctx = { save: (key: string, row: Partial<Row>) => { const ent = getEntity(key); if (ent) saveRow(ent, row, user!.name) } }
-    a.run?.(r, ctx)
-    if (a.patch) saveRow(e, { ...r, ...a.patch(r) }, user!.name, a.verb)
-    flash(a.toast ?? `${labelOf(a, r)} ✓`); setDrawer(null)
+    a.run?.(r, ctx, inp)
+    const fresh = getRows(e.key).find((x) => x.id === r.id) ?? r
+    if (a.patch) saveRow(e, { ...fresh, ...a.patch(fresh, inp) }, user!.name, a.verb)
+    setAsk(null); flash(a.toast ?? `${labelOf(a, r)} ✓`); setDrawer(null)
   }
   const ACT: Record<string, string> = { green: 'border-emerald-700/40 text-emerald-800 hover:bg-emerald-700 hover:text-white', red: 'border-red-700/40 text-red-800 hover:bg-red-700 hover:text-white', blue: 'border-blue-700/40 text-blue-800 hover:bg-blue-700 hover:text-white', slate: 'border-line2 text-ink hover:bg-ink hover:text-paper' }
   const ActBtn = ({ a, r, small }: { a: QuickAction; r: Row; small?: boolean }) => { const I = a.icon ? iconOf(a.icon) : null; return <button data-action onClick={(ev) => { ev.stopPropagation(); runAction(a, r) }} className={cn('inline-flex items-center gap-1.5 rounded-md border bg-surface font-medium transition', small ? 'px-2.5 py-1 text-[12px]' : 'px-3.5 py-1.5 text-[13.5px]', ACT[a.tone ?? 'slate'])}>{I && <I size={small ? 12 : 14} strokeWidth={2} />}{labelOf(a, r)}</button> }
@@ -210,7 +292,27 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
           <Empty title={`No ${e.plural.toLowerCase()} found`} hint="Try a different search or filter.">{canCreate && <Button variant="primary" onClick={openCreate}><Plus size={15} />Add the first one</Button>}</Empty>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <ul className="divide-y divide-line sm:hidden">
+              {pageRows.map((r) => {
+                const sub = e.subtitleField ? e.fields.find((f) => f.key === e.subtitleField) : undefined
+                const facts = tableFields.filter((f) => f.key !== e.titleField && f.key !== e.subtitleField && f.key !== tabField?.key).slice(0, 4)
+                const acts = actionsFor(r).slice(0, 2)
+                return (
+                  <li key={r.id} data-card className="px-4 py-3.5" onClick={() => openRow(r)}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0"><p className="truncate text-[14.5px] font-semibold">{String(r[e.titleField] ?? '')}</p>{sub && <p className="truncate text-[12.5px] text-mute">{cell(sub, r)}</p>}</div>
+                      {tabField && r[tabField.key] && <Badge value={r[tabField.key]} />}
+                    </div>
+                    {facts.length > 0 && <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5">{facts.map((f) => <div key={f.key} className="min-w-0"><dt className="text-[11px] text-faint">{f.label}</dt><dd className={cn('truncate text-[13px]', isNum(f) && 'mono')}>{f.type === 'select' ? (r[f.key] ? <Badge value={r[f.key]} /> : '—') : f.type === 'percent' ? `${num(+r[f.key] || 0)}%` : cell(f, r)}</dd></div>)}</dl>}
+                    {(acts.length > 0 || canEdit) && <div className="mt-2.5 flex flex-wrap items-center gap-1.5" onClick={(ev) => ev.stopPropagation()}>
+                      {acts.map((a, i) => <ActBtn key={i} a={a} r={r} small />)}
+                      {canEdit && <button title="Edit" aria-label="Edit" onClick={() => openRow(r, 'edit')} className="ml-auto rounded p-1.5 text-faint hover:bg-paper hover:text-ink"><Pencil size={15} /></button>}
+                    </div>}
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="hidden overflow-x-auto sm:block">
               <table className="tbl w-full">
                 <thead><tr>
                   {tableFields.map((f) => (
@@ -218,13 +320,13 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
                       <span className="inline-flex items-center gap-1">{f.label}{sort?.key === f.key && (sort.dir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}</span>
                     </th>
                   ))}
-                  <th className="text-right">Actions</th>
+                  <th className="sticky right-0 z-10 text-right shadow-[-8px_0_8px_-8px_rgba(26,24,18,.18)]">Actions</th>
                 </tr></thead>
                 <tbody>
                   {pageRows.map((r) => (
                     <tr key={r.id} className="cursor-pointer" onClick={() => openRow(r)}>
                       {tableFields.map((f, i) => <td key={f.key} className={cn(isNum(f) && 'num', i === 0 && 'font-medium')}><Cell f={f} r={r} /></td>)}
-                      <td className="text-right" onClick={(ev) => ev.stopPropagation()}>
+                      <td className="sticky right-0 bg-surface text-right shadow-[-8px_0_8px_-8px_rgba(26,24,18,.18)]" onClick={(ev) => ev.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
                           {actionsFor(r).slice(0, 2).map((a, i) => <ActBtn key={i} a={a} r={r} small />)}
                           {canEdit && <button title="Edit" aria-label="Edit" onClick={() => openRow(r, 'edit')} className="rounded p-1.5 text-faint hover:bg-paper hover:text-ink"><Pencil size={15} /></button>}
@@ -259,15 +361,15 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
         </>) : (<><Button onClick={() => setDrawer(null)}>Cancel</Button><Button variant="primary" onClick={submit}>{drawer?.mode === 'create' ? `Create ${e.label.toLowerCase()}` : 'Save changes'}</Button></>)}>
         {drawer?.mode === 'view' ? (<>
           <dl className="grid gap-x-8 sm:grid-cols-2">
-            {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <div key={f.key} className={cn('border-b border-line py-3', f.type === 'textarea' && 'sm:col-span-2')}><dt className="kicker">{f.label}</dt><dd className={cn('mt-1 text-[14.5px]', isNum(f) && 'mono')}><Cell f={f} r={drawer.row} /></dd></div>)}
+            {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <div key={f.key} className={cn('border-b border-line py-3', (f.type === 'textarea' || f.type === 'lines') && 'sm:col-span-2')}><dt className="kicker">{f.label}</dt><dd className={cn('mt-1 text-[14.5px]', isNum(f) && 'mono')}><Cell f={f} r={drawer.row} /></dd></div>)}
           </dl>
           <History e={e} r={drawer.row} />
         </>) : (
           <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
             {formFields.map((f) => (
-              <div key={f.key} className={cn(f.type === 'textarea' && 'sm:col-span-2')}>
+              <div key={f.key} className={cn((f.type === 'textarea' || f.type === 'lines') && 'sm:col-span-2')}>
                 <label className="mb-1.5 block text-[12.5px] font-semibold">{f.label}{f.required && <span className="text-red-600"> *</span>}</label>
-                <Input f={f} value={draft[f.key]} onChange={(v) => setDraft({ ...draft, [f.key]: v })} />
+                <Input f={f} value={draft[f.key]} row={draft} onChange={(v) => setDraft({ ...draft, [f.key]: v })} />
                 {f.hint && <p className="mt-1 text-[12px] text-faint">{f.hint}</p>}
                 {errors[f.key] && <p className="mt-1 text-[12px] font-medium text-red-700">{errors[f.key]}</p>}
               </div>
@@ -281,6 +383,15 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
       <Modal open={!!del} onClose={() => setDel(null)} title={`Delete this ${e.label.toLowerCase()}?`}
         footer={<><Button onClick={() => setDel(null)}>Cancel</Button><Button variant="danger" onClick={() => { removeRow(e, del!.id, user!.name); setDel(null); flash(`${e.label} deleted`) }}>Delete</Button></>}>
         <b className="text-ink">{String(del?.[e.titleField] ?? '')}</b> will be removed and the deletion recorded in the audit trail.
+      </Modal>
+
+      <Modal open={!!ask} onClose={() => setAsk(null)} title={ask ? (typeof ask.a.form!.title === 'function' ? ask.a.form!.title(ask.r) : ask.a.form!.title) : ''}
+        footer={<><Button onClick={() => setAsk(null)}>Cancel</Button><Button variant="primary" onClick={() => ask && runAction(ask.a, ask.r, ask.input)}>{ask?.a.form?.submit ?? 'Confirm'}</Button></>}>
+        {ask && <div className="space-y-3.5 text-ink">
+          {ask.a.form!.note && <p className="text-[13px] text-mute">{typeof ask.a.form!.note === 'function' ? ask.a.form!.note(ask.r) : ask.a.form!.note}</p>}
+          {ask.a.form!.fields.map((f) => <div key={f.key}><label className="mb-1 block text-[12.5px] font-semibold">{f.label}</label><Input f={f} value={ask.input[f.key]} row={ask.input} onChange={(v) => setAsk({ ...ask, err: undefined, input: { ...ask.input, [f.key]: v } })} />{f.hint && f.hint !== 'preview' && <p className="mt-1 text-[12px] text-faint">{f.hint}</p>}</div>)}
+          {ask.err && <p className="text-[12.5px] font-medium text-red-700">{ask.err}</p>}
+        </div>}
       </Modal>
 
       {toast && <div role="status" className="fade-in fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-md bg-ink px-4 py-2.5 text-[13.5px] font-medium text-paper shadow-xl">{toast}</div>}

@@ -22,18 +22,21 @@ const delegations: Entity = {
     f.sel('status', 'Status', STATUS, { tabs: true, required: true }), f.calc('timing', 'Timing', 'select', { options: ['On Time', 'Overdue', 'Done'] }),
   ],
   compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time' }),
-  seed: (r) => TASKS.map((title, i) => {
+  seed: (r, get) => TASKS.map((title, i) => {
     const status = r.pick(STATUS); const done = status === 'Completed' || status === 'Approved'
-    return { title, assignedTo: id('employees', N.employees, r), assignedBy: `employees-${(i % 3) + 1}`, department: DEPTS[i % 6], priority: r.pick(['Low', 'Medium', 'Medium', 'High', 'Urgent']), dueDate: r.dayBetween(done ? -20 : -6, 18), level: r.pick(LEVEL), progress: done ? 100 : status === 'Pending' ? 0 : r.int(15, 85), status }
+    const to = id('employees', N.employees, r), dept = get('employees').find((e) => e.id === to)?.department ?? DEPTS[i % 6]
+    return { title, assignedTo: to, assignedBy: `employees-${(i % 3) + 1}`, department: dept, priority: r.pick(['Low', 'Medium', 'Medium', 'High', 'Urgent']), dueDate: r.dayBetween(done ? -20 : -6, 18), level: r.pick(LEVEL), progress: done ? 100 : status === 'Pending' ? 0 : r.int(15, 85), status }
   }),
 }
 
+/** Hours a decision took, counted in whole days since the request (same-day decisions count as 2 hours). */
+const hoursSince = (d: string) => { const n = daysBetween(d, todayISO()); return n <= 0 ? 2 : n * 24 }
 const approvals: Entity = {
   key: 'approvals', label: 'Approval request', plural: 'Approvals', icon: 'shield', description: 'Multi-level approvals with a complete audit trail. Managers approve — staff can only raise requests.',
   titleField: 'title', subtitleField: 'requestedBy', autoCode: { field: 'code', prefix: 'APR-', pad: 3 }, defaultSort: { key: 'submittedOn', dir: 'desc' },
   actions: [
-    { label: 'Approve', icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved — requester notified', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Approved', decidedOn: todayISO(), hoursTaken: Math.max(1, Math.min(72, daysBetween(r.submittedOn, todayISO()) * 8 + 2)) }) },
-    { label: 'Reject', icon: 'flag', tone: 'red', verb: 'rejected', toast: 'Rejected — requester notified', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Rejected', decidedOn: todayISO(), hoursTaken: Math.max(1, Math.min(72, daysBetween(r.submittedOn, todayISO()) * 8 + 2)) }) },
+    { label: 'Approve', icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved and logged in the audit trail', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Approved', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn) }) },
+    { label: 'Reject', icon: 'flag', tone: 'red', verb: 'rejected', toast: 'Rejected and logged in the audit trail', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Rejected', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn) }) },
   ],
   perms: { staff: ['view', 'create'] },
   fields: [
@@ -45,8 +48,10 @@ const approvals: Entity = {
   seed: (r) => {
     const names: [string, string, number][] = [['Travel advance – Delhi trade fair', 'Expense', 28000], ['Casual leave – 3 days', 'Leave', 0], ['Purchase of 2 forklift batteries', 'Purchase Order', 184000], ['15% discount for Balaji Exports', 'Discount', 62000], ['Hire 2 machine operators', 'Hiring', 0], ['Courier vendor settlement', 'Payment', 47500], ['CNC tooling order', 'Purchase Order', 312000], ['Diwali bonus payout', 'Payment', 240000], ['Site visit expenses', 'Expense', 9400], ['Annual maintenance contract', 'Payment', 96000], ['Extra shift overtime', 'Expense', 36000], ['Sales commission – Q3', 'Payment', 128000], ['Sick leave – 2 days', 'Leave', 0], ['New ERP subscription', 'Purchase Order', 84000], ['Price override – Apex Metals', 'Discount', 24000], ['Warehouse racking', 'Purchase Order', 156000], ['Intern stipend', 'Payment', 18000], ['Customer gift hampers', 'Expense', 22000], ['Hire accountant', 'Hiring', 0], ['Packaging machine repair', 'Expense', 41000], ['Legal consultation fee', 'Payment', 35000], ['Earned leave – 5 days', 'Leave', 0]]
     return names.map(([title, type, amount], i) => {
-      const status = i < 7 ? 'Pending' : r.pick(['Approved', 'Approved', 'Approved', 'Rejected']); const sub = r.day(-r.int(0, 60)); const hrs = status === 'Pending' ? undefined : r.int(2, 44)
-      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: amount > 150000 ? 'L3 Owner' : amount > 40000 ? 'L2 Director' : 'L1 Manager', submittedOn: sub, decidedOn: status === 'Pending' ? '' : sub, hoursTaken: hrs, status }
+      const status = i < 7 ? 'Pending' : r.pick(['Approved', 'Approved', 'Approved', 'Rejected'])
+      const sub = status === 'Pending' ? r.day(-r.int(0, 4)) : r.day(-r.int(4, 170)), hrs = status === 'Pending' ? undefined : r.int(2, 44)
+      const dec = new Date(sub + 'T12:00:00'); dec.setDate(dec.getDate() + Math.floor((hrs ?? 0) / 24))
+      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: amount > 150000 ? 'L3 Owner' : amount > 40000 ? 'L2 Director' : 'L1 Manager', submittedOn: sub, decidedOn: status === 'Pending' ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status }
     })
   },
 }
@@ -55,7 +60,7 @@ export const delegation: ModuleDef = {
   id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', accent: "#3B3FA0", homeLabel: "Decision desk", quote: "Approvals sit on someone's desk for days and nobody knows whose turn it is.", proof: [{ big: "24 hrs", label: "approvals, down from 3–5 days" }, { big: "15–20 hrs", label: "saved every month" }],
   tagline: 'Stop approval bottlenecks. Delegate tasks, route multi-level approvals and keep a complete audit trail.',
   problem: 'Approval bottlenecks blocking business operations', results: 'Reduce approval time from 3–5 days → 24 hours | Save 15–20 hrs/month',
-  features: ['Multi-level approval workflows', 'Instant mobile notifications', 'Complete audit trail', 'Role-based access control'],
+  features: ['Multi-level approval workflows', 'Task board with due-date tracking', 'Complete audit trail', 'Role-based access control'],
   entities: [delegations, approvals, employees],
   dashboard: [
     { type: 'kpi', label: 'Pending approvals', entity: 'approvals', agg: 'count', where: (r) => r.status === 'Pending', icon: 'shield', tone: 'amber', hint: 'Waiting on a decision' },
