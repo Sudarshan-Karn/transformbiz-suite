@@ -125,7 +125,7 @@ export function KpiHome() {
       <Brief kicker="This period">
         <Hl tone="good">{ok.length} of {ks.length}</Hl> metrics are on track.{' '}
         {off.length ? <><Hl tone="bad">{plural(off.length, 'metric')}</Hl> {off.length === 1 ? 'has' : 'have'} slipped off target{worst ? <>; furthest behind is <Hl>{worst.name}</Hl> at {worst.attainment}% of goal.</> : '.'}</> : 'Nothing has slipped off target.'}
-        {risk.length ? <> {plural(risk.length, 'more')} {risk.length === 1 ? 'is' : 'are'} drifting.</> : null}
+        {risk.length ? <> {risk.length} more {risk.length === 1 ? 'is' : 'are'} drifting.</> : null}
       </Brief>
       <Grid>
         <Stack>
@@ -498,16 +498,16 @@ export function WorkflowHome() {
       <Grid>
         <Stack>
           <Panel title="Your automations" kicker="Library" action={<span className="flex gap-4">{more('/m/workflow/p/builder', 'Open builder →')}{more('/m/workflow/e/workflows', 'Manage →')}</span>} pad={false}>
-            <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Automation</th><th className="hidden sm:table-cell">When this happens</th><th className="w-[22%]">Success</th><th className="text-right">Saves</th><th>Status</th></tr></thead><tbody>
+            <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Automation</th><th className="hidden 2xl:table-cell">When this happens</th><th className="w-[24%]">Success</th><th className="text-right">Saves</th><th>Status</th></tr></thead><tbody>
               {by(wf, (w) => -w.hoursSaved).map((w) => (
-                <tr key={w.id}><td className="font-medium">{w.name}</td><td className="hidden text-mute sm:table-cell">{w.trigger}</td>
+                <tr key={w.id}><td><p className="font-medium">{w.name}</p><p className="text-[11.5px] text-faint 2xl:hidden">{w.trigger}</p></td><td className="hidden text-mute 2xl:table-cell">{w.trigger}</td>
                   <td><div className="flex items-center gap-2"><div className="flex-1"><Bullet value={+w.successRate} max={100} color={+w.successRate >= 95 ? C.good : C.warn} h={6} /></div><span className="mono text-[12px]">{w.successRate}%</span></div></td>
                   <td className="num">{w.hoursSaved} hrs</td><td><Badge value={w.status} /></td></tr>
               ))}
             </tbody></table></div>
           </Panel>
           <Panel title="Connected apps" kicker="Integrations" action={more('/m/workflow/e/integrations', 'Manage →')}>
-            <div className="flex flex-wrap gap-2">{ig.map((g) => <span key={g.id} className="flex items-center gap-2 border border-line2 px-3 py-1.5 text-[13px]"><Dot color={g.status === 'Connected' ? C.good : C.mute} />{g.name}<span className="text-faint">· {g.category}</span></span>)}</div>
+            <div className="flex flex-wrap gap-2">{ig.map((g) => <span key={g.id} className="flex items-center gap-2 rounded-md border border-line2 bg-surface px-3 py-1.5 text-[13px]"><Dot color={g.status === 'Connected' ? C.good : C.mute} />{g.name}<span className="text-faint">· {g.category}</span></span>)}</div>
           </Panel>
         </Stack>
         <Panel title="Recent runs" kicker="Latest first" action={more('/m/workflow/e/runs', 'History →')} pad={false}>
