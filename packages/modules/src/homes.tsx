@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import {
-  useRows, getEntity, refLabel, save, useAuth, permsFor, Link, Badge, Avatar, PageHeader,
+  useRows, getEntity, refLabel, save, useAuth, permsFor, Link, Avatar, PageHeader,
   Panel, Brief, Hl, Figure, Spark, Bullet, SegBar, Stepper, Heat, BarRows, Dot, C,
-  money, moneyCompact, fmtDate, daysBetween, todayISO, lastMonths, Modal, Button,
+  money, moneyCompact, fmtDate, daysBetween, todayISO, Modal, Button,
   MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
-import { reminderText } from './payments'
 import { nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor, slaOf, ruleFor, deciderFor } from './delegation'
 import { decideMessage } from './decide'
 import { split, lopFrom, LATE_RATE, payrollAlerts } from './payroll'
@@ -31,8 +30,6 @@ function useAct() {
 function Page({ title, kicker, children, toast }: { title: string; kicker: string; children: ReactNode; toast?: ReactNode }) {
   return <div><PageHeader kicker={kicker} title={title} />{children}{toast}</div>
 }
-const Grid = ({ children }: { children: ReactNode }) => <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">{children}</div>
-const Stack = ({ children }: { children: ReactNode }) => <div className="space-y-5">{children}</div>
 const Row = ({ children, last }: { children: ReactNode; last?: boolean }) => <li className={`flex items-center gap-3 py-3 ${last ? '' : 'border-b border-line'}`}>{children}</li>
 const Mini = ({ onClick, children, tone }: { onClick: () => void; children: ReactNode; tone?: 'ok' | 'no' }) => (
   <button onClick={onClick} data-action className={`border px-2.5 py-1 text-[12.5px] font-medium transition ${tone === 'no' ? 'border-line2 text-mute hover:border-red-700 hover:text-red-700' : 'border-ink hover:bg-ink hover:text-paper'}`}>{children}</button>
@@ -215,88 +212,6 @@ export function DelegationHome() {
             )}
           </Panel>
       </WorkArea>
-    </Page>
-  )
-}
-
-/* ───────────── Payments ───────────── */
-export function PaymentsHome() {
-  const inv = useRows('invoices'), pay = useRows('payments'), bank = useRows('bankTxns'), { can, run, toast } = useAct()
-  const owing = inv.filter((i) => +i.balance > 0), overdue = by(inv.filter((i) => i.status === 'Overdue'), (i) => -i.balance)
-  const bucket = (b: string) => sum(owing.filter((i) => i.ageBucket === b), 'balance')
-  const paid = inv.filter((i) => +i.collectDays > 0), dso = paid.length ? Math.round(sum(paid, 'collectDays') / paid.length) : 0
-  const months = lastMonths(6).map((m) => ({ ...m, billed: sum(inv.filter((i) => String(i.date).startsWith(m.key)), 'total'), got: sum(pay.filter((p) => String(p.date).startsWith(m.key)), 'amount') }))
-  const mx = Math.max(...months.flatMap((m) => [m.billed, m.got]), 1)
-  const review = bank.filter((b) => b.status !== 'Matched')
-  const [draft, setDraft] = useState<{ i: R; channel: string; tone: string; body: string } | null>(null)
-  const chase = (i: R, channel: string) => {
-    const late = daysBetween(i.dueDate, todayISO()), tone = late > 45 ? 'Final notice' : late > 20 ? 'Firm' : 'Gentle'
-    setDraft({ i, channel, tone, body: reminderText(i, channel, tone) })
-  }
-  const send = () => {
-    if (!draft) return
-    const { i, channel, tone, body } = draft
-    run('reminders', { message: `${tone} reminder for ${i.number}`, body, invoice: i.id, channel, tone, scheduledOn: todayISO(), status: 'Sent' }, `${channel} reminder to ${refLabel('customers', i.customer)} marked as sent (demo)`)
-    setDraft(null)
-  }
-  return (
-    <Page title="Collections desk" kicker="Customer Payment Manager" toast={toast}>
-      <Modal open={!!draft} onClose={() => setDraft(null)} title={draft ? `Preview: ${draft.channel} to ${refLabel('customers', draft.i.customer)}` : ''}
-        footer={<><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" onClick={send}>Mark as sent</Button></>}>
-        <p className="mb-2 text-[12.5px] text-mute">This is the exact message the customer gets. You can edit it. In the demo nothing is sent; in your setup it goes from your own WhatsApp Business number or email.</p>
-        <textarea value={draft?.body ?? ''} onChange={(e) => draft && setDraft({ ...draft, body: e.target.value })} rows={8} className="w-full border border-line2 bg-paper p-2 text-[13px] text-ink" />
-      </Modal>
-      <Brief kicker="Receivables">
-        <Hl>{moneyCompact(sum(owing, 'balance'))}</Hl> is outstanding; <Hl tone="bad">{moneyCompact(sum(overdue, 'balance'))}</Hl> of it is overdue across {plural(overdue.length, 'invoice')}.{' '}
-        Customers take <Hl tone={dso <= 45 ? 'good' : 'warn'}>{dso} days</Hl> to pay against your 45-day goal.
-      </Brief>
-      <Panel title="Who owes you, and for how long" kicker="Ageing" className="mb-5">
-        <SegBar format={moneyCompact} parts={[
-          { label: 'Not yet due', value: bucket('Current'), color: C.good }, { label: '1–30 days', value: bucket('1-30'), color: '#b8a24a' },
-          { label: '31–60 days', value: bucket('31-60'), color: C.warn }, { label: '61–90 days', value: bucket('61-90'), color: '#c4501c' }, { label: '90+ days', value: bucket('90+'), color: C.bad },
-        ]} />
-      </Panel>
-      <Grid>
-        <Stack>
-          <Panel title="Chase list" kicker="Biggest overdue first" action={more('/m/payments/e/invoices', 'All invoices →')} pad={false}>
-            {overdue.length === 0 ? <Nothing>No overdue invoices.</Nothing> : (
-              <ul className="px-5">
-                {overdue.slice(0, 6).map((i, k, a) => (
-                  <Row key={i.id} last={k === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{refLabel('customers', i.customer)}</p><p className="text-[12.5px] text-mute">{i.number} · <span style={{ color: C.bad }}>{daysBetween(i.dueDate, todayISO())}d overdue</span></p></div>
-                    <span className="mono text-[13.5px]">{money(i.balance)}</span>
-                    {can('reminders', 'create') && <div className="flex gap-1.5"><Mini onClick={() => chase(i, 'WhatsApp')}>WhatsApp</Mini><Mini onClick={() => chase(i, 'Email')}>Email</Mini></div>}
-                  </Row>
-                ))}
-              </ul>
-            )}
-          </Panel>
-          <Panel title="Billed vs collected" kicker="Last six months">
-            <div className="flex h-36 items-end gap-3">
-              {months.map((m) => (
-                <div key={m.key} className="flex flex-1 flex-col items-center gap-1.5">
-                  <div className="flex h-28 w-full items-end justify-center gap-1">
-                    <i className="w-1/3 bg-line2" style={{ height: `${(m.billed / mx) * 100}%` }} title={`Billed ${moneyCompact(m.billed)}`} />
-                    <i className="w-1/3 bg-accent" style={{ height: `${(m.got / mx) * 100}%` }} title={`Collected ${moneyCompact(m.got)}`} />
-                  </div>
-                  <span className="text-[11.5px] text-faint">{m.label}</span>
-                </div>
-              ))}
-            </div>
-            <p className="mt-3 flex gap-4 text-[12px] text-mute"><span className="flex items-center gap-1.5"><Dot color="#cbd2dd" />Billed</span><span className="flex items-center gap-1.5"><Dot color="var(--accent)" />Collected</span></p>
-          </Panel>
-        </Stack>
-        <Panel title="Bank feed" kicker={`${review.length} to review`} action={more('/m/payments/e/bankTxns', 'Reconcile →')} pad={false}>
-          <ul className="px-5">
-            {by(bank, (b) => -new Date(b.date)).slice(0, 7).map((b, i, a) => (
-              <Row key={b.id} last={i === a.length - 1}>
-                <div className="min-w-0 flex-1"><p className="truncate text-[13px]">{b.description}</p><p className="text-[12px] text-faint">{fmtDate(b.date)}</p></div>
-                <div className="text-right"><p className="mono text-[13px]">{money(b.amount)}</p><Badge value={b.status} /></div>
-              </Row>
-            ))}
-          </ul>
-        </Panel>
-      </Grid>
     </Page>
   )
 }
