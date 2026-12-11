@@ -46,7 +46,7 @@ export function KeyNumbers({ hero, metrics }: { hero: Hero; metrics: Metric[] })
   return (
     <div className="mb-5 grid gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,3fr)]">
       {hero.to ? <Link to={hero.to} className={cls + ' transition hover:shadow-md'}>{body}</Link> : <div className={cls}>{body}</div>}
-      <MetricRow metrics={metrics} className="xl:!grid-cols-4" />
+      <MetricRow metrics={metrics} />
     </div>
   )
 }
