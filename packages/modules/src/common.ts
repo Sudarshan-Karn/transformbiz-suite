@@ -89,6 +89,7 @@ export const vendors: Entity = {
   fields: [
     f.code('code', 'Code'), f.text('name', 'Supplier', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'), f.email('email', 'Email'), f.text('city', 'City', { required: true }),
     f.text('gstin', 'GSTIN', { hideInTable: true, hint: 'Decides CGST + SGST or IGST on purchase orders' }), f.sel('terms', 'Payment terms', ['Advance', '15 days', '30 days', '45 days', '60 days'], { hideInTable: true }),
+    f.sel('currency', 'Billing currency', ['INR', 'USD', 'EUR', 'GBP', 'CNY', 'AED', 'JPY'], { hideInTable: true, hint: 'For suppliers abroad: their orders are priced in this currency, with no GST' }),
     f.sel('category', 'Category', ['Raw Material', 'Packaging', 'Logistics', 'Services', 'Machinery'], { filter: true, required: true }),
     f.pct('onTime', 'On-time delivery %'), f.pct('quality', 'Quality %'), f.calc('score', 'Score', 'percent'),
     f.calc('tier', 'Tier', 'select', { options: ['Preferred', 'Approved', 'Watchlist'], tabs: true }),
@@ -100,7 +101,9 @@ export const vendors: Entity = {
       name, contact: NAMES[(i + 9) % 18], phone: phone(r), city,
       category: ['Raw Material', 'Packaging', 'Logistics', 'Services', 'Machinery'][i % 5], onTime: r.int(68, 99), quality: r.int(72, 99),
       email: `sales@${slug(name)}.in`, gstin: `${STATE[city]}${ALNUM[(i * 7) % 24]}${ALNUM[(i * 3 + 5) % 24]}${ALNUM[(i + 11) % 24]}F${name[0]}${4100 + i * 37}${ALNUM[(i * 5) % 24]}1Z${(i % 9) + 1}`,
-      terms: ['30 days', '45 days', '15 days', '30 days', 'Advance', '60 days', '30 days', '45 days', '30 days'][i % 9],
+      terms: ['30 days', '45 days', '15 days', '30 days', 'Advance', '60 days', '30 days', '45 days', '30 days'][i % 9], currency: 'INR',
+      // One supplier abroad, so imports, foreign-currency orders and landed costs show in the demo.
+      ...(i === 8 ? { name: 'Hamburg Lager Technik GmbH', city: 'Hamburg', gstin: '', email: 'sales@hamburg-lager.de', category: 'Machinery', terms: 'Advance', currency: 'EUR' } : {}),
     }
   }),
 }

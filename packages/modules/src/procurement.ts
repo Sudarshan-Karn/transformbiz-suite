@@ -12,13 +12,29 @@ export const TERMS = ['Advance', '15 days', '30 days', '45 days', '60 days']
 const termDays = (t?: string) => (t === 'Advance' ? 0 : parseInt(String(t ?? '30'), 10) || 30)
 const PAY_MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash']
 
+/** Currencies a supplier abroad may bill in. */
+export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'CNY', 'AED', 'JPY']
+/** Rupees per unit: a starting point until you enter the rate your bank gave you. */
+export const FX: Record<string, number> = { INR: 1, USD: 84.6, EUR: 91.3, GBP: 107.2, CNY: 11.7, AED: 23.0, JPY: 0.56 }
+export const curOf = (p: Record<string, any>) => String(p.currency || 'INR')
+/** An order from a supplier abroad, priced in their currency with no GST on the supplier's invoice. */
+export const isImport = (p: Record<string, any>) => curOf(p) !== 'INR'
+/** Rupees per unit of the order's currency. */
+export const fxOf = (p: Record<string, any>) => (isImport(p) ? +p.fxRate || FX[curOf(p)] || 1 : 1)
+/** "₹12.5" or "EUR 2,310.5": unit prices keep their paise or cents. */
+export const fmtCur = (c: string, n: number) => `${c === 'INR' ? '₹' : `${c} `}${(+n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+/** Freight, insurance and customs duty usually add about this much to an import, so list prices are compared landed. */
+export const IMPORT_UPLIFT = 1.18
+
 export const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
 export const vendorOf = (vid: string) => getRows('vendors').find((v) => v.id === vid)
 
 /** Three-way match: what we ordered (PO), what arrived (goods receipt) and what the supplier billed. */
 export function matchOf(p: Row): string {
   if (!['Received', 'Invoiced', 'Paid'].includes(p.status)) return 'Not received'
-  const po = +p.amount || 0, grn = +p.receivedValue || po, bill = +p.billAmount || 0
+  // Imports are checked in the supplier's currency, so a move in the exchange rate doesn't hold a correct bill.
+  const k = isImport(p) ? fxOf(p) : 1
+  const po = (+p.amount || 0) / k, grn = (+p.receivedValue || +p.amount || 0) / k, bill = isImport(p) ? +p.billFcy || (+p.billAmount || 0) / k : +p.billAmount || 0
   if (grn < po * (1 - TOLERANCE)) return bill > grn * (1 + TOLERANCE) ? 'Billed for goods not received' : 'Short delivery'
   if (!bill) return 'Awaiting bill'
   if (bill > po * (1 + TOLERANCE)) return 'Bill above PO'
@@ -46,10 +62,67 @@ export function poLines(p: Record<string, any>): Line[] {
 /** "Cotton Yarn 40s × 2,000 Kg, +1 more": starts with the first item's name so stock items find their open order. */
 export const itemsOf = (ls: Line[]) => ls.length ? `${ls[0].item} × ${num(ls[0].qty)}${ls[0].unit ? ` ${ls[0].unit}` : ''}${ls.length > 1 ? `, +${ls.length - 1} more` : ''}` : ''
 
+const liveOn = (l: Row, t: string) => (!l.validFrom || l.validFrom <= t) && (!l.validTo || l.validTo >= t)
+/** The supplier's list price for this item and quantity today: the highest quantity break the order reaches. */
+export function listPrice(supplier: string, product: string | undefined, qty: number, cur = 'INR'): Row | undefined {
+  if (!product) return undefined
+  const t = todayISO()
+  return getRows('priceLists').filter((l) => l.supplier === supplier && l.product === product && (l.currency || 'INR') === cur && liveOn(l, t) && (+l.minQty || 0) <= qty)
+    .sort((a, b) => (+b.minQty || 0) - (+a.minQty || 0) || +a.price - +b.price)[0]
+}
+/**
+ * The best live list price for an item across suppliers, compared in rupees with imports counted landed.
+ * When a need-by date is given, suppliers who can deliver in time come first.
+ */
+export function cheapestList(product: string | undefined, qty: number, neededBy?: string): { row: Row; inr: number; landed: number; late: boolean } | undefined {
+  if (!product) return undefined
+  const t = todayISO(), fits = (l: Row) => !neededBy || !l.leadDays || addDays(t, +l.leadDays) <= neededBy
+  // Cheapest of those who deliver in time; when nobody can, the fastest.
+  return getRows('priceLists').filter((l) => l.product === product && liveOn(l, t) && (+l.minQty || 0) <= qty)
+    .map((row) => { const inr = Math.round(+row.price * (FX[row.currency || 'INR'] || 1) * 100) / 100; return { row, inr, landed: (row.currency || 'INR') === 'INR' ? inr : Math.round(inr * IMPORT_UPLIFT * 100) / 100, late: !fits(row) } })
+    .sort((a, b) => Number(a.late) - Number(b.late) || (a.late ? (+a.row.leadDays || 0) - (+b.row.leadDays || 0) : 0) || a.landed - b.landed)[0]
+}
+/** Rupees the order pays above the supplier's own price list (0 when at or below list, or no list). */
+export function priceGapOf(p: Record<string, any>): number {
+  const cur = curOf(p), fx = fxOf(p)
+  return Math.round(poLines(p).reduce((a, l) => { const lp = listPrice(p.supplier, l.product, +l.qty, cur); return a + (lp && +l.rate > +lp.price * 1.005 ? (+l.rate - +lp.price) * +l.qty * fx : 0) }, 0))
+}
+/** The order's lines repriced at the supplier's list price where it is lower. */
+export const atListPrices = (p: Record<string, any>): Line[] => poLines(p).map((l) => { const lp = listPrice(p.supplier, l.product, +l.qty, curOf(p)); return lp && +l.rate > +lp.price ? { ...l, rate: +lp.price } : l })
+
+/** Freight, insurance, customs duty and other costs to bring the goods in, in rupees. */
+export const landedOf = (p: Record<string, any>) => (+p.freight || 0) + (+p.insurance || 0) + (+p.customsDuty || 0) + (+p.otherCharges || 0)
+/** Each line's cost per unit in rupees once its share of landed costs (by value) is added. */
+export function landedLines(p: Record<string, any>) {
+  const ls = poLines(p), fx = fxOf(p), base = ls.reduce((a, l) => a + +l.qty * +l.rate * fx, 0) || 1, extra = landedOf(p)
+  return ls.map((l) => { const v = +l.qty * +l.rate * fx, share = (v / base) * extra; return { l, unit: Math.round(+l.rate * fx * 100) / 100, share: Math.round(share), landedUnit: +l.qty ? Math.round(((v + share) / +l.qty) * 100) / 100 : 0 } })
+}
+
+/** Quantities received so far against each line, summed over every goods receipt. */
+export function receivedQty(p: Record<string, any>): number[] {
+  const ls = poLines(p), rs: { qty: number[] }[] = Array.isArray(p.receipts) ? p.receipts : []
+  return ls.map((_, i) => rs.reduce((a, x) => a + (+x.qty?.[i] || 0), 0))
+}
+/** 'Part received' while some goods are still to come. */
+export function receiptOf(p: Record<string, any>): string {
+  if (p.status === 'Cancelled') return 'Cancelled'
+  const rs = Array.isArray(p.receipts) ? p.receipts : []
+  if (!rs.length) return ['Received', 'Invoiced', 'Paid'].includes(p.status) ? ((+p.receivedValue || 0) < (+p.amount || 0) * 0.98 ? 'Closed short' : 'Received in full') : 'Not received'
+  const got = receivedQty(p), ls = poLines(p), full = ls.every((l, i) => got[i] >= +l.qty * 0.98)
+  return full ? 'Received in full' : p.status === 'Ordered' ? 'Part received' : 'Closed short'
+}
+/** Save a goods receipt line by line. The order stays open until everything is in, or nothing more is coming. */
+export function receiptPatch(r: Record<string, any>, x: Row): Partial<Row> {
+  const ls = poLines(r), now = ls.map((_, i) => Math.max(0, +x[`q${i}`] || 0))
+  const receipts = [...(Array.isArray(r.receipts) ? r.receipts : []), { on: x.receivedOn, qty: now }]
+  const got = receivedQty({ ...r, lines: ls, receipts }), full = ls.every((l, i) => got[i] >= +l.qty * 0.98)
+  return { receipts, receivedOn: x.receivedOn, status: full || x.closeShort ? 'Received' : 'Ordered' }
+}
+
 /** The message that goes with a PO to the supplier, opened in the owner's own WhatsApp or mail. Nothing is sent from here. */
 export function poMessage(p: Row): { subject: string; body: string } {
   const v = vendorOf(p.supplier), ls = poLines(p)
-  const body = `Dear ${v?.contact || v?.name || 'Sir/Madam'},\n\nPlease supply the following against our purchase order ${p.number} dated ${fmtDate(p.date)}:\n${ls.map((l) => `- ${l.item} (HSN ${l.hsn || 'to confirm'}): ${num(l.qty)}${l.unit ? ` ${l.unit}` : ''} at ${money(l.rate)} + ${l.gstRate}% GST`).join('\n')}\n\nOrder value ${money(+p.total || +p.amount)} including GST. Please deliver by ${p.expected ? fmtDate(p.expected) : 'the agreed date'} to ${SELLER.address}. Payment terms: ${p.terms || v?.terms || '30 days'}.\n\nKindly confirm, and quote ${p.number} on your invoice and delivery challan.\n\nPurchase team, ${SELLER.name} (GSTIN ${SELLER.gstin})`
+  const body = `Dear ${v?.contact || v?.name || 'Sir/Madam'},\n\nPlease supply the following against our purchase order ${p.number} dated ${fmtDate(p.date)}:\n${ls.map((l) => `- ${l.item} (HSN ${l.hsn || 'to confirm'}): ${num(l.qty)}${l.unit ? ` ${l.unit}` : ''} at ${fmtCur(curOf(p), +l.rate)}${isImport(p) ? '' : ` + ${l.gstRate}% GST`}`).join('\n')}\n\nOrder value ${isImport(p) ? `${fmtCur(curOf(p), +p.fcyValue || ls.reduce((a, l) => a + +l.qty * +l.rate, 0))}. Please send a commercial invoice and packing list for customs.` : `${money(+p.total || +p.amount)} including GST.`} Please deliver by ${p.expected ? fmtDate(p.expected) : 'the agreed date'} to ${SELLER.address}. Payment terms: ${p.terms || v?.terms || '30 days'}.\n\nKindly confirm, and quote ${p.number} on your invoice and delivery challan.\n\nPurchase team, ${SELLER.name} (GSTIN ${SELLER.gstin})`
   return { subject: `Purchase order ${p.number} from ${SELLER.name}`, body }
 }
 
@@ -70,66 +143,139 @@ const purchaseRegister: ExportDef = {
     const out = [['Bill date', 'Supplier', 'Supplier GSTIN', 'Supplier invoice no.', 'PO', 'Taxable value', 'CGST', 'SGST', 'IGST', 'Bill total', 'Status'].map(q).join(',')]
     for (const p of [...rows].filter((r) => ['Invoiced', 'Paid'].includes(r.status)).sort((a, b) => String(a.billDate).localeCompare(String(b.billDate)))) {
       const v = vendorOf(p.supplier), ratio = +p.amount ? (+p.billAmount || 0) / +p.amount : 0
-      out.push([fmtDate(p.billDate), v?.name, v?.gstin, p.billNo, p.number, Math.round(+p.billAmount || 0), Math.round((+p.cgst || 0) * ratio), Math.round((+p.sgst || 0) * ratio), Math.round((+p.igst || 0) * ratio), Math.round(+p.billTotal || 0), isHeld(p) ? 'On hold' : p.status].map(q).join(','))
+      out.push([fmtDate(p.billDate), v?.name, v?.gstin, p.billNo, p.number, Math.round(+p.billAmount || 0), Math.round((+p.cgst || 0) * ratio), Math.round((+p.sgst || 0) * ratio), Math.round((+p.igst || 0) * ratio), Math.round(+p.billTotal || 0), `${isHeld(p) ? 'On hold' : p.status}${isImport(p) ? ` · import in ${curOf(p)}, IGST paid at customs` : ''}`].map(q).join(','))
     }
     return { name: `Purchase_register_${m}.csv`, text: out.join('\n') + '\n' }
+  },
+}
+
+/** What each received item really cost once freight, insurance and duty are spread over it. */
+const landedSheet: ExportDef = {
+  label: 'Landed cost sheet (CSV)',
+  hint: 'One row per item received this month: price paid, its share of freight, insurance and customs duty, and the landed cost per unit. Use it to value stock and set selling prices.',
+  month: (r) => (r.receivedOn ? String(r.receivedOn).slice(0, 7) : undefined),
+  build: (rows, m) => {
+    const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const out = [['Received on', 'PO', 'Supplier', 'Item', 'Qty', 'Unit', 'Currency', 'Price per unit (₹)', 'Share of landed costs (₹)', 'Landed cost per unit (₹)', 'Uplift %'].map(q).join(',')]
+    for (const p of rows.filter((r) => ['Received', 'Invoiced', 'Paid'].includes(r.status)).sort((a, b) => String(a.receivedOn).localeCompare(String(b.receivedOn))))
+      for (const x of landedLines(p)) out.push([fmtDate(p.receivedOn), p.number, vendorOf(p.supplier)?.name, x.l.item, x.l.qty, x.l.unit ?? '', curOf(p), x.unit, x.share, x.landedUnit, x.unit ? Math.round(((x.landedUnit - x.unit) / x.unit) * 1000) / 10 : 0].map(q).join(','))
+    return { name: `Landed_costs_${m}.csv`, text: out.join('\n') + '\n' }
   },
 }
 
 export const purchaseOrders: Entity = {
   key: 'purchaseOrders', label: 'Purchase order', plural: 'Purchase Orders', icon: 'cart', printable: true, description: 'Every order from request to payment, with GST line items, the goods received and the supplier bill checked against the PO.',
   titleField: 'number', subtitleField: 'supplier', autoCode: { field: 'number', prefix: 'PO-', pad: 4 }, kanban: 'status', defaultSort: { key: 'date', dir: 'desc' },
-  exports: [purchaseRegister],
+  exports: [purchaseRegister, landedSheet], seedAfter: ['priceLists'],
   actions: [
     { label: 'Approve', icon: 'check', tone: 'green', toast: 'Approved: ready to send to the supplier', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Approved' }) },
+    { label: 'Use the supplier’s list prices', icon: 'rupee', tone: 'green', verb: 'repriced at list on',
+      toast: 'Lines repriced at the supplier’s price list', when: (r) => ['Draft', 'Approved'].includes(r.status) && priceGapOf(r) > 0,
+      form: { title: (r) => `Reprice ${r.number} at list`, submit: 'Use list prices', fields: [],
+        note: (r) => `${vendorOf(r.supplier)?.name ?? 'The supplier'}’s own price list is lower on ${poLines(r).filter((l) => { const lp = listPrice(r.supplier, l.product, +l.qty, curOf(r)); return lp && +l.rate > +lp.price * 1.005 }).map((l) => l.item).join(', ')}. Repricing saves ${money(priceGapOf(r))} before GST. Tell the supplier when you send the order.` },
+      patch: (r) => ({ lines: atListPrices(r) }) },
     { label: 'Mark sent to supplier', icon: 'zap', tone: 'blue', toast: 'Marked as ordered', when: (r) => r.status === 'Approved', patch: () => ({ status: 'Ordered', orderedOn: todayISO() }) },
-    { label: 'Receive goods (GRN)', icon: 'truck', tone: 'blue', toast: 'Goods receipt saved', when: (r) => r.status === 'Ordered',
+    { label: (r) => (Array.isArray(r.receipts) && r.receipts.length ? 'Receive more goods (GRN)' : 'Receive goods (GRN)'), icon: 'truck', tone: 'blue', toast: 'Goods receipt saved', when: (r) => r.status === 'Ordered',
       form: {
         title: (r) => `Goods received against ${r.number}`, submit: 'Save goods receipt',
-        note: (r) => `Ordered: ${money(r.amount)} before GST. If only part of the order came, enter the value of what arrived. The bill is then checked against it, and you can raise a backorder for the rest.`,
-        fields: [{ key: 'receivedValue', label: 'Value of goods received (₹, before GST)', type: 'money' }, { key: 'receivedOn', label: 'Received on', type: 'date' }],
-        defaults: (r) => ({ receivedValue: r.amount, receivedOn: todayISO() }),
-        validate: (x, r) => !(+x.receivedValue > 0) ? 'Enter the value of what arrived.' : +x.receivedValue > +r.amount * 1.02 ? 'That is more than was ordered. Check the delivery note.' : !x.receivedOn ? 'Pick the date it arrived.' : null,
+        note: (r) => `Enter what arrived today against each item.${Array.isArray(r.receipts) && r.receipts.length ? ' Earlier deliveries are already counted.' : ''} The order stays open until everything is in. If the rest isn’t coming, tick the last box: the bill is checked against what arrived and you can raise a backorder.`,
+        fields: (r) => { const got = receivedQty(r); return [
+          ...poLines(r).map((l, i) => ({ key: `q${i}`, label: `${l.item}: ${num(+l.qty)}${l.unit ? ` ${l.unit}` : ''} ordered${got[i] ? `, ${num(got[i])} in so far` : ''}`, type: 'number' as const })),
+          { key: 'receivedOn', label: 'Received on', type: 'date' as const },
+          { key: 'closeShort', label: 'Nothing more is coming on this order', type: 'boolean' as const },
+        ] },
+        defaults: (r) => { const got = receivedQty(r); return { ...Object.fromEntries(poLines(r).map((l, i) => [`q${i}`, Math.max(0, Math.round((+l.qty - got[i]) * 100) / 100)])), receivedOn: todayISO() } },
+        validate: (x, r) => {
+          const ls = poLines(r), got = receivedQty(r), now = ls.map((_, i) => +x[`q${i}`] || 0)
+          if (now.some((q) => q < 0)) return 'Quantities can’t be negative.'
+          if (!now.some((q) => q > 0) && !x.closeShort) return 'Enter what arrived, or tick that nothing more is coming.'
+          const over = ls.find((l, i) => got[i] + now[i] > +l.qty * 1.02)
+          return over ? `That is more ${over.item} than was ordered. Check the delivery note.` : !x.receivedOn ? 'Pick the date it arrived.' : null
+        },
       },
-      patch: (_r, x) => ({ status: 'Received', receivedValue: +x.receivedValue, receivedOn: x.receivedOn }) },
+      patch: (r, x) => receiptPatch(r, x) },
     { label: 'Raise backorder for the rest', icon: 'cart', tone: 'blue', toast: 'Backorder raised for what didn’t arrive', verb: 'raised a backorder from',
       when: (r) => ['Received', 'Invoiced', 'Paid'].includes(r.status) && !r.backorder && (+r.receivedValue || 0) < (+r.amount || 0) * (1 - TOLERANCE),
       run: (r, ctx) => { ctx.save('purchaseOrders', backorderOf(r)); ctx.save('purchaseOrders', { ...r, backorder: true }) } },
     { label: 'Enter supplier bill', icon: 'receipt', tone: 'blue', toast: 'Bill saved and checked against the PO and goods received', when: (r) => r.status === 'Received',
       form: {
         title: (r) => `Supplier bill for ${r.number}`, submit: 'Save and check bill',
-        note: (r) => `PO ${money(r.amount)}, goods received ${money(r.receivedValue || r.amount)}, both before GST. A bill more than 2% above either is held for you to check. Payment terms: ${r.terms || '30 days'}.`,
-        fields: [{ key: 'billNo', label: 'Supplier invoice no.', type: 'text' }, { key: 'billDate', label: 'Bill date', type: 'date' }, { key: 'billAmount', label: 'Bill amount before GST (₹)', type: 'money' }],
-        defaults: (r) => ({ billAmount: r.receivedValue || r.amount, billDate: todayISO() }),
-        validate: (x) => !String(x.billNo ?? '').trim() ? 'Add the supplier invoice number.' : !x.billDate ? 'Pick the bill date.' : !(+x.billAmount > 0) ? 'Enter the bill amount.' : null,
+        note: (r) => isImport(r)
+          ? `PO ${fmtCur(curOf(r), r.fcyValue)}, goods received ${fmtCur(curOf(r), (+r.receivedValue || +r.amount) / fxOf(r))}. Enter the invoice in ${curOf(r)} and the rate your bank used; the difference from the PO rate shows as an exchange gain or loss. Payment terms: ${r.terms || 'Advance'}.`
+          : `PO ${money(r.amount)}, goods received ${money(r.receivedValue || r.amount)}, both before GST. A bill more than 2% above either is held for you to check. Payment terms: ${r.terms || '30 days'}.`,
+        fields: (r) => [{ key: 'billNo', label: 'Supplier invoice no.', type: 'text' }, { key: 'billDate', label: 'Bill date', type: 'date' },
+          ...(isImport(r) ? [{ key: 'billFcy', label: `Invoice amount (${curOf(r)})`, type: 'number' as const }, { key: 'billFx', label: `₹ per ${curOf(r)} on the bill`, type: 'number' as const, hint: 'From your bank’s advice or the customs Bill of Entry' }] : [{ key: 'billAmount', label: 'Bill amount before GST (₹)', type: 'money' as const }])],
+        defaults: (r) => isImport(r) ? { billFcy: Math.round(((+r.receivedValue || +r.amount) / fxOf(r)) * 100) / 100, billFx: fxOf(r), billDate: todayISO() } : { billAmount: r.receivedValue || r.amount, billDate: todayISO() },
+        validate: (x, r) => !String(x.billNo ?? '').trim() ? 'Add the supplier invoice number.' : !x.billDate ? 'Pick the bill date.' : isImport(r) ? (!(+x.billFcy > 0) ? `Enter the invoice amount in ${curOf(r)}.` : !(+x.billFx > 0) ? 'Enter the exchange rate.' : null) : !(+x.billAmount > 0) ? 'Enter the bill amount.' : null,
       },
-      patch: (_r, x) => ({ status: 'Invoiced', billNo: x.billNo, billDate: x.billDate, billAmount: +x.billAmount }) },
+      patch: (r, x) => ({ status: 'Invoiced', billNo: x.billNo, billDate: x.billDate, ...(isImport(r) ? { billFcy: +x.billFcy, billFx: +x.billFx, billAmount: Math.round(+x.billFcy * +x.billFx) } : { billAmount: +x.billAmount }) }) },
+    { label: 'Add freight, duty and other costs', icon: 'calc', tone: 'slate', toast: 'Landed costs saved and spread over the items', verb: 'added landed costs to',
+      when: (r) => ['Ordered', 'Received', 'Invoiced', 'Paid'].includes(r.status),
+      form: {
+        title: (r) => `Landed costs on ${r.number}`, submit: 'Save costs',
+        note: (r) => `What it cost to bring these goods in, in rupees, before GST. They are spread over the items by value so stock is valued at what it really cost.${isImport(r) ? ' Enter basic customs duty and social welfare surcharge from the Bill of Entry; the IGST paid at customs is input credit, so leave it out.' : ''}`,
+        fields: (r) => [{ key: 'freight', label: 'Freight (₹)', type: 'money' }, { key: 'insurance', label: 'Insurance (₹)', type: 'money' }, ...(isImport(r) ? [{ key: 'customsDuty', label: 'Customs duty (₹)', type: 'money' as const }] : []), { key: 'otherCharges', label: 'Other: clearing, loading, octroi (₹)', type: 'money' }],
+        defaults: (r) => ({ freight: r.freight, insurance: r.insurance, customsDuty: r.customsDuty, otherCharges: r.otherCharges }),
+        validate: (x) => ['freight', 'insurance', 'customsDuty', 'otherCharges'].some((k) => +x[k] < 0) ? 'Costs can’t be negative.' : null,
+      },
+      patch: (_r, x) => ({ freight: +x.freight || 0, insurance: +x.insurance || 0, customsDuty: +x.customsDuty || 0, otherCharges: +x.otherCharges || 0, costsUpdated: false }) },
+    { label: 'Update stock costs to landed cost', icon: 'package', tone: 'slate', toast: 'Stock item costs updated to what they cost landed', verb: 'updated stock costs from',
+      when: (r) => ['Received', 'Invoiced', 'Paid'].includes(r.status) && landedOf(r) > 0 && !r.costsUpdated && poLines(r).some((l) => l.product),
+      form: { title: (r) => `Update stock costs from ${r.number}`, submit: 'Update costs', fields: [],
+        note: (r) => `${landedLines(r).filter((x) => x.l.product).map((x) => `${x.l.item}: ${fmtCur('INR', x.unit)} → ${fmtCur('INR', x.landedUnit)} per ${x.l.unit || 'unit'}`).join('; ')}. Stock value and margins then use these costs.` },
+      run: (r, ctx) => {
+        for (const x of landedLines(r)) { const prod = x.l.product ? getRows('products').find((q) => q.id === x.l.product) : undefined; if (prod && x.landedUnit > 0) ctx.save('products', { ...prod, cost: x.landedUnit }) }
+        ctx.save('purchaseOrders', { ...r, costsUpdated: true })
+      } },
     { label: 'Record payment', icon: 'cash', tone: 'green', toast: 'Payment recorded', verb: 'recorded a payment on', when: (r) => r.status === 'Invoiced' && !isHeld(r), form: payForm(false), patch: (_r, x) => paidPatch(x) },
     { label: 'Pay despite mismatch', icon: 'cash', tone: 'slate', toast: 'Paid despite the mismatch: noted in the activity log', verb: 'paid despite a bill mismatch on', when: (r) => isHeld(r), form: payForm(true), patch: (_r, x) => paidPatch(x) },
     { label: 'Cancel PO', icon: 'flag', tone: 'red', when: (r) => ['Draft', 'Approved', 'Ordered'].includes(r.status), patch: () => ({ status: 'Cancelled' }) },
   ],
   fields: [
     f.code('number', 'PO #'), f.ref('supplier', 'Supplier', 'vendors', { required: true }), f.calc('items', 'Items', 'text'),
-    { key: 'lines', label: 'Items', type: 'lines', required: true, hideInTable: true, party: { field: 'supplier', entity: 'vendors', label: 'Supplier' }, rateField: 'cost' },
+    { key: 'lines', label: 'Items', type: 'lines', required: true, hideInTable: true, party: { field: 'supplier', entity: 'vendors', label: 'Supplier' }, rateField: 'cost', currency: { field: 'currency', fx: 'fxRate' } },
+    f.sel('currency', 'Currency', CURRENCIES, { hideInTable: true, hint: 'INR for Indian suppliers. For an import, pick the supplier’s currency: no GST is added and IGST is paid at customs' }),
+    f.num('fxRate', '₹ per unit of currency', { hideInTable: true, hint: 'Imports only. Left blank, a recent indicative rate is used' }),
+    f.calc('fcyValue', 'Value in supplier’s currency', 'number', { hideInTable: true }),
     f.ref('product', 'Stock item', 'products', { hideInTable: true, hideInForm: true }),
     f.text('requestedBy', 'Requested by', { hideInTable: true }),
     f.date('date', 'PO date', { required: true }), f.date('expected', 'Expected by'),
     f.sel('terms', 'Payment terms', TERMS, { hideInTable: true, hint: 'Left blank, the supplier’s usual terms apply' }),
     f.calc('amount', 'PO value (before GST)', 'money'), f.calc('total', 'Total incl. GST', 'money', { hideInTable: true }),
+    f.calc('priceCheck', 'Price list check', 'select', { options: ['No price list', 'At list price', 'Above list price'], hideInTable: true, filter: true }),
+    f.money('freight', 'Freight (₹)', { hideInTable: true }), f.money('insurance', 'Insurance (₹)', { hideInTable: true }),
+    f.money('customsDuty', 'Customs duty (₹)', { hideInTable: true, hint: 'Imports: basic duty and surcharge. Leave out IGST, which is input credit' }), f.money('otherCharges', 'Other landed costs (₹)', { hideInTable: true }),
+    f.calc('landedTotal', 'Landed cost (₹, before GST)', 'money', { hideInTable: true }),
     f.hidden('gst', 'GST', 'money'), f.hidden('cgst', 'CGST', 'money'), f.hidden('sgst', 'SGST', 'money'), f.hidden('igst', 'IGST', 'money'),
     f.money('receivedValue', 'Goods received (₹)', { hideInTable: true, hideInForm: true }), f.date('receivedOn', 'Received on', { hideInTable: true, hideInForm: true }),
     f.text('billNo', 'Supplier invoice no.', { hideInTable: true, hideInForm: true }), f.date('billDate', 'Bill date', { hideInTable: true, hideInForm: true }),
-    f.money('billAmount', 'Bill amount before GST (₹)', { hideInTable: true, hideInForm: true }), f.calc('billTotal', 'Bill total incl. GST', 'money', { hideInTable: true }),
+    f.money('billAmount', 'Bill amount before GST (₹)', { hideInTable: true, hideInForm: true }),
+    f.num('billFcy', 'Invoice in supplier’s currency', { hideInTable: true, hideInForm: true }), f.num('billFx', '₹ rate on the bill', { hideInTable: true, hideInForm: true }),
+    f.calc('fxDiff', 'Exchange loss (+) or gain (−), ₹', 'money', { hideInTable: true }), f.calc('billTotal', 'Bill total incl. GST', 'money', { hideInTable: true }),
     f.calc('dueOn', 'Payment due', 'date', { hideInTable: true }),
     f.date('paidOn', 'Paid on', { hideInTable: true, hideInForm: true }), f.text('payRef', 'Payment reference', { hideInTable: true, hideInForm: true }),
+    f.calc('receipt', 'Delivery', 'select', { options: ['Not received', 'Part received', 'Received in full', 'Closed short', 'Cancelled'], hideInTable: true, filter: true }),
     f.calc('match', 'Bill check', 'select', { options: ['Not received', 'Awaiting bill', 'Matched', 'Bill above PO', 'Short delivery', 'Billed for goods not received'], filter: true }),
     f.hidden('approvalDays', 'Approval days'), f.hidden('orderedOn', 'Ordered on', 'date'),
     f.sel('status', 'Stage', PO_STATUS, { tabs: true, required: true }),
   ],
   compute: (p) => {
     const lines = poLines(p), v = vendorOf(p.supplier), t = gstTotals(lines, v?.gstin), terms = p.terms || v?.terms || '30 days'
-    const billTotal = p.billAmount && t.taxable ? Math.round(+p.billAmount * (t.total / t.taxable)) : undefined
-    return { lines, items: itemsOf(lines) || p.items, amount: t.taxable, gst: t.tax, cgst: t.cgst, sgst: t.sgst, igst: t.igst, total: t.total, terms, billTotal, dueOn: p.billDate ? addDays(p.billDate, termDays(terms)) : undefined, match: matchOf({ ...p, amount: t.taxable }) }
+    const cur = curOf(p), imp = cur !== 'INR', fx = fxOf(p)
+    // An import is priced in the supplier's currency with no GST: the rupee value uses the order's exchange rate.
+    const amount = imp ? Math.round(t.taxable * fx) : t.taxable, tax = imp ? { gst: 0, cgst: 0, sgst: 0, igst: 0, total: amount } : { gst: t.tax, cgst: t.cgst, sgst: t.sgst, igst: t.igst, total: t.total }
+    const billTotal = p.billAmount && t.taxable ? (imp ? Math.round(+p.billAmount) : Math.round(+p.billAmount * (t.total / t.taxable))) : undefined
+    const rs = Array.isArray(p.receipts) && p.receipts.length ? p.receipts : null, got = rs ? receivedQty({ ...p, lines }) : []
+    const receivedValue = rs ? Math.round(lines.reduce((a, l, i) => a + Math.min(got[i], +l.qty) * +l.rate, 0) * fx) : p.receivedValue
+    const gap = priceGapOf({ ...p, lines }), listed = lines.some((l) => listPrice(p.supplier, l.product, +l.qty, cur))
+    const row = { ...p, lines, amount, receivedValue }
+    return {
+      lines, items: itemsOf(lines) || p.items, currency: cur, fxRate: imp ? fx : undefined, fcyValue: t.taxable, amount, ...tax, terms, billTotal,
+      dueOn: p.billDate ? addDays(p.billDate, termDays(terms)) : undefined, receivedValue, receipt: receiptOf(row), match: matchOf(row),
+      // Checked while the order can still change; after delivery the check is kept as it stood.
+      priceCheck: ['Draft', 'Approved', 'Ordered'].includes(p.status) ? (gap > 0 ? 'Above list price' : listed ? 'At list price' : 'No price list') : p.priceCheck, landedTotal: amount + landedOf(p),
+      fxDiff: imp && +p.billFcy && +p.billFx ? Math.round(+p.billFcy * (+p.billFx - fx)) : undefined,
+    }
   },
   stats: [{ label: 'Total POs', agg: 'count' }, { label: 'Spend before GST (excl. cancelled)', agg: 'sum', field: 'amount', where: (r) => r.status !== 'Cancelled', format: 'money' }, { label: 'To pay', agg: 'sum', field: 'billTotal', where: (r) => isPayable(r), format: 'money' }, { label: 'Bills on hold', agg: 'sum', field: 'billAmount', where: (r) => isHeld(r), format: 'money' }],
   seed: (r, get) => A(30).map((i) => {
@@ -138,8 +284,22 @@ export const purchaseOrders: Entity = {
       : i >= 18 ? ['Invoiced', 'Paid', 'Invoiced', 'Invoiced', 'Paid', 'Invoiced', 'Received', 'Invoiced', 'Ordered', 'Received', 'Ordered', 'Ordered'][i - 18]
       : i === 9 || i === 15 ? 'Cancelled' : i === 12 ? 'Invoiced' : 'Paid'
     const target = i === 0 ? 148000 : r.money(20000, 520000, 500)
-    const lines = seedLines(r, target), taxable = lines.reduce((a, l) => a + l.qty * l.rate, 0)
-    const vendor = id('vendors', N.vendors, r), terms = get('vendors').find((v) => v.id === vendor)?.terms
+    let lines = seedLines(r, target)
+    let vendor = id('vendors', N.vendors, r)
+    // Open orders go mostly to suppliers with a price list for the item, so the list check has something to say.
+    const listed = get('priceLists').filter((l) => l.product === lines[0].product && (l.currency || 'INR') === 'INR')
+    if (vendor === 'vendors-9') vendor = `vendors-${(i % 8) + 1}`
+    if (i < 6 && listed.length) {
+      vendor = listed[i % listed.length].supplier
+      // Most open orders follow the list; two don't, so the check has something to flag.
+      if (i !== 1 && i !== 3) lines = lines.map((l) => { const lp = get('priceLists').filter((x) => x.supplier === vendor && x.product === l.product && (+x.minQty || 0) <= l.qty).sort((a, b) => +b.minQty - +a.minQty)[0]; return lp ? { ...l, rate: +lp.price } : l })
+    }
+    if (i === 7 || i === 16 || i === 27) { vendor = 'vendors-9'; lines = [{ item: 'Bearing 6205', product: 'products-7', hsn: '8482', unit: 'Nos', qty: [1500, 2400, 1800][[7, 16, 27].indexOf(i)], rate: 210, gstRate: 18 }] }
+    const vrow = get('vendors').find((v) => v.id === vendor), terms = vrow?.terms
+    // A supplier abroad is priced in its own currency at about the rupee cost.
+    const currency = vrow?.currency && vrow.currency !== 'INR' ? vrow.currency : 'INR', fxRate = currency === 'INR' ? undefined : Math.round(FX[currency] * (0.98 + r.next() * 0.04) * 100) / 100
+    if (fxRate) lines = lines.map((l) => ({ ...l, rate: Math.round((l.rate / fxRate) * 0.82 * 100) / 100 }))
+    const taxable = lines.reduce((a, l) => a + l.qty * l.rate, 0) * (fxRate ?? 1)
     let date = i < 6 ? r.day(-r.int(1, 6)) : r.day(-Math.round(3 + ((29 - i) / 30) * 165))
     // Unpaid bills fall due at set points: one overdue, some this fortnight, one later.
     const dueTarget: Record<number, number> = { 12: -6, 18: 4, 20: 2, 21: 9, 23: 12, 25: 27 }
@@ -150,12 +310,19 @@ export const purchaseOrders: Entity = {
     const receivedValue = got ? (short ? Math.round((taxable * 0.9) / 100) * 100 : Math.round(taxable)) : undefined
     const t = todayISO(), cap = (d: string) => (d > t ? t : d)
     const receivedOn = got ? (billOn ? addDays(billOn, -r.int(0, 3)) : cap(addDays(date, r.int(4, 16)))) : undefined
-    const billAmount = ['Invoiced', 'Paid'].includes(status) ? (over ? Math.round((taxable * 1.06) / 100) * 100 : receivedValue) : undefined
+    const billFx = fxRate && ['Invoiced', 'Paid'].includes(status) ? Math.round(fxRate * (0.99 + r.next() * 0.03) * 100) / 100 : undefined
+    const billFcy = billFx ? Math.round((receivedValue! / fxRate!) * 100) / 100 : undefined
+    const billAmount = ['Invoiced', 'Paid'].includes(status) ? (billFcy ? Math.round(billFcy * billFx!) : over ? Math.round((taxable * 1.06) / 100) * 100 : receivedValue) : undefined
     const billDate = billOn ?? (billAmount ? cap(addDays(receivedOn!, r.int(0, 3))) : undefined)
+    // Freight on about a third of deliveries; imports also carry insurance and customs duty (basic duty + surcharge, about 11%).
+    const landed = !got ? {} : fxRate ? { freight: Math.round(taxable * 0.045 / 100) * 100, insurance: Math.round(taxable * 0.006 / 100) * 100, customsDuty: Math.round(taxable * 1.05 * 0.11 / 100) * 100, otherCharges: 6500 }
+      : i % 3 === 0 ? { freight: Math.round((taxable * (0.012 + r.next() * 0.015)) / 100) * 100 } : {}
+    // One open order has had a first delivery and waits for the rest.
+    const receipts = i === 28 ? [{ on: r.day(-2), qty: lines.map((l) => Math.round(l.qty * 0.6)) }] : undefined
     return {
-      supplier: vendor, lines, product: lines[0].product,
+      supplier: vendor, lines, product: lines[0].product, currency, fxRate, ...landed, receipts, billFcy, billFx, costsUpdated: got && !!fxRate && status === 'Paid',
       requestedBy: r.pick(['Rohan Mehta', 'Imran Shaikh', 'Suresh Patel', 'Pooja Joshi']),
-      date, expected: i === 4 ? r.day(-4) : addDays(date, r.int(5, 14)), approvalDays: r.int(1, 6), status,
+      date, expected: i === 4 ? r.day(-4) : i === 28 ? r.day(5) : addDays(date, r.int(fxRate ? 25 : 5, fxRate ? 40 : 14)), approvalDays: r.int(1, 6), status,
       receivedValue, receivedOn, billNo: billAmount ? `SI/${r.int(100, 999)}/25-26` : undefined, billAmount, billDate,
       paidOn: status === 'Paid' && billDate ? cap(addDays(billDate, r.int(10, 40))) : undefined, payRef: status === 'Paid' ? `UTR HDFCR${r.int(10000000, 99999999)}` : undefined,
       orderedOn: ['Ordered', 'Received', 'Invoiced', 'Paid'].includes(status) ? addDays(date, r.int(0, 1)) : undefined,
@@ -177,7 +344,10 @@ const paidPatch = (x: Row) => ({ status: 'Paid', paidOn: x.paidOn, payRef: x.pay
 /** A new order for what didn't arrive on a short delivery, scaled from the original lines. */
 export function backorderOf(r: Record<string, any>): Partial<Row> {
   const left = Math.max(0, (+r.amount || 0) - (+r.receivedValue || 0)), k = +r.amount ? left / +r.amount : 0
-  return { supplier: r.supplier, product: r.product, lines: poLines(r).map((l) => ({ ...l, qty: Math.round(l.qty * k * 100) / 100 })), date: todayISO(), expected: addDays(todayISO(), 7), terms: r.terms, status: 'Ordered', orderedOn: todayISO(), requestedBy: `Backorder of ${r.number}` }
+  // With a line-by-line receipt the backorder is exactly what is missing on each line; otherwise it is scaled by value.
+  const got = Array.isArray(r.receipts) && r.receipts.length ? receivedQty(r) : null
+  const lines = poLines(r).map((l, i) => ({ ...l, qty: Math.round((got ? Math.max(0, +l.qty - got[i]) : +l.qty * k) * 100) / 100 })).filter((l) => l.qty > 0)
+  return { supplier: r.supplier, product: r.product, lines, date: todayISO(), expected: addDays(todayISO(), 7), terms: r.terms, currency: r.currency, fxRate: r.fxRate, status: 'Ordered', orderedOn: todayISO(), requestedBy: `Backorder of ${r.number}` }
 }
 
 /** 1–2 purchase lines from the item master worth roughly `target` before GST, at around our usual cost. */
@@ -193,6 +363,38 @@ function seedLines(r: Parameters<NonNullable<Entity['seed']>>[0], target: number
   return out
 }
 
+const plStatus = (l: Record<string, any>) => { const t = todayISO(); return l.validTo && l.validTo < t ? 'Expired' : l.validFrom && l.validFrom > t ? 'Not started' : l.validTo && daysBetween(t, l.validTo) <= 14 ? 'Expiring soon' : 'Active' }
+
+/** What each supplier has agreed to charge per item, with quantity breaks and the dates the price holds. */
+export const priceLists: Entity = {
+  key: 'priceLists', label: 'Supplier price', plural: 'Supplier Price Lists', icon: 'list', description: 'The prices each supplier has agreed per item, with quantity breaks and validity dates. Orders are checked against them, and new orders start from the best one.',
+  titleField: 'item', subtitleField: 'supplier', defaultSort: { key: 'validTo', dir: 'asc' },
+  fields: [
+    f.ref('product', 'Item', 'products', { required: true }), f.calc('item', 'Item name', 'text', { hideInTable: true }), f.ref('supplier', 'Supplier', 'vendors', { required: true, filter: true }),
+    f.num('minQty', 'From quantity', { hint: 'The price applies from this quantity up. Use 0 for any quantity' }),
+    f.num('price', 'Price per unit', { required: true, hint: 'Before GST, in the currency below' }), f.sel('currency', 'Currency', CURRENCIES, { hint: 'Left blank, the supplier’s billing currency' }),
+    f.num('leadDays', 'Delivery (days)', { hideInTable: true }), f.date('validFrom', 'Valid from', { hideInTable: true }), f.date('validTo', 'Valid until'),
+    f.calc('status', 'Status', 'select', { options: ['Active', 'Expiring soon', 'Expired', 'Not started'], tabs: true }),
+  ],
+  compute: (l) => ({ item: getRows('products').find((x) => x.id === l.product)?.name ?? l.item, currency: l.currency || vendorOf(l.supplier)?.currency || 'INR', status: plStatus(l) }),
+  stats: [{ label: 'Prices on file', agg: 'count' }, { label: 'Expiring in 2 weeks', agg: 'count', where: (r) => plStatus(r) === 'Expiring soon' }, { label: 'Expired', agg: 'count', where: (r) => plStatus(r) === 'Expired' }],
+  seed: (r, get) => {
+    const vs = get('vendors'), out: Partial<Row>[] = []
+    CATALOG.forEach(([, cat, , cost], ci) => {
+      if (cat === 'Finished Goods') return
+      // Two Indian suppliers per item, one with a bulk break; bearings and bolts also come from the supplier in Germany.
+      ;[0, 1].forEach((j) => {
+        const v = vs[(ci * 2 + j * 3) % 8], price = Math.round(cost * (0.92 + r.next() * 0.08) * 100) / 100
+        const ends = ci === 2 && j === 0 ? r.day(6) : ci === 7 && j === 1 ? r.day(11) : ci === 12 && j === 1 ? r.day(-9) : r.day(r.int(30, 220))
+        out.push({ product: `products-${ci + 1}`, supplier: v.id, minQty: 0, price, currency: 'INR', leadDays: r.int(3, 12), validFrom: r.day(-r.int(30, 150)), validTo: ends })
+        if (j === 0) out.push({ product: `products-${ci + 1}`, supplier: v.id, minQty: cost > 300 ? 100 : 1000, price: Math.round(price * 0.96 * 100) / 100, currency: 'INR', leadDays: r.int(5, 14), validFrom: r.day(-r.int(30, 150)), validTo: ends })
+      })
+      if (ci === 6 || ci === 8) out.push({ product: `products-${ci + 1}`, supplier: vs[8].id, minQty: 500, price: Math.round((cost / FX.EUR) * 0.8 * 100) / 100, currency: 'EUR', leadDays: 35, validFrom: r.day(-60), validTo: r.day(120) })
+    })
+    return out
+  },
+}
+
 /** A request from the team for something to buy. Approved requests go out for quotes or straight to a PO. */
 export const requisitions: Entity = {
   key: 'requisitions', label: 'Purchase request', plural: 'Purchase Requests', icon: 'inbox', description: 'What the team needs bought, approved before anyone asks a supplier for a price or raises an order.',
@@ -205,9 +407,9 @@ export const requisitions: Entity = {
       when: (r) => ['Approved', 'Quotes asked'].includes(r.status),
       form: {
         title: (r) => `Raise a PO for ${r.number}`, submit: 'Raise PO',
-        note: (r) => `${r.item}: ${num(r.qty)}${r.unit ? ` ${r.unit}` : ''}, needed by ${r.neededBy ? fmtDate(r.neededBy) : 'soon'}. Orders under ${money(OWNER_LIMIT)} go out approved; bigger ones wait for the owner.`,
-        fields: [{ key: 'supplier', label: 'Supplier', type: 'ref', ref: 'vendors' }, { key: 'rate', label: 'Rate per unit before GST (₹)', type: 'money' }],
-        defaults: (r) => ({ rate: r.qty ? Math.round(+r.estValue / +r.qty) : undefined }),
+        note: (r) => { const b = cheapestList(r.product, +r.qty, r.neededBy); return `${r.item}: ${num(r.qty)}${r.unit ? ` ${r.unit}` : ''}, needed by ${r.neededBy ? fmtDate(r.neededBy) : 'soon'}.${b ? ` Best price on file: ${vendorOf(b.row.supplier)?.name} at ${fmtCur(b.row.currency || 'INR', +b.row.price)}${b.row.currency && b.row.currency !== 'INR' ? ` (about ${fmtCur('INR', b.landed)} landed)` : ''}${b.row.leadDays ? `, delivers in ${b.row.leadDays} days` : ''}, filled in below.${b.late ? ' No supplier on file can deliver by the date needed, so this is the fastest.' : ''}` : ''} Orders under ${money(OWNER_LIMIT)} go out approved; bigger ones wait for the owner.` },
+        fields: [{ key: 'supplier', label: 'Supplier', type: 'ref', ref: 'vendors' }, { key: 'rate', label: 'Rate per unit before GST (₹)', type: 'money', hint: 'For a supplier abroad, enter the rupee rate: the order is converted to their currency' }],
+        defaults: (r) => { const b = cheapestList(r.product, +r.qty, r.neededBy); return b ? { supplier: b.row.supplier, rate: Math.round(b.inr * 100) / 100 } : { rate: r.qty ? Math.round(+r.estValue / +r.qty) : undefined } },
         validate: (x) => !x.supplier ? 'Pick a supplier.' : !(+x.rate > 0) ? 'Enter the agreed rate.' : null,
       },
       run: (r, ctx, x) => { ctx.save('purchaseOrders', poFromRequest(r, x.supplier, +x.rate)); ctx.save('requisitions', { ...r, status: 'Ordered' }) } },
@@ -238,9 +440,10 @@ export const requisitions: Entity = {
 /** A PO from an approved request: one line priced at the agreed rate, approved straight away under the owner's limit. */
 export function poFromRequest(q: Row, supplier: string, rate: number): Partial<Row> {
   const prod = q.product ? getRows('products').find((x) => x.id === q.product) : undefined
-  const line: Line = { item: q.item, product: prod?.id, hsn: prod?.hsn ?? '', unit: q.unit || prod?.unit, qty: +q.qty, rate, gstRate: +prod?.gstRate || 18 }
-  const value = line.qty * rate
-  return { supplier, product: prod?.id, lines: [line], date: todayISO(), expected: q.neededBy || addDays(todayISO(), 7), status: value >= OWNER_LIMIT ? 'Draft' : 'Approved', requestedBy: `${q.requestedBy} · ${q.number}` }
+  const cur = vendorOf(supplier)?.currency || 'INR', fx = FX[cur] || 1
+  const line: Line = { item: q.item, product: prod?.id, hsn: prod?.hsn ?? '', unit: q.unit || prod?.unit, qty: +q.qty, rate: cur === 'INR' ? rate : Math.round((rate / fx) * 100) / 100, gstRate: +prod?.gstRate || 18 }
+  const value = +q.qty * rate
+  return { supplier, product: prod?.id, lines: [line], currency: cur, fxRate: cur === 'INR' ? undefined : fx, date: todayISO(), expected: q.neededBy || addDays(todayISO(), 7), status: value >= OWNER_LIMIT ? 'Draft' : 'Approved', requestedBy: `${q.requestedBy} · ${q.number}` }
 }
 
 /** Quotes from several suppliers for one requirement, compared side by side before a PO is raised. */
@@ -272,8 +475,9 @@ export function award(q: Record<string, any>, save: (entityKey: string, row: Par
   for (const o of getRows('quotes')) if (o.rfq === q.rfq && o.id !== q.id && o.status === 'Open') save('quotes', { ...o, status: 'Not chosen' })
   save('quotes', { ...q, status: 'Awarded' })
   const prod = getRows('products').find((p) => String(q.item).toLowerCase().startsWith(String(p.name).toLowerCase().split(' ')[0]) && String(q.item).toLowerCase().includes(String(p.name).toLowerCase().split(' ')[1] ?? ''))
-  const line: Line = { item: prod?.name ?? q.item, product: prod?.id, hsn: prod?.hsn ?? '', unit: prod?.unit, qty: +q.qty, rate: +q.rate, gstRate: +prod?.gstRate || 18 }
-  save('purchaseOrders', { supplier: q.supplier, product: prod?.id, lines: [line], date: todayISO(), expected: addDays(todayISO(), +q.leadDays || 7), terms: TERMS.includes(q.terms) ? q.terms : undefined, status: 'Draft', requestedBy: `Quote comparison ${String(q.rfq).split(' ')[0]}` })
+  const cur = vendorOf(q.supplier)?.currency || 'INR', fx = FX[cur] || 1
+  const line: Line = { item: prod?.name ?? q.item, product: prod?.id, hsn: prod?.hsn ?? '', unit: prod?.unit, qty: +q.qty, rate: cur === 'INR' ? +q.rate : Math.round((+q.rate / fx) * 100) / 100, gstRate: +prod?.gstRate || 18 }
+  save('purchaseOrders', { supplier: q.supplier, product: prod?.id, lines: [line], currency: cur, fxRate: cur === 'INR' ? undefined : fx, date: todayISO(), expected: addDays(todayISO(), +q.leadDays || 7), terms: TERMS.includes(q.terms) ? q.terms : undefined, status: 'Draft', requestedBy: `Quote comparison ${String(q.rfq).split(' ')[0]}` })
 }
 
 /** True when an order is past its expected date and nothing has arrived. */
@@ -311,7 +515,13 @@ export function procurementAlerts(): Alert[] {
   if (overdue.length) out.push({ id: `proc-overdue-${overdue.map((p) => p.id).join('.')}`, level: 'critical', title: `${overdue.length === 1 ? `The bill from ${vname(overdue[0].supplier)} is` : `${overdue.length} supplier bills are`} past due: ${money(overdue.reduce((a, p) => a + (+p.billTotal || 0), 0))}`, detail: 'late payments cost you credit terms', due: overdue.map((p) => p.dueOn).sort()[0], to: '/m/procurement#payables' })
   const week = po.filter((p) => isPayable(p) && dueIn(p) >= 0 && dueIn(p) <= 7)
   if (week.length) out.push({ id: `proc-due-${week.map((p) => p.id).join('.')}`, level: 'warn', title: `${money(week.reduce((a, p) => a + (+p.billTotal || 0), 0))} to pay suppliers in the next 7 days`, detail: `${week.length} bill${week.length > 1 ? 's' : ''}`, due: week.map((p) => p.dueOn).sort()[0], to: '/m/procurement#payables' })
-  for (const p of po.filter(isLate)) out.push({ id: `proc-late-${p.id}`, level: 'warn', title: `${p.number} from ${vname(p.supplier)} hasn’t arrived`, detail: String(p.items), due: p.expected, to: '/m/procurement/e/purchaseOrders' })
+  for (const p of po.filter(isLate)) out.push({ id: `proc-late-${p.id}`, level: 'warn', title: receiptOf(p) === 'Part received' ? `The rest of ${p.number} from ${vname(p.supplier)} hasn’t arrived` : `${p.number} from ${vname(p.supplier)} hasn’t arrived`, detail: String(p.items), due: p.expected, to: '/m/procurement/e/purchaseOrders' })
+  const dear = po.filter((p) => ['Draft', 'Approved'].includes(p.status)).map((p) => ({ p, gap: priceGapOf(p) })).filter((x) => x.gap > 0)
+  if (dear.length) out.push({ id: `proc-list-${dear.map((x) => x.p.id).join('.')}`, level: 'warn', title: dear.length === 1 ? `${dear[0].p.number} pays ${money(dear[0].gap)} more than ${vname(dear[0].p.supplier)}’s own price list` : `${dear.length} orders pay ${money(dear.reduce((a, x) => a + x.gap, 0))} more than the suppliers’ price lists`, detail: 'reprice before you send', to: '/m/procurement#approvals' })
+  const ending = getRows('priceLists').filter((l) => plStatus(l) === 'Expiring soon')
+  if (ending.length) out.push({ id: `proc-plx-${ending.map((l) => l.id).join('.')}`, level: 'info', title: `${ending.length} supplier price${ending.length > 1 ? 's' : ''} run out in the next 2 weeks`, detail: [...new Set(ending.map((l) => l.item))].slice(0, 2).join(', '), due: ending.map((l) => l.validTo).sort()[0], to: '/m/procurement/e/priceLists' })
+  const noLanded = po.filter((p) => isImport(p) && ['Received', 'Invoiced'].includes(p.status) && !(+p.customsDuty > 0))
+  for (const p of noLanded.slice(0, 2)) out.push({ id: `proc-landed-${p.id}`, level: 'info', title: `Add customs duty and freight to ${p.number}`, detail: 'so stock is valued at what it cost landed', to: '/m/procurement/e/purchaseOrders' })
   const slow = po.filter((p) => p.status === 'Draft' && daysBetween(p.date, t) >= 2)
   if (slow.length) out.push({ id: `proc-slow-${slow.map((p) => p.id).join('.')}`, level: 'warn', title: `${slow.length} order${slow.length > 1 ? 's' : ''} waited 2 days or more for approval`, detail: 'slow approvals stretch the PO cycle', to: '/m/procurement#approvals' })
   const unsent = po.filter((p) => p.status === 'Approved')
@@ -329,8 +539,8 @@ export const procurement: ModuleDef = {
   id: 'procurement', name: 'Purchase & Supplier Management', short: 'Procurement', icon: 'handshake', accent: "#A3245E", homeLabel: "Buying desk", quote: "I can't tell if the price I paid is fair, or which supplier is slipping.", proof: [{ big: "8–12%", label: "procurement savings" }, { big: "5 → 1", label: "day PO cycle" }],
   tagline: 'Know exactly what you pay and who delivers. Approve team requests, compare quotes, send GST purchase orders, and check every bill against the PO and the goods received before you pay.',
   problem: 'No visibility into supplier performance & pricing', results: '8–12% savings on procurement | Reduce PO cycle from 5→1 days',
-  features: ['Purchase requests', 'Quote comparison', 'GST purchase orders', 'Approval limits', 'Goods receipt & 3-way bill check', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
-  entities: [requisitions, purchaseOrders, quotes, vendors, benchmarks, products],
+  features: ['Purchase requests', 'Quote comparison', 'Supplier price lists', 'GST purchase orders', 'Imports in foreign currency', 'Approval limits', 'Part deliveries & 3-way bill check', 'Landed costs', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
+  entities: [requisitions, purchaseOrders, quotes, priceLists, vendors, benchmarks, products],
   alerts: procurementAlerts,
   dashboard: [
     { type: 'kpi', label: 'Procurement spend', entity: 'purchaseOrders', agg: 'sum', field: 'amount', where: (r) => r.status !== 'Cancelled', format: 'money', icon: 'rupee', tone: 'blue', hint: 'All POs before GST, last 6 months' },

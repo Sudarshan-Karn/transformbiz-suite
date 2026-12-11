@@ -30,10 +30,24 @@ export function buyerGstin(f: Field, row: Row): string | undefined {
   return getRows(f.party.entity).find((x) => x.id === row[f.party!.field])?.gstin
 }
 
+/** The foreign currency of a row with lines ('' for rupees), and a formatter for its amounts. */
+function curOf(f: Field, row: Row): string { const c = f.currency ? String(row[f.currency.field] || 'INR').toUpperCase() : 'INR'; return c === 'INR' ? '' : c }
+const fcy = (c: string, n: number) => `${c} ${(+n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+
+function ImportSummary({ c, value, fx, who = 'Supplier' }: { c: string; value: number; fx?: number; who?: string }) {
+  return (
+    <dl className="ml-auto mt-2 w-full max-w-[260px] text-[13px]">
+      <div className="flex justify-between py-0.5 font-semibold"><dt>Total</dt><dd className="mono">{fcy(c, value)}</dd></div>
+      {fx ? <div className="flex justify-between py-0.5 text-mute"><dt>At ₹{fx} / {c}</dt><dd className="mono">{money(value * fx)}</dd></div> : null}
+      <p className="mt-1 text-[11.5px] text-faint">{who} is abroad, so no GST is charged here. IGST on the import is paid at customs.</p>
+    </dl>
+  )
+}
+
 /** Read-only GST line items with the tax split, for the record view and the printed copy. */
 export function LinesTable({ f, row, print }: { f: Field; row: Row; print?: boolean }) {
   const lines: Line[] = Array.isArray(row[f.key]) ? row[f.key] : []
-  const t = gstTotals(lines, buyerGstin(f, row))
+  const t = gstTotals(lines, buyerGstin(f, row)), c = curOf(f, row), m = (n: number) => (c ? fcy(c, n) : money(n))
   if (!lines.length) return <span className="text-mute">No items</span>
   const th = cn('py-1.5 text-left font-semibold', print ? 'text-stone-600' : 'kicker')
   return (
@@ -41,10 +55,10 @@ export function LinesTable({ f, row, print }: { f: Field; row: Row; print?: bool
       <table className="w-full text-[13px]">
         <thead><tr className="border-b border-line2"><th className={th}>Item</th><th className={th}>HSN</th><th className={cn(th, 'text-right')}>Qty</th><th className={cn(th, 'text-right')}>Rate</th><th className={cn(th, 'text-right')}>GST</th><th className={cn(th, 'text-right')}>Amount</th></tr></thead>
         <tbody>
-          {lines.map((l, i) => <tr key={i} className="border-b border-line"><td className="py-1.5 pr-3">{l.item}</td><td className="mono py-1.5 pr-3">{l.hsn || '—'}</td><td className="mono py-1.5 text-right">{num(l.qty)}{l.unit ? ` ${l.unit}` : ''}</td><td className="mono py-1.5 text-right">{money(l.rate)}</td><td className="mono py-1.5 text-right">{l.gstRate}%</td><td className="mono py-1.5 text-right">{money((+l.qty || 0) * (+l.rate || 0))}</td></tr>)}
+          {lines.map((l, i) => <tr key={i} className="border-b border-line"><td className="py-1.5 pr-3">{l.item}</td><td className="mono py-1.5 pr-3">{l.hsn || '—'}</td><td className="mono py-1.5 text-right">{num(l.qty)}{l.unit ? ` ${l.unit}` : ''}</td><td className="mono py-1.5 text-right">{m(l.rate)}</td><td className="mono py-1.5 text-right">{c ? '—' : `${l.gstRate}%`}</td><td className="mono py-1.5 text-right">{m((+l.qty || 0) * (+l.rate || 0))}</td></tr>)}
         </tbody>
       </table>
-      <TaxSummary t={t} who={f.party?.label} />
+      {c ? <ImportSummary c={c} value={t.taxable} fx={f.currency?.fx ? +row[f.currency.fx] || undefined : undefined} who={f.party?.label} /> : <TaxSummary t={t} who={f.party?.label} />}
     </div>
   )
 }
@@ -65,7 +79,8 @@ function LinesEditor({ f, value, onChange, row }: { f: Field; value: any; onChan
   const prod = getEntity('products') ? getRows('products') : []
   const set = (i: number, p: Partial<Line>) => onChange(lines.map((l, k) => (k === i ? { ...l, ...p } : l)))
   const add = () => onChange([...lines, { item: '', hsn: '', qty: 1, rate: 0, gstRate: 18 }])
-  const t = gstTotals(lines, buyerGstin(f, row))
+  const t = gstTotals(lines, buyerGstin(f, row)), c = curOf(f, row), fx = c && f.currency?.fx ? +row[f.currency.fx] || 0 : 0
+  const rateOf = (p: Row) => { const v = +p[f.rateField ?? 'price'] || 0; return c && fx ? Math.round((v / fx) * 100) / 100 : v }
   return (
     <div className="space-y-2.5">
       {lines.map((l, i) => (
@@ -73,7 +88,7 @@ function LinesEditor({ f, value, onChange, row }: { f: Field; value: any; onChan
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               {prod.length > 0 && (
-                <select aria-label="Pick a product" className="input mb-2" value={l.product ?? ''} onChange={(e) => { const p = prod.find((x) => x.id === e.target.value); set(i, p ? { product: p.id, item: p.name, hsn: p.hsn ?? '', unit: p.unit, rate: +p[f.rateField ?? 'price'] || 0, gstRate: +p.gstRate || 18 } : { product: '' }) }}>
+                <select aria-label="Pick a product" className="input mb-2" value={l.product ?? ''} onChange={(e) => { const p = prod.find((x) => x.id === e.target.value); set(i, p ? { product: p.id, item: p.name, hsn: p.hsn ?? '', unit: p.unit, rate: rateOf(p), gstRate: +p.gstRate || 18 } : { product: '' }) }}>
                   <option value="">Pick a product, or type below…</option>{prod.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               )}
@@ -84,14 +99,14 @@ function LinesEditor({ f, value, onChange, row }: { f: Field; value: any; onChan
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <label className="text-[11.5px] text-mute">HSN / SAC<input className="input mt-0.5" value={l.hsn} onChange={(e) => set(i, { hsn: e.target.value })} /></label>
             <label className="text-[11.5px] text-mute">Qty{l.unit ? ` (${l.unit})` : ''}<input className="input mt-0.5" type="number" min={0} value={l.qty} onChange={(e) => set(i, { qty: Number(e.target.value) })} /></label>
-            <label className="text-[11.5px] text-mute">Rate (₹)<input className="input mt-0.5" type="number" min={0} value={l.rate} onChange={(e) => set(i, { rate: Number(e.target.value) })} /></label>
-            <label className="text-[11.5px] text-mute">GST<select className="input mt-0.5" value={l.gstRate} onChange={(e) => set(i, { gstRate: Number(e.target.value) })}>{GST_RATES.map((g) => <option key={g} value={g}>{g}%</option>)}</select></label>
+            <label className="text-[11.5px] text-mute">Rate ({c || '₹'})<input className="input mt-0.5" type="number" min={0} value={l.rate} onChange={(e) => set(i, { rate: Number(e.target.value) })} /></label>
+            {!c && <label className="text-[11.5px] text-mute">GST<select className="input mt-0.5" value={l.gstRate} onChange={(e) => set(i, { gstRate: Number(e.target.value) })}>{GST_RATES.map((g) => <option key={g} value={g}>{g}%</option>)}</select></label>}
           </div>
-          <p className="mono mt-2 text-right text-[12.5px] text-mute">{money((+l.qty || 0) * (+l.rate || 0))} + GST {money(((+l.qty || 0) * (+l.rate || 0) * (+l.gstRate || 0)) / 100)}</p>
+          <p className="mono mt-2 text-right text-[12.5px] text-mute">{c ? fcy(c, (+l.qty || 0) * (+l.rate || 0)) : `${money((+l.qty || 0) * (+l.rate || 0))} + GST ${money(((+l.qty || 0) * (+l.rate || 0) * (+l.gstRate || 0)) / 100)}`}</p>
         </div>
       ))}
       <button type="button" onClick={add} className="btn btn-ghost"><Plus size={15} />Add item</button>
-      <TaxSummary t={t} who={f.party?.label} />
+      {c ? <ImportSummary c={c} value={t.taxable} fx={fx || undefined} who={f.party?.label} /> : <TaxSummary t={t} who={f.party?.label} />}
     </div>
   )
 }
@@ -405,7 +420,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
         footer={<><Button onClick={() => setAsk(null)}>Cancel</Button><Button variant="primary" onClick={() => ask && runAction(ask.a, ask.r, ask.input)}>{ask?.a.form?.submit ?? 'Confirm'}</Button></>}>
         {ask && <div className="space-y-3.5 text-ink">
           {ask.a.form!.note && <p className="text-[13px] text-mute">{typeof ask.a.form!.note === 'function' ? ask.a.form!.note(ask.r) : ask.a.form!.note}</p>}
-          {ask.a.form!.fields.map((f) => <div key={f.key}><label className="mb-1 block text-[12.5px] font-semibold">{f.label}</label><Input f={f} value={ask.input[f.key]} row={ask.input} onChange={(v) => setAsk({ ...ask, err: undefined, input: { ...ask.input, [f.key]: v } })} />{f.hint && f.hint !== 'preview' && <p className="mt-1 text-[12px] text-faint">{f.hint}</p>}</div>)}
+          {(typeof ask.a.form!.fields === 'function' ? ask.a.form!.fields(ask.r) : ask.a.form!.fields).map((f) => <div key={f.key}><label className="mb-1 block text-[12.5px] font-semibold">{f.label}</label><Input f={f} value={ask.input[f.key]} row={ask.input} onChange={(v) => setAsk({ ...ask, err: undefined, input: { ...ask.input, [f.key]: v } })} />{f.hint && f.hint !== 'preview' && <p className="mt-1 text-[12px] text-faint">{f.hint}</p>}</div>)}
           {ask.err && <p className="text-[12.5px] font-medium text-red-700">{ask.err}</p>}
         </div>}
       </Modal>

@@ -27,6 +27,8 @@ export interface Field {
   party?: { field: string; entity: string; label?: string }
   /** for type 'lines': the product field that fills a line's rate when a product is picked (default 'price'; purchase orders use 'cost') */
   rateField?: string
+  /** for type 'lines': the row field holding a currency code (and the field with its rate in ₹). When it isn't INR, rates show in that currency and no GST is added: imports pay IGST at customs. */
+  currency?: { field: string; fx?: string }
 }
 
 /** One GST line on an invoice or quotation */
@@ -51,7 +53,7 @@ export interface QuickAction {
   patch?: (r: Row, input: Row) => Partial<Row>
   run?: (r: Row, ctx: { save: (entityKey: string, row: Partial<Row>) => void }, input: Row) => void
   /** ask for these fields (or show a preview) in a dialog before running the action */
-  form?: { title: string | ((r: Row) => string); fields: Field[]; defaults?: (r: Row) => Partial<Row>; note?: string | ((r: Row) => string); submit?: string; validate?: (input: Row, r: Row) => string | null }
+  form?: { title: string | ((r: Row) => string); fields: Field[] | ((r: Row) => Field[]); defaults?: (r: Row) => Partial<Row>; note?: string | ((r: Row) => string); submit?: string; validate?: (input: Row, r: Row) => string | null }
   verb?: string
   toast?: string
 }

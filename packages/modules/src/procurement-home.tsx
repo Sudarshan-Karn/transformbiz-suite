@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useRows, refLabel, Panel, Brief, Hl, Bullet, Dumbbell, Dot, Badge, Modal, Button, C, money, moneyCompact, fmtDate, num, daysBetween, todayISO, WorkArea, useDataVersion, waLink, mailLink, type TimelineItem } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, useHashScroll, sum, by, plural, type R } from './desk'
-import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats } from './procurement'
+import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur } from './procurement'
 
 const tierColor = (t: string) => t === 'Preferred' ? C.good : t === 'Watchlist' ? C.bad : C.warn
 const MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash']
@@ -12,7 +12,7 @@ const Ext = ({ href, children }: { href: string; children: string }) => (
 )
 
 export function ProcurementHome() {
-  const bm = useRows('priceBenchmarks'), po = useRows('purchaseOrders'), vs = useRows('vendors'), qs = useRows('quotes'), rq = useRows('requisitions')
+  const pl = useRows('priceLists'), bm = useRows('priceBenchmarks'), po = useRows('purchaseOrders'), vs = useRows('vendors'), qs = useRows('quotes'), rq = useRows('requisitions')
   const { can, put, say, toast, user } = useDesk()
   const [pay, setPay] = useState<{ p: R; paidOn: string; mode: string; ref: string; err?: string } | null>(null)
   const [rfqFor, setRfqFor] = useState<string | null>(null)
@@ -35,6 +35,7 @@ export function ProcurementHome() {
   const mayApprove = (p: R) => can('purchaseOrders', 'edit') && (user?.role === 'owner' || (user?.role === 'manager' && +p.amount < OWNER_LIMIT))
   const mayReview = can('requisitions', 'edit') && (user?.role === 'owner' || user?.role === 'manager')
   const approve = (p: R) => { put('purchaseOrders', { ...p, status: 'Approved' }, 'approved'); say(`${p.number} approved. Send it to ${refLabel('vendors', p.supplier)} next.`) }
+  const reprice = (p: R) => { const g = priceGapOf(p); put('purchaseOrders', { ...p, lines: atListPrices(p) }, 'repriced at list on'); say(`${p.number} repriced at ${refLabel('vendors', p.supplier)}’s list: ${money(g)} saved before GST.`) }
   const reject = (p: R) => { put('purchaseOrders', { ...p, status: 'Cancelled' }, 'rejected'); say(`${p.number} rejected`) }
   const doAward = (q: R) => { award(q, (k, row) => put(k, row)); say(`Awarded to ${refLabel('vendors', q.supplier)}. A draft PO is waiting for approval.`) }
   const revised = (p: R) => { put('purchaseOrders', { ...p, billAmount: Math.min(+p.amount, +p.receivedValue || +p.amount) }, 'recorded a revised bill on'); say(`${p.number}: revised bill matches. It can be paid now.`) }
@@ -54,8 +55,9 @@ export function ProcurementHome() {
   const open = po.filter((p) => ['Draft', 'Approved', 'Ordered'].includes(p.status))
   const avgScore = vs.length ? Math.round(sum(vs, 'score') / vs.length) : 0
   const waiting = drafts.length + asks.length
-  /** The three best-scoring suppliers to ask for a price. */
-  const rfqSuppliers = by(vs, (v) => -v.score).slice(0, 3)
+  /** Who to ask for a price: suppliers with a list price for the item first, then the best-scoring ones. */
+  const rfqSuppliers = (q: R) => { const lt = todayISO(), listed = [...new Set(pl.filter((l) => l.product && l.product === q.product && (!l.validTo || l.validTo >= lt)).map((l) => l.supplier))]; return [...listed.map((id) => vendor(id)).filter(Boolean) as R[], ...by(vs, (v) => -v.score).filter((v) => !listed.includes(v.id))].slice(0, 3) }
+  const parts = po.filter((p) => receiptOf(p) === 'Part received'), imports = po.filter((p) => isImport(p) && ['Approved', 'Ordered'].includes(p.status))
 
   useDataVersion(); useHashScroll()
   const alerts = procurementAlerts()
@@ -114,10 +116,11 @@ export function ProcurementHome() {
                   <Li key={p.id} last={i === a.length - 1 && !asks.length}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[14px] font-medium">{p.items} <span className="font-normal text-faint">· {p.number}</span></p>
-                      <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-faint"><span className="flex items-center gap-1.5"><Dot color={tierColor(v?.tier)} />{refLabel('vendors', p.supplier)} · score {v ? Math.round(v.score) : '—'}</span><span>· {p.requestedBy || 'Purchase team'}, {age <= 0 ? 'today' : `${age}d ago`}</span></p>
+                      <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-faint"><span className="flex items-center gap-1.5"><Dot color={tierColor(v?.tier)} />{refLabel('vendors', p.supplier)} · score {v ? Math.round(v.score) : '—'}</span><span>· {p.requestedBy || 'Purchase team'}, {age <= 0 ? 'today' : `${age}d ago`}</span>{priceGapOf(p) > 0 && <span style={{ color: C.warn }}>· {money(priceGapOf(p))} above the supplier’s price list</span>}{isImport(p) && <span>· import in {curOf(p)}</span>}</p>
                     </div>
                     <div className="text-right"><p className="mono text-[13.5px] font-medium">{money(p.amount)}</p><p className="text-[11px] text-faint">{+p.amount >= OWNER_LIMIT ? <span className="font-semibold uppercase tracking-wide text-accent-ink">Owner</span> : `+ GST ${money(p.gst)}`}</p></div>
                     <div className="flex gap-1.5">
+                      {priceGapOf(p) > 0 && can('purchaseOrders', 'edit') && <Mini onClick={() => reprice(p)} title="Set the lines to the supplier’s own list price">Use list price</Mini>}
                       <Mini onClick={() => approve(p)} disabled={!mayApprove(p)} title={mayApprove(p) ? undefined : +p.amount >= OWNER_LIMIT ? 'Orders this size need the owner' : 'Your role can’t approve orders'}>Approve</Mini>
                       <Mini tone="no" onClick={() => reject(p)} disabled={!mayApprove(p)}>Reject</Mini>
                     </div>
@@ -147,7 +150,7 @@ export function ProcurementHome() {
                   <Li key={p.id} last={i === toSend.length - 1 && !approvedReqs.length}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13.5px] font-medium">{p.number} to {refLabel('vendors', p.supplier)}</p>
-                      <p className="truncate text-[12px] text-faint">{p.items} · {money(p.total)} incl. GST · deliver by {fmtDate(p.expected)}</p>
+                      <p className="truncate text-[12px] text-faint">{p.items} · {isImport(p) ? `${fmtCur(curOf(p), p.fcyValue)}, import` : `${money(p.total)} incl. GST`} · deliver by {fmtDate(p.expected)}{priceGapOf(p) > 0 ? ` · ${money(priceGapOf(p))} above list` : ''}</p>
                     </div>
                     <div className="flex flex-wrap justify-end gap-1.5">
                       {v?.phone && <Ext href={waLink(v.phone, m.body)}>WhatsApp</Ext>}
@@ -161,17 +164,17 @@ export function ProcurementHome() {
                     <div className="flex items-center gap-3">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13.5px] font-medium">{q.item} × {num(q.qty)}{q.unit ? ` ${q.unit}` : ''} <span className="font-normal text-faint">· {q.number}</span></p>
-                        <p className="truncate text-[12px] text-faint">{q.status === 'Quotes asked' ? `Quotes asked ${q.quotesAskedOn ? fmtDate(q.quotesAskedOn) : ''}; add prices under Quotes, or raise the PO` : `Approved · needed by ${fmtDate(q.neededBy)} · ~${money(q.estValue)}`}</p>
+                        <p className="truncate text-[12px] text-faint">{q.status === 'Quotes asked' ? `Quotes asked ${q.quotesAskedOn ? fmtDate(q.quotesAskedOn) : ''}; add prices under Quotes, or raise the PO` : `Approved · needed by ${fmtDate(q.neededBy)} · ~${money(q.estValue)}${(() => { const b = cheapestList(q.product, +q.qty, q.neededBy); return b ? ` · best list price ${fmtCur(b.row.currency || 'INR', +b.row.price)} from ${refLabel('vendors', b.row.supplier)}` : '' })()}`}</p>
                       </div>
                       {q.status === 'Approved' && can('requisitions', 'edit') && <Mini onClick={() => setRfqFor(rfqFor === q.id ? null : q.id)}>{rfqFor === q.id ? 'Close' : 'Ask for quotes'}</Mini>}
                       {more('/m/procurement/e/requisitions', 'Raise PO →')}
                     </div>
                     {rfqFor === q.id && (
                       <div className="mt-2.5 rounded-md border border-line bg-paper/60 p-3">
-                        <p className="mb-2 text-[12.5px] text-mute">Send the request from your own WhatsApp or mail to your three best-scoring suppliers, then mark it as out for quotes.</p>
+                        <p className="mb-2 text-[12.5px] text-mute">Send the request from your own WhatsApp or mail to three suppliers (those with a price for this item first), then mark it as out for quotes.</p>
                         <ul className="space-y-1.5">
-                          {rfqSuppliers.map((v) => { const m = rfqMessage(q, v.id); return (
-                            <li key={v.id} className="flex items-center gap-2 text-[13px]"><Dot color={tierColor(v.tier)} /><span className="min-w-0 flex-1 truncate">{v.name} <span className="text-faint">· score {Math.round(v.score)}</span></span>{v.phone && <Ext href={waLink(v.phone, m.body)}>WhatsApp</Ext>}{v.email && <Ext href={mailLink(v.email, m.subject, m.body)}>Email</Ext>}</li>
+                          {rfqSuppliers(q).map((v) => { const m = rfqMessage(q, v.id), lp = listPrice(v.id, q.product, +q.qty, v.currency || 'INR'); return (
+                            <li key={v.id} className="flex items-center gap-2 text-[13px]"><Dot color={tierColor(v.tier)} /><span className="min-w-0 flex-1 truncate">{v.name} <span className="text-faint">· score {Math.round(v.score)}{lp ? ` · list ${fmtCur(lp.currency || 'INR', +lp.price)}` : ''}</span></span>{v.phone && <Ext href={waLink(v.phone, m.body)}>WhatsApp</Ext>}{v.email && <Ext href={mailLink(v.email, m.subject, m.body)}>Email</Ext>}</li>
                           ) })}
                         </ul>
                         <div className="mt-2.5 text-right"><Mini tone="go" onClick={() => asked(q)}>Mark as out for quotes</Mini></div>
@@ -270,6 +273,7 @@ export function ProcurementHome() {
                 <div key={s} className="bg-surface p-3"><p className="kicker">{s}</p><p className="display mt-1 text-[26px] font-semibold leading-none">{g.length}</p><p className="mono mt-1 text-[11.5px] text-faint">{moneyCompact(sum(g, 'amount'))}</p></div>
               ) })}
             </div>
+            {(parts.length > 0 || imports.length > 0) && <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">{parts.length ? `${plural(parts.length, 'order')} part received, waiting for the rest (${parts.map((p) => p.number).join(', ')}). ` : ''}{imports.length ? `${plural(imports.length, 'import')} on order, priced in ${[...new Set(imports.map(curOf))].join(', ')}.` : ''}</p>}
           </Panel>
       </WorkArea>
 
