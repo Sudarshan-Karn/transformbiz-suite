@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import type { Entity, ModuleDef, Row, Alert } from '@tb/core'
 import { daysBetween, todayISO, getRows, fmtDate, moneyCompact, refLabel } from '@tb/core'
 import { LabelsPage } from './inventory-labels'
+import { PickPage, CountPage } from './inventory-ops'
 import { f, N, id, A } from './h'
 import { products, vendors, CATALOG, PERISHABLE } from './common'
 import { purchaseOrders } from './procurement'
@@ -12,9 +13,9 @@ const SLOW = new Set([3, 9, 11, 15])
 const stockLevels: Entity = {
   key: 'stockLevels', label: 'Batch', plural: 'Batches & Expiry', icon: 'warehouse', description: 'Multi-location stock by batch, with expiry tracking and alerts.',
   titleField: 'batch', subtitleField: 'product', defaultSort: { key: 'expiry', dir: 'asc' },
-  fields: [f.ref('product', 'Product', 'products', { required: true }), f.text('batch', 'Batch / lot #', { required: true }), f.sel('location', 'Location', LOC, { filter: true, required: true }), f.num('qty', 'Quantity', { required: true }), f.date('expiry', 'Expiry date', { hint: 'Leave blank for non-perishable' }), f.calc('expiryStatus', 'Expiry', 'select', { options: ['Valid', 'Expiring', 'Expired', 'No Expiry'], tabs: true })],
+  fields: [f.ref('product', 'Product', 'products', { required: true }), f.text('batch', 'Batch / lot #', { required: true }), f.sel('location', 'Location', LOC, { filter: true, required: true }), f.text('bin', 'Bin', { hint: 'Aisle-rack-shelf, e.g. A-03-2. Pick lists walk the bins in this order.' }), f.num('qty', 'Quantity', { required: true }), f.date('expiry', 'Expiry date', { hint: 'Leave blank for non-perishable' }), f.calc('expiryStatus', 'Expiry', 'select', { options: ['Valid', 'Expiring', 'Expired', 'No Expiry'], tabs: true })],
   compute: (b) => { if (!b.expiry) return { expiryStatus: 'No Expiry' }; const d = daysBetween(todayISO(), b.expiry); return { expiryStatus: d < 0 ? 'Expired' : d <= 45 ? 'Expiring' : 'Valid' } },
-  seed: (r) => A(26).map((i) => ({ product: `products-${(i % N.products) + 1}`, batch: `B${r.int(2401, 2612)}-${String.fromCharCode(65 + (i % 6))}`, location: r.pick(LOC), qty: r.int(20, 600), expiry: PERISHABLE.has(CATALOG[i % N.products]?.[0]) ? r.day(r.int(-12, 200)) : '' })),
+  seed: (r) => A(26).map((i) => ({ product: `products-${(i % N.products) + 1}`, batch: `B${r.int(2401, 2612)}-${String.fromCharCode(65 + (i % 6))}`, location: r.pick(LOC), bin: `${'ABCD'[i % 4]}-${String(1 + ((i * 5) % 12)).padStart(2, '0')}-${1 + (i % 3)}`, qty: r.int(20, 600), expiry: PERISHABLE.has(CATALOG[i % N.products]?.[0]) ? r.day(r.int(-12, 200)) : '' })),
 }
 
 const movements: Entity = {
@@ -39,8 +40,9 @@ const movements: Entity = {
 }
 
 export type LocStock = { at: Record<string, number>; transit: number }
-/** Where each item's units sit. Its primary location holds what hasn't been moved; a received transfer adds to the other end; units in transit sit nowhere yet. */
-export function locationStock(ps: Row[], trf: Row[]) {
+/** Where each item's units sit. Its primary location holds what hasn't been moved; a received transfer adds to the other end; units in transit sit nowhere yet.
+ *  Picks and stock counts at another site (movements marked `site`) already changed the item's total, so they are moved from the primary location to that site. */
+export function locationStock(ps: Row[], trf: Row[], mv: Row[] = []) {
   const m = new Map<string, LocStock>()
   for (const p of ps) { const at: Record<string, number> = Object.fromEntries(LOC.map((l) => [l, 0])); at[p.location || LOC[0]] = +p.stock || 0; m.set(p.id, { at, transit: 0 }) }
   for (const t of trf) {
@@ -50,10 +52,16 @@ export function locationStock(ps: Row[], trf: Row[]) {
     if (t.status === 'In transit') s.transit += q
     else s.at[t.to] = (s.at[t.to] ?? 0) + q
   }
+  for (const x of mv) {
+    const s = m.get(x.product), p = s && ps.find((y) => y.id === x.product), home = p?.location || LOC[0]
+    if (!s || !x.site || x.location === home) continue
+    const d = x.type === 'Outbound' ? -(+x.qty || 0) : x.type === 'Adjustment' ? +x.qty || 0 : 0
+    s.at[x.location] = (s.at[x.location] ?? 0) + d; s.at[home] = (s.at[home] ?? 0) - d
+  }
   return m
 }
 /** Units of an item on hand at one location right now. */
-const onHand = (product: string, loc: string) => locationStock(getRows('products'), getRows('transfers')).get(product)?.at[loc] ?? 0
+const onHand = (product: string, loc: string) => locationStock(getRows('products'), getRows('transfers'), getRows('stockMovements')).get(product)?.at[loc] ?? 0
 
 const transfers: Entity = {
   key: 'transfers', label: 'Transfer', plural: 'Transfer Orders', icon: 'truck', description: 'Move stock between locations: raise, dispatch, track in transit and receive.',
@@ -92,6 +100,14 @@ const transfers: Entity = {
   }),
 }
 
+const pickLists: Entity = {
+  key: 'pickLists', label: 'Pick list', plural: 'Pick Lists', icon: 'list', description: 'Orders picked from the shelves: which bins and batches each item came from.',
+  titleField: 'code', subtitleField: 'forWhom', autoCode: { field: 'code', prefix: 'PK-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' }, printable: true,
+  perms: { owner: ['view'], manager: ['view'], staff: ['view'], viewer: ['view'] },
+  fields: [f.code('code', 'Pick #'), f.date('date', 'Picked on'), f.sel('location', 'Location', LOC, { filter: true }), f.text('forWhom', 'For (customer or order)'), f.area('route', 'Picked from'), f.num('units', 'Units'), f.text('by', 'Picked by'), f.sel('status', 'Status', ['Picked'], { tabs: true, hideInForm: true })],
+  seed: () => [],
+}
+
 const OPEN_PO = ['Draft', 'Approved', 'Ordered']
 /** The open purchase order for a stock item, if any (linked by item, or by the item name at the start of the PO lines). */
 export const openPOFor = (pos: Row[], p: Record<string, any>) => pos.find((o) => OPEN_PO.includes(o.status) && (o.product === p.id || String(o.items).toLowerCase().startsWith(String(p.name).toLowerCase())))
@@ -124,9 +140,9 @@ export const inventory: ModuleDef = {
   id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', accent: "#1F5F99", homeLabel: "Stock room", quote: "Either we're out of the fast movers or cash is stuck in the slow ones.", proof: [{ big: "35–40%", label: "lower inventory cost" }, { big: "Zero", label: "stockouts on tracked items" }],
   tagline: 'End stockouts and cash stuck in slow stock. Reorder alerts that raise the purchase order, scan-to-update stock, multi-location and expiry tracking.',
   problem: 'Stockouts & overstocking tying up capital', results: '35–40% cost reduction | Zero stockouts | 15–20% less wastage',
-  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'Batch & expiry tracking'],
-  entities: [products, stockLevels, transfers, movements, purchaseOrders, vendors],
-  pages: [{ path: 'labels', label: 'Barcode labels', icon: 'list', element: createElement(LabelsPage) }],
+  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Pick lists by bin, oldest expiry first', 'Stock counts that post the difference', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'Batch & expiry tracking'],
+  entities: [products, stockLevels, transfers, pickLists, movements, purchaseOrders, vendors],
+  pages: [{ path: 'pick', label: 'Pick an order', icon: 'cart', element: createElement(PickPage) }, { path: 'count', label: 'Stock count', icon: 'check', element: createElement(CountPage) }, { path: 'labels', label: 'Barcode labels', icon: 'list', element: createElement(LabelsPage) }],
   alerts: inventoryAlerts,
   dashboard: [
     { type: 'kpi', label: 'Stock value', entity: 'products', agg: 'sum', field: 'stockValue', format: 'money', icon: 'wallet', tone: 'blue', hint: 'At cost, all locations' },

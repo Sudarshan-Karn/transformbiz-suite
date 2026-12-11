@@ -20,7 +20,7 @@ const suggestQty = (p: R) => Math.max(+p.reorderLevel || 1, Math.round((+p.reord
 export function InventoryHome() {
   const ps = useRows('products'), sl = useRows('stockLevels'), mv = useRows('stockMovements'), pos = useRows('purchaseOrders'), vs = useRows('vendors'), trf = useRows('transfers')
   const go = useNavigate()
-  const where = useMemo(() => locationStock(ps, trf), [ps, trf])
+  const where = useMemo(() => locationStock(ps, trf, mv), [ps, trf, mv])
   const [shift, setShift] = useState<{ p: R; from: string; to: string; qty: number } | null>(null)
   const { can, put, say, toast, user } = useDesk()
   const pace = usePace()
@@ -141,6 +141,11 @@ export function InventoryHome() {
                 </div>
               </div>
             ) : <p className="mt-2 text-[12px] text-faint">Any USB or Bluetooth barcode scanner types the code into this box. Stock in and out are logged with your name.</p>}
+            <nav aria-label="Stock jobs" className="mt-3 grid grid-cols-2 gap-2 border-t border-line pt-3 sm:grid-cols-4">
+              {[['/m/inventory/p/pick', 'Pick an order', 'by bin, oldest first'], ['/m/inventory/p/count', 'Count stock', 'post the difference'], ['/m/inventory/e/transfers', 'Transfers', `${moving.length} open`], ['/m/inventory/p/labels', 'Print labels', 'barcodes for SKUs']].map(([to, t, sub]) => (
+                <Link key={to} to={to} className="rounded-md border border-line px-3 py-2 transition hover:border-ink"><p className="text-[13px] font-medium">{t}</p><p className="text-[11.5px] text-faint">{sub}</p></Link>
+              ))}
+            </nav>
           </section>
 
           <div id="reorder" className="scroll-mt-6"><Panel title="Reorder now" kicker="Stock against reorder level" action={more('/m/inventory/e/products', 'All items →')} pad={false}>
@@ -175,7 +180,7 @@ export function InventoryHome() {
               <ul className="px-5">
                 {expiring.slice(0, 5).map((s, i, a) => (
                   <Li key={s.id} last={i === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{refLabel('products', s.product)}</p><p className="text-[12px] text-faint">{s.batch} · {s.location} · {s.qty} units · {money((+s.qty || 0) * costOf(s.product))}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{refLabel('products', s.product)}</p><p className="text-[12px] text-faint">{s.batch} · {s.location}{s.bin ? ` bin ${s.bin}` : ''} · {s.qty} units · {money((+s.qty || 0) * costOf(s.product))}</p></div>
                     <div className="text-right"><p className="mono text-[12.5px]">{fmtDate(s.expiry)}</p><Badge value={s.expiryStatus} /></div>
                   </Li>
                 ))}
