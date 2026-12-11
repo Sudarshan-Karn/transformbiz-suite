@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowDown, ArrowUp, Copy, CornerDownRight, Play, Plus, Save, Trash2, CheckCircle2, Loader2, XCircle, MinusCircle, Sparkles, History, Webhook, CalendarClock, Search } from 'lucide-react'
 import { Badge, Button, PageHeader, saveRow, useAuth, useRows, getEntity, permsFor, cn, fmtDate, refLabel, Link } from '@tb/core'
 import {
-  PRESET, ACTION_GROUPS, STEP_STYLE, PLACEHOLDERS, TRIGGER_GROUPS, appOfAction, appOfTrigger, appOn, RECIPES, AREAS, takesText, triggerKind, newStepId, parseSteps, parseVersions, sampleFor, simulate, verdictOf, describeToSteps, diffSteps,
+  PRESET, ACTION_GROUPS, STEP_STYLE, PLACEHOLDERS, TRIGGER_GROUPS, appOfAction, appOfTrigger, appOn, RECIPES, AREAS, takesText, triggerKind, newStepId, parseSteps, parseVersions, sampleFor, simulate, verdictOf, describeToSteps, diffSteps, exportWorkflow, importWorkflow,
   type Step, type StepType, type Outcome, type Recipe, type Version,
 } from './workflow-data'
 
@@ -108,6 +108,21 @@ export function Builder() {
     reset(); setNote('Saved. The change is in the version history on the right.')
   }
   const blank = () => { if (!user) return; const r = saveRow(ent(), { name: 'New workflow', trigger: 'New Lead Created', owner: 'employees-1', runs: 0, successRate: 0, hoursSaved: 0, status: 'Draft', autoRetry: true, notifyOnFail: 'Bell only', stepsJson: '[]', versionsJson: JSON.stringify([{ at: new Date().toISOString(), by: user.name, note: 'Created blank', trigger: 'New Lead Created', stepsJson: '[]' }]) }, user.name); nav(`/m/workflow/p/builder?wf=${r.id}`); pick(r.id); setShowDescribe(true) }
+  const download = () => {
+    if (!wf) return
+    const blob = new Blob([exportWorkflow({ ...wf, name: title, trigger: trg, stepsJson: JSON.stringify(cur) })], { type: 'application/json' })
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${(title || 'workflow').replace(/[^\w-]+/g, '-').toLowerCase()}.workflow.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    setNote('Downloaded. Load it on another TransformBiz account with “Load from file”. It carries the steps and settings, not the run history.')
+  }
+  const upload = async (file?: File) => {
+    if (!file || !user) return
+    if (file.size > 200_000) { setNote('That file is too big to be a workflow file.'); return }
+    const r = importWorkflow(await file.text())
+    if (!r.ok) { setNote(r.why); return }
+    const row = saveRow(ent(), { name: `${r.name} (loaded)`, trigger: r.trigger, owner: 'employees-1', runs: 0, successRate: 0, hoursSaved: 0, status: 'Draft', autoRetry: r.autoRetry, notifyOnFail: r.notifyOnFail, stepsJson: JSON.stringify(r.steps), versionsJson: JSON.stringify([{ at: new Date().toISOString(), by: user.name, note: `Loaded from ${file.name}`, trigger: r.trigger, stepsJson: JSON.stringify(r.steps) }]) }, user.name, 'loaded from a file')
+    nav(`/m/workflow/p/builder?wf=${row.id}`); pick(row.id)
+    setNote(`Loaded as a draft with ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}. Test it, then switch it on.${r.notes.length ? ' ' + r.notes.join(' ') : ''}`)
+  }
   const copyWf = () => { if (!user || !wf) return; const { id: _id, code: _c, ...rest } = wf; const r = saveRow(ent(), { ...rest, name: `${wf.name} (copy)`, status: 'Draft', runs: 0, successRate: 0, versionsJson: JSON.stringify([{ at: new Date().toISOString(), by: user.name, note: `Copied from ${wf.name}`, trigger: wf.trigger, stepsJson: wf.stepsJson }]) }, user.name, 'copied'); nav(`/m/workflow/p/builder?wf=${r.id}`); pick(r.id) }
   const build = () => {
     const d = describeToSteps(describe)
@@ -216,6 +231,7 @@ export function Builder() {
             <label className="mt-3 block text-[13px] font-medium">When a run fails, tell me
               <select disabled={!editable} value={wf.notifyOnFail ?? 'Bell only'} onChange={(e) => setting({ notifyOnFail: e.target.value }, `Failures will reach you by ${e.target.value === 'Bell only' ? 'the bell' : e.target.value.replace(' me', '')}.`)} className="input mt-1 !py-1.5 text-[13px]"><option>Bell only</option><option>WhatsApp me</option><option>Email me</option></select></label>
             <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-[12.5px]"><span className="text-mute">Status: <Badge value={wf.status} /></span>{canCreate && <button onClick={copyWf} className="font-medium text-accent-ink hover:underline">Make a copy</button>}</div>
+            <div className="mt-2 flex items-center justify-between text-[12.5px]"><button onClick={download} disabled={!cur.length} className="font-medium text-accent-ink hover:underline disabled:opacity-40">Download as file</button>{canCreate && <label className="cursor-pointer font-medium text-accent-ink hover:underline">Load from file<input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = '' }} /></label>}</div>
           </section>
 
           <section className="card p-4">

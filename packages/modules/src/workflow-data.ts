@@ -37,6 +37,10 @@ export const APPS: AppDef[] = [
 ]
 /** Built-in steps that need no outside app. */
 const CORE_ACTIONS = [{ label: 'Create task', detail: 'Assign to Sales Manager' }, { label: 'Update record', detail: 'Set status = In Review' }]
+/** Steps that work out a value for later steps: the answer is available as {result}. Like Zoho Flow's formatter and custom functions, without code. */
+export const LOGIC_ACTIONS = [
+  { label: 'Calculate value', detail: '{amount} * 1.18' }, { label: 'Format date', detail: 'Today + 7 days' }, { label: 'Look up customer in CRM', detail: 'Find {party}' },
+]
 export const appOfAction = (label: string) => APPS.find((a) => a.actions.some((x) => x.label === label))?.name
 export const appOfTrigger = (t: string) => APPS.find((a) => a.triggers.includes(t))?.name
 /** Workflows (rows) that use an app, by trigger or by any step, "if no" paths included. */
@@ -47,20 +51,20 @@ const flat = (l: Step[]): Step[] => l.flatMap((s) => [s, ...flat(s.otherwise ?? 
 export const TRIGGER_GROUPS: { kind: 'app' | 'schedule' | 'webhook'; name: string; items: string[] }[] = [
   { kind: 'app', name: 'In TransformBiz', items: ['New Lead Created', 'Invoice Overdue', 'Stock Below Reorder', 'Leave Requested', 'PO Created', 'Approval Pending', 'Form Submitted'] },
   { kind: 'app', name: 'In your apps', items: APPS.flatMap((a) => a.triggers).filter((t) => t !== 'Webhook Received') },
-  { kind: 'schedule', name: 'On a schedule', items: ['Every Day at 9 AM', 'Every Monday at 10 AM', 'Month End'] },
+  { kind: 'schedule', name: 'On a schedule', items: ['Every Hour', 'Every Day at 9 AM', 'Every Day at 6 PM', 'Every Monday at 10 AM', 'On the 5th of Every Month', 'Month End'] },
   { kind: 'webhook', name: 'From another system', items: ['Webhook Received'] },
 ]
 export const TRIGGERS = TRIGGER_GROUPS.flatMap((g) => g.items)
 export const triggerKind = (t: string) => TRIGGER_GROUPS.find((g) => g.items.includes(t))?.kind ?? 'app'
 /** Action choices for the step picker, grouped by app. */
-export const ACTION_GROUPS: { app: string; items: { label: string; detail: string }[] }[] = [{ app: 'TransformBiz', items: CORE_ACTIONS }, ...APPS.filter((a) => a.actions.length).map((a) => ({ app: a.name, items: a.actions }))]
+export const ACTION_GROUPS: { app: string; items: { label: string; detail: string }[] }[] = [{ app: 'TransformBiz', items: CORE_ACTIONS }, { app: 'Work out a value', items: LOGIC_ACTIONS }, ...APPS.filter((a) => a.actions.length).map((a) => ({ app: a.name, items: a.actions }))]
 
 export const PRESET: Record<StepType, { label: string; detail: string }[]> = {
   condition: [
     { label: 'If amount is above', detail: '₹50,000' }, { label: 'If customer type is', detail: 'Distributor' }, { label: 'If days overdue exceed', detail: '15 days' },
     { label: 'Only during business hours', detail: '9 AM to 8 PM' }, { label: 'If phone number is on file', detail: 'Customer mobile' }, { label: 'If payment mode is', detail: 'COD' },
   ],
-  action: [APPS[0].actions[0], ...CORE_ACTIONS, ...APPS.slice(1).flatMap((a) => a.actions), APPS[0].actions[1], APPS[0].actions[2]].filter((x, i, arr) => arr.findIndex((y) => y.label === x.label) === i),
+  action: [APPS[0].actions[0], ...CORE_ACTIONS, ...LOGIC_ACTIONS, ...APPS.slice(1).flatMap((a) => a.actions), APPS[0].actions[1], APPS[0].actions[2]].filter((x, i, arr) => arr.findIndex((y) => y.label === x.label) === i),
   delay: [{ label: 'Wait', detail: '24 hours' }, { label: 'Wait', detail: '3 days' }, { label: 'Wait until', detail: '9 AM next working day' }],
   approval: [{ label: 'Request approval', detail: 'L2 Director' }, { label: 'Request approval', detail: 'L1 Manager' }],
 }
@@ -72,9 +76,9 @@ export const STEP_STYLE: Record<StepType, { icon: any; cls: string; name: string
 }
 /** Fields a message can pull from the record that started the run. */
 export const PLACEHOLDERS: { tag: string; label: string }[] = [
-  { tag: '{party}', label: 'Customer / party' }, { tag: '{name}', label: 'Document no.' }, { tag: '{amount}', label: 'Amount' }, { tag: '{days}', label: 'Days overdue' }, { tag: '{owner}', label: 'Your name' },
+  { tag: '{party}', label: 'Customer / party' }, { tag: '{name}', label: 'Document no.' }, { tag: '{amount}', label: 'Amount' }, { tag: '{days}', label: 'Days overdue' }, { tag: '{owner}', label: 'Your name' }, { tag: '{result}', label: 'Answer from a calculate, date or look-up step' },
 ]
-export const takesText = (s: Step) => s.type === 'action' && /whatsapp|email|summary/i.test(s.label)
+export const takesText = (s: Step) => s.type === 'action' && /whatsapp|email|summary|task/i.test(s.label)
 
 const S = (sid: string, type: StepType, label: string, detail: string, otherwise?: Step[]): Step => ({ id: sid, type, label, detail, ...(otherwise ? { otherwise } : {}) })
 export const newStepId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
@@ -133,19 +137,23 @@ export const RECIPES: Recipe[] = [
     steps: [S('s1', 'action', 'Update record', 'Create lead in CRM'), S('s2', 'action', 'Send WhatsApp message', 'Namaste {party}, thanks for finding us on JustDial. We will call you shortly.'), S('s3', 'action', 'Create task', 'Call {party} within 2 hours')] },
   { name: 'Cancelled Shopify orders off the dispatch sheet', trigger: 'Shopify Order Cancelled', area: 'E-commerce', saves: 3, apps: ['Shopify', 'Google Sheets'], why: 'A cancelled order is struck off the dispatch sheet and the packer is told, so it never ships by mistake.',
     steps: [S('s1', 'action', 'Update row in Google Sheet', 'Sheet: Orders, find {name}'), S('s2', 'action', 'Create task', 'Dispatch: do not pack {name}')] },
+  { name: 'Interest on long-overdue invoices', trigger: 'Invoice Overdue', area: 'Collections', saves: 5, apps: ['WhatsApp Business'], why: 'Past 30 days, the reminder works out interest at 18% a year for the days late and states it, so the customer sees the cost of waiting.',
+    steps: [S('s1', 'condition', 'If days overdue exceed', '30 days'), S('s2', 'action', 'Calculate value', '{amount} * 18% * {days} / 365'), S('s3', 'action', 'Send WhatsApp message', 'Hello {party}, {name} for {amount} is {days} days overdue. As per our terms, interest of {result} now applies. Please pay by UPI or bank transfer.')] },
+  { name: 'Follow up on new invoices before they fall due', trigger: 'Zoho Books Invoice Created', area: 'Collections', saves: 4, apps: ['Zoho Books'], why: 'Works out the due date and puts a follow-up task on it, so a polite call happens before the invoice is late.',
+    steps: [S('s1', 'action', 'Format date', 'Today + 25 days'), S('s2', 'action', 'Create task', 'Call {party} about {name} on {result}')] },
 ]
 /** The live workflows in the demo, in a fixed order so seeded run history points at the right ones. */
 const SEEDED: Recipe[] = [...RECIPES.slice(0, 6), RECIPES[12], RECIPES[13], RECIPES[14], RECIPES[15]]
 export const AREAS = [...new Set(RECIPES.map((r) => r.area))]
 
 /** Sample records for a test run. Some pass every step, some stop at a condition, one fails, so the test shows what would really happen. */
-export type Sample = { label: string; name: string; party: string; amount: number; daysOverdue?: number; customerType?: string; phone?: string; email?: string; hour?: number; paymentMode?: string }
+export type Sample = { label: string; name: string; party: string; amount: number; daysOverdue?: number; customerType?: string; phone?: string; email?: string; hour?: number; paymentMode?: string; result?: string }
 const SAMPLES: Record<string, Sample[]> = {
   'Invoice Overdue': [
     { label: 'INV-0042 · Balaji Traders · 12 days late', name: 'INV-0042', party: 'Balaji Traders', amount: 48500, daysOverdue: 12, customerType: 'Distributor', phone: '+91 98201 44120', email: 'accounts@balajitraders.example' },
     { label: 'INV-0047 · Jai Foods · ₹9,800, 10 days late', name: 'INV-0047', party: 'Jai Foods', amount: 9800, daysOverdue: 10, customerType: 'Retailer', phone: '+91 98670 55102', email: 'jai@jaifoods.example' },
     { label: 'INV-0051 · Om Textiles · 4 days late', name: 'INV-0051', party: 'Om Textiles', amount: 126000, daysOverdue: 4, customerType: 'Retailer', phone: '+91 99300 21877', email: 'om@omtextiles.example' },
-    { label: 'INV-0038 · Sai Polymers · no phone on file', name: 'INV-0038', party: 'Sai Polymers', amount: 73250, daysOverdue: 21, customerType: 'Distributor', phone: '', email: 'billing@saipolymers.example' },
+    { label: 'INV-0038 · Sai Polymers · no phone on file', name: 'INV-0038', party: 'Sai Polymers', amount: 73250, daysOverdue: 21, customerType: 'Distributor', phone: '', email: 'billing@saipolymers.example' },    { label: 'INV-0029 · Shree Agro · ₹2,15,000, 41 days late', name: 'INV-0029', party: 'Shree Agro', amount: 215000, daysOverdue: 41, customerType: 'Distributor', phone: '+91 98500 42420', email: 'shree@shreeagro.example' },
   ],
   'PO Created': [
     { label: 'PO-0031 · Prime Packaging · ₹1,48,000', name: 'PO-0031', party: 'Prime Packaging', amount: 148000, phone: '+91 98111 20456', email: 'sales@primepack.example' },
@@ -181,6 +189,9 @@ const SAMPLES: Record<string, Sample[]> = {
   'Missed Call (Exotel)': [{ label: 'Missed call from +91 90040 88123', name: 'Missed call', party: 'Ganga Agro', amount: 0, phone: '+91 90040 88123', email: 'info@gangaagro.example' }],
   'Every Day at 9 AM': [{ label: 'Today’s run · 6 invoices due', name: '6 invoices', party: 'Sudarshan Karn', amount: 340000, phone: '+91 98765 00001', email: 'owner@demo.transformbiz.in' }],
   'Every Monday at 10 AM': [{ label: 'This Monday · 14 open deals', name: '14 open deals', party: 'Sales team', amount: 1860000, email: 'sales@demo.transformbiz.in' }],
+  'Every Hour': [{ label: '11 AM check · 3 new orders', name: '3 new orders', party: 'Dispatch team', amount: 18400, phone: '+91 98765 00002', email: 'dispatch@demo.transformbiz.in' }],
+  'Every Day at 6 PM': [{ label: 'Today’s close · ₹2,14,000 collected', name: 'Day close', party: 'Sudarshan Karn', amount: 214000, phone: '+91 98765 00001', email: 'owner@demo.transformbiz.in' }],
+  'On the 5th of Every Month': [{ label: 'December rent and EMI run', name: 'December dues', party: 'Accounts team', amount: 185000, email: 'accounts@demo.transformbiz.in' }],
   'Month End': [{ label: 'December close · 182 invoices', name: 'December 2026', party: 'Your CA', amount: 4120000, email: 'ca@demo.example' }],
   'Webhook Received': [{ label: 'Order #1042 posted by your website', name: 'Order #1042', party: 'Neha Kapoor', amount: 3450, phone: '+91 98765 43210', email: 'neha@demo.example' }],
   'Leave Requested': [{ label: 'Rohan Mehta · 2 days casual leave', name: 'Leave LR-118', party: 'Rohan Mehta', amount: 0, customerType: 'Staff', phone: '+91 98765 43211', email: 'rohan@demo.example' }],
@@ -191,9 +202,36 @@ const firstNum = (s: string) => +(s.replace(/,/g, '').match(/\d+(\.\d+)?/)?.[0] 
 export const appOn = (name: string) => getRows('integrations').find((i) => i.name === name)?.status === 'Connected'
 export const tallyOn = () => appOn('Tally Prime')
 /** Put the record's values into a message. */
-export const fill = (t: string, s: Sample, owner = 'Sudarshan') => t.replace(/\{party\}/g, s.party).replace(/\{name\}/g, s.name).replace(/\{amount\}/g, money(s.amount)).replace(/\{days\}/g, String(s.daysOverdue ?? 0)).replace(/\{owner\}/g, owner)
+export const fill = (t: string, s: Sample, owner = 'Sudarshan') => t.replace(/\{party\}/g, s.party).replace(/\{name\}/g, s.name).replace(/\{amount\}/g, money(s.amount)).replace(/\{days\}/g, String(s.daysOverdue ?? 0)).replace(/\{owner\}/g, owner).replace(/\{result\}/g, s.result ?? '{result}')
 
-export type Outcome = { state: 'ok' | 'stop' | 'fail' | 'skip' | 'branch'; text: string; fix?: string; branch?: Outcome[] }
+export type Outcome = { state: 'ok' | 'stop' | 'fail' | 'skip' | 'branch'; text: string; fix?: string; branch?: Outcome[]; result?: string }
+
+/** Arithmetic on numbers only (+ - * / and brackets), so a formula can never run code. Returns NaN when the text isn't a sum. */
+export function calc(expr: string): number {
+  const t = expr.replace(/[₹,\s]/g, '').replace(/×/g, '*').replace(/÷/g, '/')
+  if (!/^[\d.+\-*/()%]+$/.test(t)) return NaN
+  let i = 0
+  const num = (): number => {
+    if (t[i] === '(') { i++; const v = sum(); if (t[i] !== ')') throw 0; i++; return v }
+    if (t[i] === '-') { i++; return -num() }
+    const m = t.slice(i).match(/^\d+(\.\d+)?%?/); if (!m) throw 0; i += m[0].length
+    return m[0].endsWith('%') ? parseFloat(m[0]) / 100 : parseFloat(m[0])
+  }
+  const prod = (): number => { let v = num(); while (t[i] === '*' || t[i] === '/') { const o = t[i++]; const r = num(); v = o === '*' ? v * r : v / r } return v }
+  const sum = (): number => { let v = prod(); while (t[i] === '+' || t[i] === '-') { const o = t[i++]; const r = prod(); v = o === '+' ? v + r : v - r } return v }
+  try { const v = sum(); return i === t.length && isFinite(v) ? v : NaN } catch { return NaN }
+}
+const raw = (t: string, s: Sample) => t.replace(/\{amount\}/g, String(s.amount)).replace(/\{days\}/g, String(s.daysOverdue ?? 0))
+/** "Today + 7 days", "Due date + 30 days", "End of month": the date a later step can use. */
+export function dateFrom(detail: string, s: Sample, today = new Date()): Date {
+  const d = new Date(today)
+  if (/due/i.test(detail) && s.daysOverdue) d.setDate(d.getDate() - s.daysOverdue)
+  if (/end of (the )?month/i.test(detail)) return new Date(d.getFullYear(), d.getMonth() + 1, 0)
+  const m = detail.match(/([+-])\s*(\d+)\s*(day|week|month)/i)
+  if (m) { const n = +m[2] * (m[1] === '-' ? -1 : 1); if (/month/i.test(m[3])) d.setMonth(d.getMonth() + n); else d.setDate(d.getDate() + n * (/week/i.test(m[3]) ? 7 : 1)) }
+  return d
+}
+const fmtD = (d: Date) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 
 function condition(st: Step, s: Sample): { pass: boolean; val: string; wait?: boolean } {
   const n = firstNum(st.detail)
@@ -211,6 +249,14 @@ function act(st: Step, s: Sample): Outcome {
   const msg = /^template:/i.test(st.detail) ? `Hello ${s.party}, ${s.name} for ${money(s.amount)}${s.daysOverdue ? ` is ${s.daysOverdue} days overdue` : ''}. You can pay by UPI or bank transfer, or reply here to talk to us.` : fill(st.detail, s)
   if (st.type === 'delay') return { state: 'ok', text: /until/i.test(st.label) ? `Waits until ${st.detail}. Skipped in a test so you see the rest now.` : `Waits ${st.detail}. Skipped in a test so you see the rest now.` }
   if (st.type === 'approval') return { state: 'ok', text: `${st.detail} is asked to approve ${s.name}${s.amount ? ` (${money(s.amount)})` : ''}. Later steps wait for a yes; a no ends the run.` }
+  if (st.label === 'Calculate value') {
+    const v = calc(raw(st.detail, s))
+    if (isNaN(v)) return { state: 'fail', text: `Can’t work out “${st.detail}”.`, fix: 'Use numbers, {amount} or {days} with + − × ÷ and brackets, e.g. {amount} * 1.18 or {amount} * 2%.' }
+    const r = money(Math.round(v * 100) / 100)
+    return { state: 'ok', text: `${fill(st.detail, s)} = ${r}. Later steps can use it as {result}.`, result: r }
+  }
+  if (st.label === 'Format date') { const r = fmtD(dateFrom(st.detail, s)); return { state: 'ok', text: `${st.detail} = ${r}. Later steps can use it as {result}.`, result: r } }
+  if (st.label === 'Look up customer in CRM') return s.party ? { state: 'ok', text: `Found ${s.party} in the CRM${s.phone ? `: ${s.phone}` : ', no phone on file'}${s.email ? `, ${s.email}` : ''}. Later steps can use the details.`, result: s.party } : { state: 'fail', text: 'No customer name on this record to look up.', fix: 'Start from a trigger that carries a customer.' }
   const app = appOfAction(st.label)
   if (app && !appOn(app)) return { state: 'fail', text: `${app} is not connected.`, fix: `Connect ${app} on the Apps page, then test again.` }
   const d = fill(st.detail, s), L = st.label
@@ -248,7 +294,7 @@ export function simulate(steps: Step[], s: Sample): Outcome[] {
         halted = 'Not reached: this record took the “if no” path.'
         if (br.some((b) => b.state === 'fail')) o.state = 'fail'
       } else o = { state: 'stop', text: `No: ${c.val}. The automation stops here and does nothing more, which is right for this record.` }
-    } else o = act(st, s)
+    } else { o = act(st, s); if (o.result) s = { ...s, result: o.result } }
     if (o.state === 'stop' || o.state === 'fail') halted = halted ?? 'Not reached'
     out.push(o)
   }
@@ -266,6 +312,7 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     : /(replies|reply|answers) on whatsapp|whatsapp (reply|replies)/.test(t) ? 'WhatsApp Reply Received' : /delivered|delivery/.test(t) ? 'Shipment Delivered (Shiprocket)' : /cashfree/.test(t) ? 'Payment Received (Cashfree)'
     : /overdue|unpaid|due invoice/.test(t) ? 'Invoice Overdue' : /razorpay|payment (is )?received|pays|paid/.test(t) ? 'Payment Received (Razorpay)'
     : /lead|enquir/.test(t) ? 'New Lead Created' : /stock|reorder/.test(t) ? 'Stock Below Reorder' : /leave/.test(t) ? 'Leave Requested' : /\bpo\b|purchase order/.test(t) ? 'PO Created'
+    : /every hour|hourly/.test(t) ? 'Every Hour' : /evening|6 ?pm|end of (the )?day/.test(t) ? 'Every Day at 6 PM' : /5th|fifth/.test(t) ? 'On the 5th of Every Month'
     : /every day|daily|each morning/.test(t) ? 'Every Day at 9 AM' : /monday|weekly|every week/.test(t) ? 'Every Monday at 10 AM' : /month end|end of (the )?month/.test(t) ? 'Month End'
     : /form/.test(t) ? 'Form Submitted' : /webhook|website order|api/.test(t) ? 'Webhook Received' : /approval/.test(t) ? 'Approval Pending' : undefined
   const parts = t.split(/,|\bthen\b|\band\b|\.|;|\bafter that\b/).map((p) => p.trim()).filter(Boolean)
@@ -281,11 +328,14 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     if (/business hours|office hours|working hours/.test(p)) push('condition', 'Only during business hours', '9 AM to 8 PM')
     if (/wait|after \d|later/.test(p) && num) push('delay', 'Wait', `${num[1]} ${/hour/.test(p) ? 'hours' : 'days'}`)
     if (/\bcod\b|cash on delivery/.test(p)) push('condition', 'If payment mode is', 'COD')
+    if (/\bgst\b|tax|calculate|percent|%|discount|interest/.test(p) && !/gstr|file/.test(p)) push('action', 'Calculate value', /discount/.test(p) ? '{amount} * 90%' : /interest/.test(p) ? '{amount} * 18% * {days} / 365' : '{amount} * 1.18')
+    else if (/look ?up|find (the )?customer/.test(p)) push('action', 'Look up customer in CRM', 'Find {party}')
+    else if (/due date|date|deadline/.test(p) && num) push('action', 'Format date', `Today + ${num[1]} days`)
     if (/approv/.test(p)) push('approval', 'Request approval', /director|owner|l2/.test(p) ? 'L2 Director' : 'L1 Manager')
     else if (/whatsapp/.test(p) && /pdf|document|invoice copy|the bill|the invoice/.test(p)) push('action', 'Send WhatsApp document', 'Invoice PDF for {name} to {party}')
     else if (/tally/.test(p) && /push|sync|post|send|into|to tally/.test(p)) push('action', /sales|bill/.test(p) ? 'Create sales voucher in Tally' : 'Push to Tally', /sales|bill/.test(p) ? 'Sales voucher for {name}' : 'Receipt voucher')
     else if (/zoho/.test(p) && /contact|customer/.test(p)) push('action', 'Create contact in Zoho Books', 'Customer {party}')
-    else if (/zoho/.test(p) && /invoice|bill/.test(p)) push('action', 'Create invoice in Zoho Books', 'Invoice for {party}, {amount}')
+    else if (/zoho/.test(p) && /invoice|bill/.test(p) && !/created|is made|raised/.test(p)) push('action', 'Create invoice in Zoho Books', 'Invoice for {party}, {amount}')
     else if (/zoho/.test(p) && /pay/.test(p)) push('action', 'Record payment in Zoho Books', '{amount} against {name}')
     else if (/fulfil/.test(p)) push('action', 'Mark Shopify order fulfilled', 'With the tracking number')
     else if (/\btag\b/.test(p)) push('action', 'Add tag to Shopify order', 'Tag: COD confirmed')
@@ -296,7 +346,7 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     else if (/slack/.test(p)) push('action', 'Post to Slack', 'Channel: #sales')
     else if (/call (them |it )?back|\bring\b/.test(p)) push('action', 'Call customer (Exotel)', 'Connect {party} to the sales desk')
     else if (/summary|report to me|tell me/.test(p)) push('action', 'Send me a summary', 'WhatsApp to the owner')
-    else if (/whatsapp|message|sms/.test(p)) push('action', 'Send WhatsApp message', /Shopify/.test(trigger ?? '') ? 'Hi {party}, please reply 1 to confirm your order {name} for {amount}.' : /Lead/.test(trigger ?? '') ? 'Namaste {party}, thanks for your enquiry. Our team will call you today.' : /Payment/.test(trigger ?? '') ? 'Thank you {party}, we have received {amount} against {name}.' : PRESET.action[0].detail)
+    else if (/whatsapp|message|sms/.test(p)) push('action', 'Send WhatsApp message', /Shopify/.test(trigger ?? '') ? 'Hi {party}, please reply 1 to confirm your order {name} for {amount}.' : /Lead/.test(trigger ?? '') ? 'Namaste {party}, thanks for your enquiry. Our team will call you today.' : /Payment/.test(trigger ?? '') ? 'Thank you {party}, we have received {amount} against {name}.' : trigger === 'Invoice Overdue' ? `Hello {party}, {name} for {amount} is {days} days overdue.${steps.some((x) => x.label === 'Calculate value') ? ' Interest of {result} now applies as per our terms.' : ''} You can pay by UPI or bank transfer.` : PRESET.action[0].detail)
     else if (/e-?mail|mail/.test(p)) push('action', 'Send email', /\bca\b|accountant/.test(p) ? 'To: CA' : /supplier|vendor/.test(p) ? 'To: supplier' : 'To: {party}')
     else if (/task|assign|\bcall\b/.test(p) && !/missed call/.test(p)) push('action', 'Create task', /purchase/.test(p) ? 'Assign to Purchase Manager' : 'Assign to Sales Manager')
     else if (/sheet|excel/.test(p)) push('action', /update|strike|remove|cancel/.test(p) ? 'Update row in Google Sheet' : 'Add row to Google Sheet', /update|strike|remove|cancel/.test(p) ? 'Sheet: Orders, find {name}' : 'Sheet: Daily log')
@@ -346,6 +396,7 @@ export function traceRun(run: Record<string, any>, wf: Record<string, any> | und
     if (st.type === 'condition') { const c = condition(st, sample); return { step: st, state: 'ok', text: `Checked: ${c.val}. Carried on.`, ms: 40 } }
     if (st.type === 'delay') return { step: st, state: 'ok', text: `Waited ${st.detail}.`, ms: 0 }
     const o = act(st, { ...sample, phone: sample.phone || '+91 98000 00000' })
+    if (o.result) sample = { ...sample, result: o.result }
     const done = o.state === 'ok' ? o.text.replace(/^WhatsApp to/, 'WhatsApp sent to').replace(/^Email to/, 'Email sent to').replace(/is asked to approve/, 'approved') : `${st.label}: done.`
     return { step: st, state: 'ok', text: done, ms, sent: st.type === 'action' ? JSON.stringify({ record: sample.name, party: sample.party, amount: sample.amount }) : undefined, got: st.type === 'action' ? (/whatsapp|summary/i.test(st.label) ? '{"messages":[{"id":"wamid.HBgM…","message_status":"accepted"}]}' : '{"status":"ok"}') : undefined }
   })
@@ -381,4 +432,27 @@ export function seedWorkflows(r: { int(a: number, b: number): number; day(o: num
       autoRetry: i !== 5, notifyOnFail: i === 0 ? 'WhatsApp me' : 'Bell only',
     }
   })
+}
+
+/** A workflow as a file the owner can keep, send to another branch or load back. Carries steps and settings, never run history. */
+export const EXPORT_FORMAT = 'transformbiz-workflow'
+export function exportWorkflow(w: Record<string, any>): string {
+  return JSON.stringify({ format: EXPORT_FORMAT, version: 1, name: w.name, trigger: w.trigger, autoRetry: !!w.autoRetry, notifyOnFail: w.notifyOnFail ?? 'Bell only', steps: parseSteps(w.stepsJson) }, null, 2)
+}
+const TYPES: StepType[] = ['condition', 'action', 'delay', 'approval']
+const validStep = (x: any): boolean => !!x && TYPES.includes(x.type) && typeof x.label === 'string' && typeof x.detail === 'string' && (!x.otherwise || (Array.isArray(x.otherwise) && x.otherwise.every(validStep)))
+const clean = (x: any): Step => ({ id: newStepId(), type: x.type, label: String(x.label).slice(0, 80), detail: String(x.detail).slice(0, 600), ...(x.otherwise?.length ? { otherwise: x.otherwise.map(clean) } : {}) })
+/** Read a workflow file. Returns what to save, or why it can't be loaded. Unknown starts and steps are kept but named, so nothing is lost silently. */
+export function importWorkflow(text: string): { ok: true; name: string; trigger: string; autoRetry: boolean; notifyOnFail: string; steps: Step[]; notes: string[] } | { ok: false; why: string } {
+  let d: any
+  try { d = JSON.parse(text) } catch { return { ok: false, why: 'That file isn’t a workflow file: it couldn’t be read as JSON.' } }
+  if (d?.format !== EXPORT_FORMAT || !Array.isArray(d.steps)) return { ok: false, why: 'That file wasn’t made with “Download as file” here, so it can’t be loaded.' }
+  if (d.steps.length > 60 || !d.steps.every(validStep)) return { ok: false, why: 'Some steps in the file are damaged, so nothing was loaded.' }
+  const steps = d.steps.map(clean), notes: string[] = []
+  const known = new Set(PRESET.action.map((a) => a.label).concat(PRESET.condition.map((c) => c.label), 'Wait', 'Wait until', 'Request approval'))
+  const odd = [...new Set(flat(steps).filter((x) => !known.has(x.label)).map((x) => x.label))]
+  if (odd.length) notes.push(`Steps this version doesn’t know yet: ${odd.slice(0, 3).join(', ')}. Check them before switching on.`)
+  const trigger = TRIGGERS.includes(d.trigger) ? d.trigger : 'New Lead Created'
+  if (trigger !== d.trigger) notes.push(`The start “${String(d.trigger).slice(0, 60)}” isn’t available here, so it starts on “New Lead Created” until you pick one.`)
+  return { ok: true, name: String(d.name || 'Imported workflow').slice(0, 80), trigger, autoRetry: d.autoRetry !== false, notifyOnFail: ['Bell only', 'WhatsApp me', 'Email me'].includes(d.notifyOnFail) ? d.notifyOnFail : 'Bell only', steps, notes }
 }
