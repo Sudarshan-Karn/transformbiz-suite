@@ -95,12 +95,12 @@ function App() {
               {mods.map((x, k) => (
                 <li key={x.id} className="border-b border-line2">
                   <button onClick={() => setI(k)} aria-pressed={k === i} className="group flex w-full items-start gap-4 py-4 text-left">
-                    <span className="mono mt-1 w-6 text-[12px]" style={{ color: k === i ? x.accent : '#a29b8a' }}>{String(k + 1).padStart(2, '0')}</span>
+                    <span className="mono mt-1 w-6 text-[12px]" style={{ color: k === i ? x.accent : '#98a2b3' }}>{String(k + 1).padStart(2, '0')}</span>
                     <span className="min-w-0 flex-1">
                       <span className={`display block text-[20px] leading-snug transition ${k === i ? '' : 'text-mute group-hover:text-ink'}`}>“{x.quote}”</span>
                       {k === i && <span className="kicker mt-2 block" style={{ color: x.accent }}>{x.name}</span>}
                     </span>
-                    <i className="mt-2 h-2 w-2 shrink-0 rounded-full transition" style={{ background: k === i ? x.accent : 'transparent', boxShadow: k === i ? 'none' : 'inset 0 0 0 1px #cfc7b2' }} />
+                    <i className="mt-2 h-2 w-2 shrink-0 rounded-full transition" style={{ background: k === i ? x.accent : 'transparent', boxShadow: k === i ? 'none' : 'inset 0 0 0 1px #cbd2dd' }} />
                   </button>
                 </li>
               ))}

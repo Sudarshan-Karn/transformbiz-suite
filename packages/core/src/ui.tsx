@@ -28,7 +28,7 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, wide 
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-[#1a1812]/45" onClick={onClose} />
+      <div className="absolute inset-0 bg-[#0f1a33]/50" onClick={onClose} />
       <div className={cn('slide-in relative flex h-full w-full flex-col border-l border-line2 bg-surface shadow-[-24px_0_60px_-30px_rgba(26,24,18,.45)]', wide ? 'max-w-2xl' : 'max-w-lg')}>
         <div className="flex items-start justify-between gap-4 border-b border-line px-7 pb-4 pt-6">
           <div className="min-w-0">{subtitle && <p className="kicker mb-1.5">{subtitle}</p>}<h3 className="display text-[26px] font-semibold leading-tight">{title}</h3></div>
@@ -45,7 +45,7 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
   if (!open) return null
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-[#1a1812]/45" onClick={onClose} />
+      <div className="absolute inset-0 bg-[#0f1a33]/50" onClick={onClose} />
       <div className="fade-in relative w-full max-w-md rounded-lg border border-line2 bg-surface p-6 shadow-2xl">
         <h3 className="display text-xl font-semibold">{title}</h3>
         <div className="mt-2 text-sm leading-relaxed text-mute">{children}</div>

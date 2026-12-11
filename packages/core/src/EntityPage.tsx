@@ -221,7 +221,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
     setAsk(null); flash(a.toast ?? `${labelOf(a, r)} ✓`); setDrawer(null)
   }
   const ACT: Record<string, string> = { green: 'border-emerald-700/40 text-emerald-800 hover:bg-emerald-700 hover:text-white', red: 'border-red-700/40 text-red-800 hover:bg-red-700 hover:text-white', blue: 'border-blue-700/40 text-blue-800 hover:bg-blue-700 hover:text-white', slate: 'border-line2 text-ink hover:bg-ink hover:text-paper' }
-  const ActBtn = ({ a, r, small }: { a: QuickAction; r: Row; small?: boolean }) => { const I = a.icon ? iconOf(a.icon) : null; return <button data-action onClick={(ev) => { ev.stopPropagation(); runAction(a, r) }} className={cn('inline-flex items-center gap-1.5 rounded-md border bg-surface font-medium transition', small ? 'px-2.5 py-1 text-[12px]' : 'px-3.5 py-1.5 text-[13.5px]', ACT[a.tone ?? 'slate'])}>{I && <I size={small ? 12 : 14} strokeWidth={2} />}{labelOf(a, r)}</button> }
+  const ActBtn = ({ a, r, small, compact }: { a: QuickAction; r: Row; small?: boolean; compact?: boolean }) => { const I = a.icon ? iconOf(a.icon) : null; const lab = labelOf(a, r); const iconOnly = compact && I; return <button data-action title={iconOnly ? String(lab) : undefined} aria-label={iconOnly ? String(lab) : undefined} onClick={(ev) => { ev.stopPropagation(); runAction(a, r) }} className={cn('inline-flex items-center gap-1.5 rounded-md border bg-surface font-medium transition', small ? 'px-2.5 py-1 text-[12px]' : 'px-3.5 py-1.5 text-[13.5px]', ACT[a.tone ?? 'slate'])}>{I && <I size={small ? 12 : 14} strokeWidth={2} />}{iconOnly ? <span className="hidden 2xl:inline">{lab}</span> : lab}</button> }
 
   const toggleSort = (k: string) => setSort((s) => (s?.key === k ? (s.dir === 'asc' ? { key: k, dir: 'desc' } : null) : { key: k, dir: 'asc' }))
   const kb = e.kanban ? e.fields.find((f) => f.key === e.kanban)! : null
@@ -326,15 +326,15 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
                       <span className="inline-flex items-center gap-1">{f.label}{sort?.key === f.key && (sort.dir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}</span>
                     </th>
                   ))}
-                  <th className="sticky right-0 z-10 text-right shadow-[-8px_0_8px_-8px_rgba(26,24,18,.18)]">Actions</th>
+                  <th className="sticky right-0 z-10 text-right shadow-[-8px_0_8px_-8px_rgba(16,24,40,.14)]">Actions</th>
                 </tr></thead>
                 <tbody>
                   {pageRows.map((r) => (
                     <tr key={r.id} className="cursor-pointer" onClick={() => openRow(r)}>
                       {tableFields.map((f, i) => <td key={f.key} className={cn(isNum(f) && 'num', i === 0 && 'font-medium')}><Cell f={f} r={r} /></td>)}
-                      <td className="sticky right-0 bg-surface text-right shadow-[-8px_0_8px_-8px_rgba(26,24,18,.18)]" onClick={(ev) => ev.stopPropagation()}>
+                      <td className="sticky right-0 bg-surface text-right shadow-[-8px_0_8px_-8px_rgba(16,24,40,.14)]" onClick={(ev) => ev.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
-                          {actionsFor(r).slice(0, 2).map((a, i) => <ActBtn key={i} a={a} r={r} small />)}
+                          {actionsFor(r).slice(0, 2).map((a, i) => <ActBtn key={i} a={a} r={r} small compact />)}
                           {canEdit && <button title="Edit" aria-label="Edit" onClick={() => openRow(r, 'edit')} className="rounded p-1.5 text-faint hover:bg-paper hover:text-ink"><Pencil size={15} /></button>}
                           {canDelete && <button title="Delete" aria-label="Delete" onClick={() => setDel(r)} className="rounded p-1.5 text-faint hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button>}
                         </div>

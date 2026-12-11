@@ -69,9 +69,9 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
     return out
   }, [q, mods, user])
 
-  const accent = active?.accent ?? (suite ? '#1a1812' : mods[0].accent)
+  const accent = active?.accent ?? (suite ? '#4338ca' : mods[0].accent)
   const sidebar = (
-    <div className="flex h-full flex-col border-r border-line2 bg-paper2">
+    <div className="side flex h-full flex-col border-r">
       <div className="px-5 pb-5 pt-6"><Logo sub={suite ? '360° CRM' : mods[0].name} /></div>
       <nav className="flex-1 space-y-5 overflow-y-auto pb-4">
         {suite && <NavItem to="/" end icon="dashboard" label="Command centre" />}
@@ -104,7 +104,7 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
           <NavItem to="/settings" icon="settings" label="Settings" />
         </div>
       </nav>
-      <a href={`${BRAND_URL}/contact-us/`} target="_blank" rel="noreferrer" className="m-3 block border border-line2 bg-surface p-4 transition hover:border-ink">
+      <a href={`${BRAND_URL}/contact-us/`} target="_blank" rel="noreferrer" className="m-3 block rounded-xl border border-line2 bg-surface p-4 transition hover:border-ink">
         <p className="display text-[16px] font-semibold leading-tight">Want this in your business?</p>
         <p className="mt-1 text-[12px] text-mute">We configure it around how you already work.</p>
         <span className="mt-2.5 inline-flex items-center gap-1 text-[12.5px] font-semibold">Book a free consult <ArrowUpRight size={14} /></span>
@@ -117,7 +117,7 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
       <aside className="hidden w-[252px] shrink-0 lg:block">{sidebar}</aside>
       {open && <div className="fixed inset-0 z-40 lg:hidden"><div className="absolute inset-0 bg-ink/50" onClick={() => setOpen(false)} /><div className="absolute inset-y-0 left-0 w-[270px]">{sidebar}</div></div>}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="z-30 flex items-center gap-3 border-b border-line2 bg-paper px-4 py-2.5 sm:px-8">
+        <header className="z-30 flex items-center gap-3 border-b border-line bg-surface px-4 py-2.5 sm:px-8">
           <button aria-label="Open menu" className="rounded-md p-2 hover:bg-paper2 lg:hidden" onClick={() => setOpen(true)}><Menu size={20} /></button>
           <div className="relative max-w-sm flex-1">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />

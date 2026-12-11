@@ -3,7 +3,7 @@ import { cn } from './util'
 import { TONE_DOT_HEX } from './ui'
 import type { Tone } from './types'
 
-export const C = { good: '#16803c', warn: '#c2750c', bad: '#c42b2b', info: '#2563eb', mute: '#b8b09c', ink: '#1a1812', accent: 'var(--accent)' }
+export const C = { good: '#16803c', warn: '#c2750c', bad: '#c42b2b', info: '#2563eb', mute: '#c3cad6', ink: '#101828', accent: 'var(--accent)' }
 
 /** A titled block separated by hairlines — the building unit of every home screen. */
 export function Panel({ title, kicker, action, children, className, pad = true }: { title?: string; kicker?: string; action?: ReactNode; children: ReactNode; className?: string; pad?: boolean }) {

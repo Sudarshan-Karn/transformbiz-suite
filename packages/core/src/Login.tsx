@@ -10,14 +10,14 @@ export const BRAND_URL = 'https://www.transformbiz.co.in'
 export function Logo({ sub }: { sub?: string }) {
   return (
     <div className="leading-none">
-      <p className="display text-[22px] font-semibold tracking-tight">Transform<span className="italic text-accent">Biz</span></p>
+      <p className="wordmark text-[22px] font-semibold tracking-tight">Transform<span className="italic text-accent">Biz</span></p>
       {sub && <p className="kicker mt-1.5 !text-[10px]">{sub}</p>}
     </div>
   )
 }
 
 export function themeStyle(accent: string) {
-  return { ['--accent' as any]: accent, ['--accent-ink' as any]: `color-mix(in srgb, ${accent} 80%, #000)`, ['--accent-soft' as any]: `color-mix(in srgb, ${accent} 11%, #f4f1e8)` }
+  return { ['--accent' as any]: accent, ['--accent-ink' as any]: `color-mix(in srgb, ${accent} 80%, #000)`, ['--accent-soft' as any]: `color-mix(in srgb, ${accent} 11%, #f4f6fa)` }
 }
 
 const CAN: Record<Role, string> = {

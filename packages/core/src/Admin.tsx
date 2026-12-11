@@ -80,7 +80,7 @@ export function ActivityPage() {
       <div className="card divide-y divide-line">
         {rows.map((a) => (
           <div key={a.id} className="flex items-center gap-4 px-5 py-3">
-            <i className="h-2 w-2 shrink-0 rounded-full" style={{ background: COL[a.action] ?? '#a29b8a' }} />
+            <i className="h-2 w-2 shrink-0 rounded-full" style={{ background: COL[a.action] ?? '#98a2b3' }} />
             <Avatar name={a.user} size={26} />
             <p className="min-w-0 flex-1 text-[13.5px] text-mute"><b className="font-medium text-ink">{a.user}</b> {a.action} {a.entity?.toLowerCase()} <b className="font-medium text-ink">{a.label}</b></p>
             <span className="mono shrink-0 text-[12px] text-faint">{fmtTime(a.at)}</span>

@@ -288,7 +288,7 @@ export function PaymentsHome() {
                 </div>
               ))}
             </div>
-            <p className="mt-3 flex gap-4 text-[12px] text-mute"><span className="flex items-center gap-1.5"><Dot color="#cfc7b2" />Billed</span><span className="flex items-center gap-1.5"><Dot color="var(--accent)" />Collected</span></p>
+            <p className="mt-3 flex gap-4 text-[12px] text-mute"><span className="flex items-center gap-1.5"><Dot color="#cbd2dd" />Billed</span><span className="flex items-center gap-1.5"><Dot color="var(--accent)" />Collected</span></p>
           </Panel>
         </Stack>
         <Panel title="Bank feed" kicker={`${review.length} to review`} action={more('/m/payments/e/bankTxns', 'Reconcile →')} pad={false}>
@@ -358,7 +358,7 @@ export function InventoryHome() {
             <ul className="px-5">
               {by(mv, (m) => -new Date(m.date)).slice(0, 6).map((m, i, a) => (
                 <Row key={m.id} last={i === a.length - 1}>
-                  <i className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px]" style={{ background: m.type === 'Inbound' ? '#dcefe0' : m.type === 'Outbound' ? '#f6dfd6' : '#e8e4d6' }}>{m.type === 'Inbound' ? '↓' : m.type === 'Outbound' ? '↑' : '⇄'}</i>
+                  <i className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px]" style={{ background: m.type === 'Inbound' ? '#dcf3e4' : m.type === 'Outbound' ? '#fbe3dc' : '#e6e9f0' }}>{m.type === 'Inbound' ? '↓' : m.type === 'Outbound' ? '↑' : '⇄'}</i>
                   <p className="min-w-0 flex-1 truncate text-[13px]">{refLabel('products', m.product)}</p><span className="mono text-[12.5px]">{m.qty}</span>
                 </Row>
               ))}
@@ -424,7 +424,7 @@ export function PayrollHome() {
   const filings = by(st.filter((s) => s.status !== 'Filed'), (s) => +new Date(s.dueDate))
   const next = filings[0]
   const dates = [...new Set(at.map((a) => a.date))].sort().slice(-14)
-  const colorOf = (s?: string) => s === 'Present' ? '#5f9a6c' : s === 'WFH' ? '#7aa5a0' : s === 'Half Day' ? '#d1a24a' : s === 'Leave' ? '#7a8fbf' : s === 'Absent' ? '#c0564a' : '#e2dccb'
+  const colorOf = (s?: string) => s === 'Present' ? '#5f9a6c' : s === 'WFH' ? '#7aa5a0' : s === 'Half Day' ? '#d1a24a' : s === 'Leave' ? '#7a8fbf' : s === 'Absent' ? '#c0564a' : '#e6e9f0'
   return (
     <Page title="Payroll run" kicker="HR Payroll Management" toast={toast}>
       <Brief kicker={latestPeriod ?? 'This month'}>
