@@ -20,6 +20,8 @@ export function WorkflowHome() {
   const failed = recent.filter((r) => r.status === 'Failed')
   const connected = ig.filter((g) => g.status === 'Connected').length
   const alerts = workflowAlerts()
+  const spark = Array.from({ length: 14 }, (_, i) => rn.filter((r) => daysBetween(r.startedAt, t) === 13 - i).length)
+  const offApps = ig.filter((g) => g.status !== 'Connected')
 
   const retry = (r: R) => { const res = retryRun(r, (k, row) => put(k, row, 'retried')); say(res.why) }
   const toggle = (w: R) => { put('workflows', { ...w, status: w.status === 'Active' ? 'Paused' : 'Active' }, w.status === 'Active' ? 'paused' : 'switched on'); say(`${w.name} ${w.status === 'Active' ? 'paused' : 'is live'}`) }
@@ -27,7 +29,7 @@ export function WorkflowHome() {
 
   const events: TimelineItem[] = recent.filter((r) => daysBetween(r.startedAt, t) <= 21).map((r) => ({
     id: r.id, at: r.startedAt, title: `${refLabel('workflows', r.workflow)}${r.status === 'Failed' ? ' failed' : r.status === 'Resolved' ? ' failed, then fixed' : ''}`,
-    detail: String(r.detail), tone: r.status === 'Failed' ? 'red' : r.status === 'Resolved' ? 'amber' : 'green', to: r.status === 'Failed' ? '/m/workflow#failures' : undefined,
+    detail: String(r.detail), tone: r.status === 'Failed' ? 'red' : r.status === 'Resolved' ? 'amber' : 'green', to: `/m/workflow/p/history?run=${r.id}`,
   }))
 
   return (
@@ -42,17 +44,17 @@ export function WorkflowHome() {
         hero={{ label: 'Staff time given back', value: <>₹{(hours * RATE).toLocaleString('en-IN')}<span className="text-[16px] font-medium text-mute"> /month</span></>, tone: 'good', sub: <>{hours} hours a month at ₹{RATE} an hour of staff time</> }}
         metrics={[
           { label: 'Live automations', value: active.length, sub: `${wf.length - active.length} paused or draft`, icon: 'workflow', to: '/m/workflow#automations' },
-          { label: 'Runs, last 30 days', value: last30.length, sub: `${Math.round((ok30 / (last30.length || 1)) * 100)}% went through`, icon: 'zap', to: '/m/workflow/e/runs' },
+          { label: 'Runs, last 30 days', value: last30.length, sub: `${Math.round((ok30 / (last30.length || 1)) * 100)}% went through`, icon: 'zap', spark, to: '/m/workflow/p/history' },
           { label: 'Need a look', value: failed.length, sub: failed.length ? 'failed runs to fix' : 'no failed runs', tone: failed.length ? 'red' : undefined, icon: 'alert', to: '/m/workflow#failures' },
-          { label: 'Connected apps', value: `${connected}/${ig.length}`, sub: ig.filter((g) => g.status !== 'Connected').map((g) => g.name).slice(0, 2).join(', ') + (connected < ig.length ? ' off' : ''), icon: 'plug', to: '/m/workflow/e/integrations' },
+          { label: 'Connected apps', value: `${connected}/${ig.length}`, sub: offApps.length ? `${offApps.slice(0, 2).map((g) => g.name).join(', ')}${offApps.length > 2 ? ` +${offApps.length - 2}` : ''} off` : 'all connected', icon: 'plug', to: '/m/workflow/e/integrations' },
         ]} />
 
       <WorkArea aside={<Rail alerts={alerts} timeline={events} title="Run timeline">
         <Panel title="Connected apps" kicker="Integrations" action={more('/m/workflow/e/integrations', 'Manage →')}>
-          <div className="flex flex-wrap gap-2">{ig.map((g) => <span key={g.id} className="flex items-center gap-2 rounded-md border border-line2 bg-surface px-2.5 py-1 text-[12.5px]"><Dot color={g.status === 'Connected' ? C.good : C.mute} />{g.name}</span>)}</div>
+          <div className="flex flex-wrap gap-2">{ig.filter((g) => g.status === 'Connected').map((g) => <span key={g.id} className="flex items-center gap-2 rounded-md border border-line2 bg-surface px-2.5 py-1 text-[12.5px]"><Dot color={C.good} />{g.name}</span>)}{offApps.length > 0 && <span className="flex items-center gap-2 rounded-md border border-dashed border-line2 px-2.5 py-1 text-[12.5px] text-mute"><Dot color={C.mute} />{offApps.length} more ready to connect</span>}</div>
         </Panel>
       </Rail>}>
-        <div id="failures" className="scroll-mt-6"><Panel title="Failed runs to fix" kicker="Why it failed and what fixes it" action={more('/m/workflow/e/runs', 'Run history →')} pad={false}>
+        <div id="failures" className="scroll-mt-6"><Panel title="Failed runs to fix" kicker="Why it failed and what fixes it" action={more('/m/workflow/p/history', 'Run log →')} pad={false}>
           {failed.length === 0 ? <Nothing>Every recent run went through.</Nothing> : (
             <ul className="px-5">
               {failed.slice(0, 5).map((r, i, a) => (
@@ -60,9 +62,9 @@ export function WorkflowHome() {
                   <Dot color={C.bad} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13.5px] font-medium">{refLabel('workflows', r.workflow)} <span className="font-normal text-faint">· {r.code}</span></p>
-                    <p className="text-[12px] leading-snug text-mute">{r.detail}. {FAILURES[r.detail]?.fix}</p>
+                    <p className="text-[12px] leading-snug text-mute">{r.detail}. {FAILURES[r.detail]?.fix}{r.workflow && wf.find((w) => w.id === r.workflow)?.autoRetry && FAILURES[r.detail]?.retry === 'ok' ? ' Already tried 3 times automatically.' : ''}</p>
                   </div>
-                  {can('runs', 'create') && <Mini onClick={() => retry(r)}>Retry</Mini>}
+                  <Mini onClick={() => nav(`/m/workflow/p/history?run=${r.id}`)}>Steps</Mini>{can('runs', 'create') && <Mini onClick={() => retry(r)}>Retry</Mini>}
                 </Li>
               ))}
             </ul>
