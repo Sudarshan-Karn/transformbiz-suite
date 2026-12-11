@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useRows, PageHeader, Button, Link, money, fmtDate, todayISO, download, waLink, mailLink, SELLER, C } from '@tb/core'
+import { useRows, PageHeader, Button, Link, Modal, money, fmtDate, todayISO, download, waLink, mailLink, SELLER, C, getEntity, save, useAuth, permsFor } from '@tb/core'
+import { MODES } from './common'
+import { allocate, saveSplit } from './payments'
 import { statementText } from './collect'
 
 type R = Record<string, any>
@@ -48,6 +50,18 @@ export function CustomerLedger() {
   const debits = rows.reduce((a, e) => a + e.debit, 0), credit = rows.reduce((a, e) => a + e.credit, 0), closing = opening + debits - credit
   const overdue = invoices.filter((i) => i.customer === sel && i.status === 'Overdue').reduce((a, i) => a + (+i.balance || 0), 0)
   const [msg, setMsg] = useState('')
+  // One payment covering several invoices: split it, the invoice due first taking money first.
+  const { user } = useAuth()
+  const canPay = !!user && !!getEntity('payments') && permsFor(getEntity('payments')!, user.role).includes('create')
+  const [pay, setPay] = useState<{ amount: string; date: string; mode: string; reference: string } | null>(null)
+  const split = pay && sel ? allocate(sel, +pay.amount || 0) : null
+  const payErr = !pay ? null : !(+pay.amount > 0) ? 'Enter the amount received.' : !pay.date ? 'Pick the date it was received.' : pay.mode !== 'Cash' && !pay.reference.trim() ? 'Add the UTR, cheque number or UPI reference.' : null
+  const recordPay = () => {
+    if (!pay || !sel || payErr || !user) return
+    const r = saveSplit(sel, { amount: +pay.amount, date: pay.date, mode: pay.mode, reference: pay.reference.trim() }, (k, row) => { const e = getEntity(k); if (e) save(e, row, user.name) })
+    setPay(null)
+    flash(`Recorded against ${r.parts.length} ${r.parts.length === 1 ? 'invoice' : 'invoices'}${r.extra ? `, ${money(r.extra)} kept as an advance` : ''}`)
+  }
   const flash = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2400) }
 
   const csv = () => {
@@ -66,12 +80,30 @@ export function CustomerLedger() {
   return (
     <div className="fade-in">
       <PageHeader kicker="Customer Payment Manager" title="Customer ledger"
-        subtitle="Every invoice, receipt, TDS deduction and credit note for one customer, with the balance after each. Print it, download it for your CA, or send the open items on WhatsApp."
+        subtitle="Every invoice, receipt, TDS deduction, credit and debit note and advance for one customer, with the balance after each. Record one payment that covers several invoices, print it, download it for your CA, or send the open items on WhatsApp."
         actions={<>
           <Button onClick={() => window.print()}>Print</Button>
           <Button onClick={csv}>Download CSV</Button>
+          {canPay && sel && <Button onClick={() => setPay({ amount: String(Math.max(0, Math.round(invoices.filter((i) => i.customer === sel).reduce((a, i) => a + (+i.balance || 0), 0)))), date: today, mode: 'NEFT', reference: '' })}>Record a payment</Button>}
           <Button variant="primary" onClick={() => share('wa')}>Send statement on WhatsApp</Button>
         </>} />
+      <Modal open={!!pay} onClose={() => setPay(null)} title={`Payment from ${c?.name ?? 'customer'}`}
+        footer={<><Button onClick={() => setPay(null)}>Cancel</Button><Button variant="primary" disabled={!!payErr} onClick={recordPay}>Record payment</Button></>}>
+        {pay && <div className="space-y-3 text-[13px]">
+          <p className="text-mute">For one transfer that covers several invoices. It is set against the invoice due first, then the next. Anything over what is due is kept as their advance.</p>
+          <div className="grid grid-cols-2 gap-3">
+            <label><span className="kicker">Amount received (₹)</span><input className="input mt-1" inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value.replace(/[^\d.]/g, '') })} /></label>
+            <label><span className="kicker">Received on</span><input type="date" className="input mt-1" value={pay.date} max={today} onChange={(e) => setPay({ ...pay, date: e.target.value })} /></label>
+            <label><span className="kicker">Mode</span><select className="input mt-1" value={pay.mode} onChange={(e) => setPay({ ...pay, mode: e.target.value })}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
+            <label><span className="kicker">UTR / cheque / UPI ref</span><input className="input mt-1" value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder={pay.mode === 'Cash' ? 'Not needed for cash' : ''} /></label>
+          </div>
+          {split && (split.parts.length > 0 || split.extra > 0) && <table className="tbl w-full"><tbody>
+            {split.parts.map((p) => <tr key={p.invoice}><td className="mono">{p.number}</td><td className="text-mute">{p.clears ? 'Paid in full' : 'Part payment'}</td><td className="num mono">{money(p.amount)}</td></tr>)}
+            {split.extra > 0 && <tr><td colSpan={2} className="text-mute">Kept as advance</td><td className="num mono">{money(split.extra)}</td></tr>}
+          </tbody></table>}
+          {payErr && <p style={{ color: C.bad }}>{payErr}</p>}
+        </div>}
+      </Modal>
       {msg && <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{msg}</div>}
 
       <div className="mb-4 flex flex-wrap items-end gap-3">

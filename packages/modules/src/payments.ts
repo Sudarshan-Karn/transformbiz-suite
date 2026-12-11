@@ -2,7 +2,7 @@ import { paymentsAlerts, form16aDue } from './alerts'
 export { form16aDue } from './alerts'
 import { createElement } from 'react'
 import type { Entity, ModuleDef } from '@tb/core'
-import { f, N, id, A } from './h'
+import { f } from './h'
 import { customers, invoices, MODES, refFor } from './common'
 import { todayISO, daysBetween, getRows, patchRow, waLink, mailLink, refLabel } from '@tb/core'
 import { bankStatementCsv } from './bank'
@@ -205,6 +205,21 @@ const advances: Entity = {
     return out
   },
 }
+/** Split one payment across a customer's open invoices, the one due first taking money first. What is left over becomes an advance. */
+export function allocate(customerId: string, amount: number) {
+  const open = getRows('invoices').filter((i) => i.customer === customerId && +i.balance > 0.5).sort((a, b) => String(a.dueDate || a.date).localeCompare(String(b.dueDate || b.date)) || String(a.date).localeCompare(String(b.date)))
+  let left = r2(+amount || 0); const parts: { invoice: string; number: string; amount: number; clears: boolean }[] = []
+  for (const i of open) { if (left <= 0.5) break; const take = r2(Math.min(left, +i.balance)); parts.push({ invoice: i.id, number: String(i.number), amount: take, clears: take >= +i.balance - 0.5 }); left = r2(left - take) }
+  return { parts, extra: left > 0.5 ? left : 0 }
+}
+/** Save the receipts (and any advance) for one payment that covers several invoices. */
+export function saveSplit(customerId: string, x: { amount: number; date: string; mode: string; reference?: string }, save: (k: string, row: Partial<Row>) => void) {
+  const { parts, extra } = allocate(customerId, x.amount), ref = x.mode === 'Cash' ? '' : String(x.reference ?? '').slice(0, 35)
+  for (const p of parts) save('payments', { invoice: p.invoice, date: x.date, amount: p.amount, mode: x.mode, reference: ref })
+  if (extra) save('advances', { customer: customerId, date: x.date, amount: extra, mode: x.mode, reference: ref, kind: 'Goods', purpose: 'Paid more than the open invoices', uses: [] })
+  return { parts, extra }
+}
+
 /** The customer's oldest invoice that still has money due. */
 export const oldestOpen = (customerId: string) => getRows('invoices').filter((i) => i.customer === customerId && +i.balance > 0.5).sort((a, b) => String(a.date).localeCompare(String(b.date)))[0]
 const FREQ: Record<string, number> = { Monthly: 1, Quarterly: 3, 'Half-yearly': 6, Yearly: 12 }
@@ -310,6 +325,13 @@ const bank: Entity = {
       form: { title: 'Which invoice is this money for?', submit: 'Match and record', note: (r) => `Credit of ₹${Math.round(+r.amount).toLocaleString('en-IN')} on ${r.date}. A receipt is recorded against the invoice you pick.`,
         fields: [{ key: 'invoice', label: 'Invoice', type: 'ref', ref: 'invoices' }], validate: (x) => (x.invoice ? null : 'Pick the invoice this payment is for.') },
       toast: 'Matched and the receipt recorded', run: (r, ctx, x) => receipt(r, x.invoice, ctx), patch: (_r, x) => ({ matchedInvoice: x.invoice, status: 'Matched' }) },
+    { label: 'Split across a customer’s invoices', icon: 'sheet', tone: 'blue', when: (r) => r.status !== 'Matched' && !r.matchedInvoice,
+      form: { title: 'One payment for several invoices', submit: 'Split and record',
+        note: (r) => `Credit of ₹${Math.round(+r.amount).toLocaleString('en-IN')} on ${r.date}. It is set against the customer's open invoices, the one due first taking money first. Anything left over is kept as their advance.`,
+        fields: [{ key: 'customer', label: 'Customer', type: 'ref', ref: 'customers' }], validate: (x) => (!x.customer ? 'Pick the customer who paid.' : null) },
+      toast: 'Split across the invoices and the receipts recorded',
+      run: (r, ctx, x) => { saveSplit(x.customer, { amount: +r.amount, date: r.date, mode: modeOf(r), reference: String(r.description ?? '') }, ctx.save) },
+      patch: (_r, x) => ({ status: 'Matched', advanceFrom: x.customer }) },
     { label: 'Record as customer advance', icon: 'wallet', tone: 'slate', when: (r) => r.status !== 'Matched' && !r.matchedInvoice,
       form: { title: 'Which customer paid this in advance?', submit: 'Record advance', note: (r) => `Credit of ₹${Math.round(+r.amount).toLocaleString('en-IN')} on ${r.date}, before any invoice. It is kept as the customer's advance and set against their next invoices.`,
         fields: [{ key: 'customer', label: 'Customer', type: 'ref', ref: 'customers' }, { key: 'kind', label: 'Advance for', type: 'select', options: ['Goods', 'Services'] }], defaults: () => ({ kind: 'Goods' }),
@@ -327,7 +349,7 @@ export const paymentsMod: ModuleDef = {
   id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
-  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices'],
+  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'One payment split across several invoices, oldest due first', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices'],
   entities: [invoices, payments, creditNotes, debitNotes, advances, reminders, repeatBilling, bank, activities, customers],
   pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }, { path: 'ledger', label: 'Customer ledger', icon: 'sheet', element: createElement(CustomerLedger) }],
   alerts: paymentsAlerts,
