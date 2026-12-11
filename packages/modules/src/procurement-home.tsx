@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useRows, refLabel, Panel, Brief, Hl, Bullet, Dumbbell, Dot, Badge, Modal, Button, C, money, moneyCompact, fmtDate, num, daysBetween, todayISO, WorkArea, useDataVersion, waLink, mailLink, type TimelineItem } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, useHashScroll, sum, by, plural, type R } from './desk'
-import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur } from './procurement'
+import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur, contractUse, contractState, callOffOf } from './procurement'
 
 const tierColor = (t: string) => t === 'Preferred' ? C.good : t === 'Watchlist' ? C.bad : C.warn
 const MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash']
@@ -12,7 +12,7 @@ const Ext = ({ href, children }: { href: string; children: string }) => (
 )
 
 export function ProcurementHome() {
-  const pl = useRows('priceLists'), bm = useRows('priceBenchmarks'), po = useRows('purchaseOrders'), vs = useRows('vendors'), qs = useRows('quotes'), rq = useRows('requisitions')
+  const pl = useRows('priceLists'), ags = useRows('agreements'), bm = useRows('priceBenchmarks'), po = useRows('purchaseOrders'), vs = useRows('vendors'), qs = useRows('quotes'), rq = useRows('requisitions')
   const { can, put, say, toast, user } = useDesk()
   const [pay, setPay] = useState<{ p: R; paidOn: string; mode: string; ref: string; err?: string } | null>(null)
   const [rfqFor, setRfqFor] = useState<string | null>(null)
@@ -57,6 +57,8 @@ export function ProcurementHome() {
   const waiting = drafts.length + asks.length
   /** Who to ask for a price: suppliers with a list price for the item first, then the best-scoring ones. */
   const rfqSuppliers = (q: R) => { const lt = todayISO(), listed = [...new Set(pl.filter((l) => l.product && l.product === q.product && (!l.validTo || l.validTo >= lt)).map((l) => l.supplier))]; return [...listed.map((id) => vendor(id)).filter(Boolean) as R[], ...by(vs, (v) => -v.score).filter((v) => !listed.includes(v.id))].slice(0, 3) }
+  const live = by(ags.filter((a) => ['Active', 'Ending soon'].includes(contractState(a))), (a) => +new Date(a.validTo))
+  const callOff = (a: R) => { const u = contractUse(a), q = Math.min(u.left, +a.callOffQty || u.left), row = callOffOf(a, q); put('purchaseOrders', row, `called off ${a.number} with`); say(`${num(q)} ${a.unit ?? ''} of ${a.item} called off ${a.number} at the contract rate. ${row.status === 'Draft' ? 'It waits for the owner’s approval.' : 'It’s approved: send it to the supplier next.'}`.replace('  ', ' ')) }
   const parts = po.filter((p) => receiptOf(p) === 'Part received'), imports = po.filter((p) => isImport(p) && ['Approved', 'Ordered'].includes(p.status))
 
   useDataVersion(); useHashScroll()
@@ -246,6 +248,26 @@ export function ProcurementHome() {
               )
             })}
             {rfqs.length > 0 && <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Best value is the lowest total from a supplier scoring 80 or more on delivery and quality. Awarding raises a draft PO with GST lines for approval.</p>}
+          </Panel></div>
+
+          <div id="contracts" className="scroll-mt-6"><Panel title="Supplier contracts" kicker="Agreed rates, called off as you need them" action={more('/m/procurement/e/agreements', 'All contracts →')} pad={false}>
+            {live.length === 0 ? <Nothing>No live rate contracts. Agree one with a regular supplier to fix the rate for the months ahead, then call off orders against it.</Nothing> : (
+              <>
+                <ul className="px-5">
+                  {live.slice(0, 4).map((a, i, arr) => { const u = contractUse(a), d = daysBetween(todayISO(), a.validTo), behind = d <= 30 && u.left > +a.qty * 0.2; return (
+                    <Li key={a.id} last={i === arr.length - 1}>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13.5px] font-medium">{a.item} <span className="font-normal text-faint">· {refLabel('vendors', a.supplier)} · {a.number}</span></p>
+                        <div className="mt-1 flex items-center gap-2"><div className="w-28"><Bullet value={u.used} max={100} h={6} /></div><span className="text-[12px] text-faint">{num(u.taken)} of {num(+a.qty)} {a.unit ?? ''} taken · <span style={{ color: behind ? C.warn : undefined }}>ends {fmtDate(a.validTo)}{behind ? `, ${num(u.left)} left` : ''}</span></span></div>
+                      </div>
+                      <p className="mono text-right text-[13px]">{fmtCur(a.currency || 'INR', +a.rate)}<span className="block text-[11px] text-faint">per {a.unit ?? 'unit'}</span></p>
+                      {can('purchaseOrders', 'create') && <Mini onClick={() => callOff(a)} title={`Raise a PO for ${num(Math.min(u.left, +a.callOffQty || u.left))} at the contract rate`}>Call off</Mini>}
+                    </Li>
+                  ) })}
+                </ul>
+                <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">A call-off raises a PO at the agreed rate for the usual order size. Change the quantity from the contract’s own page.</p>
+              </>
+            )}
           </Panel></div>
 
           <Panel title="What you pay vs the market" kicker="Biggest gaps" action={more('/m/procurement/e/priceBenchmarks', 'All price checks →')}>

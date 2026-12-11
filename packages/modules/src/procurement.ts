@@ -1,5 +1,5 @@
 import type { Entity, ExportDef, Line, ModuleDef, Row, Alert } from '@tb/core'
-import { todayISO, daysBetween, money, getRows, getEntity, saveRow, gstTotals, fmtDate, num, SELLER } from '@tb/core'
+import { todayISO, daysBetween, money, getRows, getEntity, saveRow, patchRow, gstTotals, fmtDate, num, SELLER } from '@tb/core'
 import { f, N, id, A } from './h'
 import { vendors, products, CATALOG } from './common'
 
@@ -84,8 +84,41 @@ export function cheapestList(product: string | undefined, qty: number, neededBy?
 }
 /** Rupees the order pays above the supplier's own price list (0 when at or below list, or no list). */
 export function priceGapOf(p: Record<string, any>): number {
-  const cur = curOf(p), fx = fxOf(p)
-  return Math.round(poLines(p).reduce((a, l) => { const lp = listPrice(p.supplier, l.product, +l.qty, cur); return a + (lp && +l.rate > +lp.price * 1.005 ? (+l.rate - +lp.price) * +l.qty * fx : 0) }, 0))
+  const cur = curOf(p), fx = fxOf(p), ag = p.agreement ? getRows('agreements').find((a) => a.id === p.agreement) : undefined
+  // An order called off a contract is held to the contract rate; any other order to the supplier's price list.
+  const ref = (l: Line) => (ag && ag.product === l.product && (ag.currency || 'INR') === cur ? +ag.rate : +(listPrice(p.supplier, l.product, +l.qty, cur)?.price ?? 0))
+  return Math.round(poLines(p).reduce((a, l) => { const lp = ref(l); return a + (lp && +l.rate > lp * 1.005 ? (+l.rate - lp) * +l.qty * fx : 0) }, 0))
+}
+
+/** How much of a contract's quantity has been called off by orders that weren't cancelled. */
+export function contractUse(a: Record<string, any>) {
+  // While the demo data is being seeded the orders don't exist yet, so the seeded call-offs are counted from the plan.
+  const pos = getRows('purchaseOrders')
+  const taken = !pos.length && a.seedTaken != null ? +a.seedTaken : pos.filter((p) => p.agreement === a.id && p.status !== 'Cancelled')
+    .reduce((s, p) => s + poLines(p).filter((l) => l.product === a.product).reduce((x, l) => x + (+l.qty || 0), 0), 0)
+  const qty = +a.qty || 0, left = Math.max(0, qty - taken)
+  return { taken, left, used: qty ? Math.round((taken / qty) * 100) : 0 }
+}
+export function contractState(a: Record<string, any>): string {
+  const t = todayISO()
+  if (a.status === 'Closed') return 'Closed'
+  if (a.validTo && a.validTo < t) return 'Expired'
+  if (a.validFrom && a.validFrom > t) return 'Not started'
+  if (contractUse(a).left <= 0) return 'Used up'
+  return a.validTo && daysBetween(t, a.validTo) <= 30 ? 'Ending soon' : 'Active'
+}
+/** A live contract with this supplier (any supplier when none is given) that still has `qty` of the item left. */
+export function contractFor(product: string | undefined, qty: number, supplier?: string): Row | undefined {
+  if (!product) return undefined
+  return getRows('agreements').filter((a) => a.product === product && (!supplier || a.supplier === supplier) && ['Active', 'Ending soon'].includes(contractState(a)) && contractUse(a).left >= qty)
+    .sort((a, b) => +a.rate * (FX[a.currency || 'INR'] || 1) - +b.rate * (FX[b.currency || 'INR'] || 1))[0]
+}
+/** A purchase order called off a contract at its agreed rate. */
+export function callOffOf(a: Record<string, any>, qty: number, expected?: string): Partial<Row> {
+  const prod = getRows('products').find((x) => x.id === a.product), cur = a.currency || 'INR'
+  const line: Line = { item: prod?.name ?? a.item, product: a.product, hsn: prod?.hsn ?? '', unit: prod?.unit, qty, rate: +a.rate, gstRate: +prod?.gstRate || 18 }
+  const inr = qty * +a.rate * (FX[cur] || 1)
+  return { supplier: a.supplier, product: a.product, agreement: a.id, lines: [line], currency: cur, fxRate: cur === 'INR' ? undefined : FX[cur], date: todayISO(), expected: expected || addDays(todayISO(), +a.leadDays || 7), status: inr >= OWNER_LIMIT ? 'Draft' : 'Approved', requestedBy: `Call-off on ${a.number}` }
 }
 /** The order's lines repriced at the supplier's list price where it is lower. */
 export const atListPrices = (p: Record<string, any>): Line[] => poLines(p).map((l) => { const lp = listPrice(p.supplier, l.product, +l.qty, curOf(p)); return lp && +l.rate > +lp.price ? { ...l, rate: +lp.price } : l })
@@ -166,7 +199,7 @@ const landedSheet: ExportDef = {
 export const purchaseOrders: Entity = {
   key: 'purchaseOrders', label: 'Purchase order', plural: 'Purchase Orders', icon: 'cart', printable: true, description: 'Every order from request to payment, with GST line items, the goods received and the supplier bill checked against the PO.',
   titleField: 'number', subtitleField: 'supplier', autoCode: { field: 'number', prefix: 'PO-', pad: 4 }, kanban: 'status', defaultSort: { key: 'date', dir: 'desc' },
-  exports: [purchaseRegister, landedSheet], seedAfter: ['priceLists'],
+  exports: [purchaseRegister, landedSheet], seedAfter: ['priceLists', 'agreements'], afterWrite: (p) => { if (p.agreement) patchRow('agreements', p.agreement, {}) },
   actions: [
     { label: 'Approve', icon: 'check', tone: 'green', toast: 'Approved: ready to send to the supplier', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Approved' }) },
     { label: 'Use the supplier’s list prices', icon: 'rupee', tone: 'green', verb: 'repriced at list on',
@@ -238,11 +271,12 @@ export const purchaseOrders: Entity = {
     f.num('fxRate', '₹ per unit of currency', { hideInTable: true, hint: 'Imports only. Left blank, a recent indicative rate is used' }),
     f.calc('fcyValue', 'Value in supplier’s currency', 'number', { hideInTable: true }),
     f.ref('product', 'Stock item', 'products', { hideInTable: true, hideInForm: true }),
+    f.ref('agreement', 'Supplier contract', 'agreements', { hideInTable: true, hint: 'Pick the rate contract this order is called off against: the order is checked against its rate and counts towards its quantity' }),
     f.text('requestedBy', 'Requested by', { hideInTable: true }),
     f.date('date', 'PO date', { required: true }), f.date('expected', 'Expected by'),
     f.sel('terms', 'Payment terms', TERMS, { hideInTable: true, hint: 'Left blank, the supplier’s usual terms apply' }),
     f.calc('amount', 'PO value (before GST)', 'money'), f.calc('total', 'Total incl. GST', 'money', { hideInTable: true }),
-    f.calc('priceCheck', 'Price list check', 'select', { options: ['No price list', 'At list price', 'Above list price'], hideInTable: true, filter: true }),
+    f.calc('priceCheck', 'Price list check', 'select', { options: ['No price list', 'At list price', 'Above list price', 'Above contract rate'], hideInTable: true, filter: true }),
     f.money('freight', 'Freight (₹)', { hideInTable: true }), f.money('insurance', 'Insurance (₹)', { hideInTable: true }),
     f.money('customsDuty', 'Customs duty (₹)', { hideInTable: true, hint: 'Imports: basic duty and surcharge. Leave out IGST, which is input credit' }), f.money('otherCharges', 'Other landed costs (₹)', { hideInTable: true }),
     f.calc('landedTotal', 'Landed cost (₹, before GST)', 'money', { hideInTable: true }),
@@ -273,7 +307,7 @@ export const purchaseOrders: Entity = {
       lines, items: itemsOf(lines) || p.items, currency: cur, fxRate: imp ? fx : undefined, fcyValue: t.taxable, amount, ...tax, terms, billTotal,
       dueOn: p.billDate ? addDays(p.billDate, termDays(terms)) : undefined, receivedValue, receipt: receiptOf(row), match: matchOf(row),
       // Checked while the order can still change; after delivery the check is kept as it stood.
-      priceCheck: ['Draft', 'Approved', 'Ordered'].includes(p.status) ? (gap > 0 ? 'Above list price' : listed ? 'At list price' : 'No price list') : p.priceCheck, landedTotal: amount + landedOf(p),
+      priceCheck: ['Draft', 'Approved', 'Ordered'].includes(p.status) ? (gap > 0 ? (p.agreement ? 'Above contract rate' : 'Above list price') : listed ? 'At list price' : 'No price list') : p.priceCheck, landedTotal: amount + landedOf(p),
       fxDiff: imp && +p.billFcy && +p.billFx ? Math.round(+p.billFcy * (+p.billFx - fx)) : undefined,
     }
   },
@@ -295,10 +329,13 @@ export const purchaseOrders: Entity = {
       if (i !== 1 && i !== 3) lines = lines.map((l) => { const lp = get('priceLists').filter((x) => x.supplier === vendor && x.product === l.product && (+x.minQty || 0) <= l.qty).sort((a, b) => +b.minQty - +a.minQty)[0]; return lp ? { ...l, rate: +lp.price } : l })
     }
     if (i === 7 || i === 16 || i === 27) { vendor = 'vendors-9'; lines = [{ item: 'Bearing 6205', product: 'products-7', hsn: '8482', unit: 'Nos', qty: [1500, 2400, 1800][[7, 16, 27].indexOf(i)], rate: 210, gstRate: 18 }] }
+    // Some orders are call-offs against the seeded supplier contracts, at the contract rate.
+    const ci = SEED_CONTRACTS.findIndex((c) => c.calls.includes(i)), ag = ci >= 0 ? get('agreements').find((a) => a.id === `agreements-${ci + 1}`) : undefined
+    if (ag && ag.currency === 'INR') { vendor = ag.supplier; lines = [{ item: ag.item, product: ag.product, hsn: CATALOG[+ag.product.split('-')[1] - 1][4], unit: CATALOG[+ag.product.split('-')[1] - 1][2], qty: +ag.callOffQty, rate: +ag.rate, gstRate: CATALOG[+ag.product.split('-')[1] - 1][5] }] }
     const vrow = get('vendors').find((v) => v.id === vendor), terms = vrow?.terms
     // A supplier abroad is priced in its own currency at about the rupee cost.
     const currency = vrow?.currency && vrow.currency !== 'INR' ? vrow.currency : 'INR', fxRate = currency === 'INR' ? undefined : Math.round(FX[currency] * (0.98 + r.next() * 0.04) * 100) / 100
-    if (fxRate) lines = lines.map((l) => ({ ...l, rate: Math.round((l.rate / fxRate) * 0.82 * 100) / 100 }))
+    if (fxRate) lines = lines.map((l) => ({ ...l, rate: ag ? +ag.rate : Math.round((l.rate / fxRate) * 0.82 * 100) / 100 }))
     const taxable = lines.reduce((a, l) => a + l.qty * l.rate, 0) * (fxRate ?? 1)
     let date = i < 6 ? r.day(-r.int(1, 6)) : r.day(-Math.round(3 + ((29 - i) / 30) * 165))
     // Unpaid bills fall due at set points: one overdue, some this fortnight, one later.
@@ -320,7 +357,7 @@ export const purchaseOrders: Entity = {
     // One open order has had a first delivery and waits for the rest.
     const receipts = i === 28 ? [{ on: r.day(-2), qty: lines.map((l) => Math.round(l.qty * 0.6)) }] : undefined
     return {
-      supplier: vendor, lines, product: lines[0].product, currency, fxRate, ...landed, receipts, billFcy, billFx, costsUpdated: got && !!fxRate && status === 'Paid',
+      supplier: vendor, lines, product: lines[0].product, agreement: ag?.id, currency, fxRate, ...landed, receipts, billFcy, billFx, costsUpdated: got && !!fxRate && status === 'Paid',
       requestedBy: r.pick(['Rohan Mehta', 'Imran Shaikh', 'Suresh Patel', 'Pooja Joshi']),
       date, expected: i === 4 ? r.day(-4) : i === 28 ? r.day(5) : addDays(date, r.int(fxRate ? 25 : 5, fxRate ? 40 : 14)), approvalDays: r.int(1, 6), status,
       receivedValue, receivedOn, billNo: billAmount ? `SI/${r.int(100, 999)}/25-26` : undefined, billAmount, billDate,
@@ -395,6 +432,43 @@ export const priceLists: Entity = {
   },
 }
 
+/** The demo's rate contracts, and which seeded orders (by index) were called off each. */
+const SEED_CONTRACTS = [
+  { supplier: 'vendors-2', product: 'products-3', qty: 40000, rate: 34.5, currency: 'INR', callOffQty: 5000, leadDays: 5, from: -120, to: 60, calls: [10, 14, 22, 29], qtys: [] as number[] },
+  { supplier: 'vendors-1', product: 'products-1', qty: 6000, rate: 352, currency: 'INR', callOffQty: 800, leadDays: 6, from: -150, to: 20, calls: [13, 17], qtys: [] as number[] },
+  { supplier: 'vendors-9', product: 'products-7', qty: 12000, rate: 1.78, currency: 'EUR', callOffQty: 2000, leadDays: 35, from: -200, to: 165, calls: [7, 16, 27], qtys: [1500, 2400, 1800] },
+]
+
+/** A rate contract: a quantity of one item over months at an agreed rate, called off in smaller orders. */
+export const agreements: Entity = {
+  key: 'agreements', label: 'Supplier contract', plural: 'Supplier Contracts', icon: 'handshake', description: 'Rate contracts for a quantity over several months. Orders are called off at the agreed rate, and you see how much is left to take before the contract ends.',
+  titleField: 'number', subtitleField: 'item', autoCode: { field: 'number', prefix: 'RC-', pad: 3 }, defaultSort: { key: 'validTo', dir: 'asc' },
+  actions: [
+    { label: 'Call off an order', icon: 'cart', tone: 'blue', verb: 'called off an order against', toast: 'Order raised at the contract rate',
+      when: (r) => ['Active', 'Ending soon'].includes(contractState(r)),
+      form: {
+        title: (r) => `Call off against ${r.number}`, submit: 'Raise PO',
+        note: (r) => { const u = contractUse(r); return `${r.item} from ${vendorOf(r.supplier)?.name ?? 'the supplier'} at ${fmtCur(r.currency || 'INR', +r.rate)} per ${r.unit || 'unit'}. ${num(u.left)} of ${num(+r.qty)} left until ${fmtDate(r.validTo)}. Orders under ${money(OWNER_LIMIT)} go out approved; bigger ones wait for the owner.` },
+        fields: (r) => [{ key: 'qty', label: `Quantity (${r.unit || 'units'})`, type: 'number' }, { key: 'expected', label: 'Deliver by', type: 'date' }],
+        defaults: (r) => ({ qty: Math.min(contractUse(r).left, +r.callOffQty || contractUse(r).left), expected: addDays(todayISO(), +r.leadDays || 7) }),
+        validate: (x, r) => { const left = contractUse(r).left; return !(+x.qty > 0) ? 'Enter a quantity.' : +x.qty > left ? `Only ${num(left)} ${r.unit || ''} left on this contract.` : !x.expected ? 'Pick a delivery date.' : null },
+      },
+      run: (r, ctx, x) => ctx.save('purchaseOrders', callOffOf(r, +x.qty, x.expected)) },
+    { label: 'Close contract', icon: 'flag', tone: 'red', toast: 'Contract closed: no more call-offs', when: (r) => !['Closed', 'Expired'].includes(contractState(r)), patch: () => ({ status: 'Closed' }) },
+  ],
+  fields: [
+    f.code('number', 'Contract #'), f.ref('supplier', 'Supplier', 'vendors', { required: true }), f.ref('product', 'Item', 'products', { required: true }), f.calc('item', 'Item name', 'text', { hideInTable: true }),
+    f.num('qty', 'Contract quantity', { required: true }), f.num('rate', 'Agreed rate per unit', { required: true, hint: 'Before GST, in the contract currency' }), f.sel('currency', 'Currency', CURRENCIES, { hideInTable: true, hint: 'Left blank, the supplier’s billing currency' }),
+    f.num('callOffQty', 'Usual order size', { hideInTable: true }), f.num('leadDays', 'Delivery (days)', { hideInTable: true }),
+    f.date('validFrom', 'Starts', { required: true, hideInTable: true }), f.date('validTo', 'Ends', { required: true }),
+    f.calc('taken', 'Called off', 'number'), f.calc('left', 'Left to take', 'number'), f.calc('used', 'Used', 'percent'), f.calc('value', 'Contract value (₹)', 'money', { hideInTable: true }),
+    f.calc('state', 'Status', 'select', { options: ['Active', 'Ending soon', 'Used up', 'Expired', 'Not started', 'Closed'], tabs: true }), f.hidden('status', 'Closed', 'text'), f.hidden('unit', 'Unit', 'text'), f.hidden('seedTaken', 'Seeded call-offs'),
+  ],
+  compute: (a) => { const prod = getRows('products').find((x) => x.id === a.product), cur = a.currency || vendorOf(a.supplier)?.currency || 'INR', u = contractUse(a); return { item: prod?.name ?? a.item, unit: prod?.unit ?? a.unit, currency: cur, ...u, value: Math.round((+a.qty || 0) * (+a.rate || 0) * (FX[cur] || 1)), state: contractState(a) } },
+  stats: [{ label: 'Live contracts', agg: 'count', where: (r) => ['Active', 'Ending soon'].includes(contractState(r)) }, { label: 'Contract value', agg: 'sum', field: 'value', where: (r) => ['Active', 'Ending soon'].includes(contractState(r)), format: 'money' }],
+  seed: (r) => SEED_CONTRACTS.map(({ from, to, calls, qtys, ...a }) => ({ ...a, validFrom: r.day(from), validTo: r.day(to), item: CATALOG[+a.product.split('-')[1] - 1][0], unit: CATALOG[+a.product.split('-')[1] - 1][2], seedTaken: qtys.length ? qtys.reduce((x, y) => x + y, 0) : a.callOffQty * calls.length })),
+}
+
 /** A request from the team for something to buy. Approved requests go out for quotes or straight to a PO. */
 export const requisitions: Entity = {
   key: 'requisitions', label: 'Purchase request', plural: 'Purchase Requests', icon: 'inbox', description: 'What the team needs bought, approved before anyone asks a supplier for a price or raises an order.',
@@ -407,9 +481,11 @@ export const requisitions: Entity = {
       when: (r) => ['Approved', 'Quotes asked'].includes(r.status),
       form: {
         title: (r) => `Raise a PO for ${r.number}`, submit: 'Raise PO',
-        note: (r) => { const b = cheapestList(r.product, +r.qty, r.neededBy); return `${r.item}: ${num(r.qty)}${r.unit ? ` ${r.unit}` : ''}, needed by ${r.neededBy ? fmtDate(r.neededBy) : 'soon'}.${b ? ` Best price on file: ${vendorOf(b.row.supplier)?.name} at ${fmtCur(b.row.currency || 'INR', +b.row.price)}${b.row.currency && b.row.currency !== 'INR' ? ` (about ${fmtCur('INR', b.landed)} landed)` : ''}${b.row.leadDays ? `, delivers in ${b.row.leadDays} days` : ''}, filled in below.${b.late ? ' No supplier on file can deliver by the date needed, so this is the fastest.' : ''}` : ''} Orders under ${money(OWNER_LIMIT)} go out approved; bigger ones wait for the owner.` },
+        note: (r) => { const ag = contractFor(r.product, +r.qty); if (ag) return `${r.item}: ${num(r.qty)}${r.unit ? ` ${r.unit}` : ''}, needed by ${r.neededBy ? fmtDate(r.neededBy) : 'soon'}. Contract ${ag.number} with ${vendorOf(ag.supplier)?.name} covers it at ${fmtCur(ag.currency || 'INR', +ag.rate)} (${num(contractUse(ag).left)} left), filled in below; the order is raised as a call-off at that rate.`
+          const b = cheapestList(r.product, +r.qty, r.neededBy); return `${r.item}: ${num(r.qty)}${r.unit ? ` ${r.unit}` : ''}, needed by ${r.neededBy ? fmtDate(r.neededBy) : 'soon'}.${b ? ` Best price on file: ${vendorOf(b.row.supplier)?.name} at ${fmtCur(b.row.currency || 'INR', +b.row.price)}${b.row.currency && b.row.currency !== 'INR' ? ` (about ${fmtCur('INR', b.landed)} landed)` : ''}${b.row.leadDays ? `, delivers in ${b.row.leadDays} days` : ''}, filled in below.${b.late ? ' No supplier on file can deliver by the date needed, so this is the fastest.' : ''}` : ''} Orders under ${money(OWNER_LIMIT)} go out approved; bigger ones wait for the owner.` },
         fields: [{ key: 'supplier', label: 'Supplier', type: 'ref', ref: 'vendors' }, { key: 'rate', label: 'Rate per unit before GST (₹)', type: 'money', hint: 'For a supplier abroad, enter the rupee rate: the order is converted to their currency' }],
-        defaults: (r) => { const b = cheapestList(r.product, +r.qty, r.neededBy); return b ? { supplier: b.row.supplier, rate: Math.round(b.inr * 100) / 100 } : { rate: r.qty ? Math.round(+r.estValue / +r.qty) : undefined } },
+        defaults: (r) => { const ag = contractFor(r.product, +r.qty); if (ag) return { supplier: ag.supplier, rate: Math.round(+ag.rate * (FX[ag.currency || 'INR'] || 1) * 100) / 100 }
+          const b = cheapestList(r.product, +r.qty, r.neededBy); return b ? { supplier: b.row.supplier, rate: Math.round(b.inr * 100) / 100 } : { rate: r.qty ? Math.round(+r.estValue / +r.qty) : undefined } },
         validate: (x) => !x.supplier ? 'Pick a supplier.' : !(+x.rate > 0) ? 'Enter the agreed rate.' : null,
       },
       run: (r, ctx, x) => { ctx.save('purchaseOrders', poFromRequest(r, x.supplier, +x.rate)); ctx.save('requisitions', { ...r, status: 'Ordered' }) } },
@@ -440,6 +516,9 @@ export const requisitions: Entity = {
 /** A PO from an approved request: one line priced at the agreed rate, approved straight away under the owner's limit. */
 export function poFromRequest(q: Row, supplier: string, rate: number): Partial<Row> {
   const prod = q.product ? getRows('products').find((x) => x.id === q.product) : undefined
+  // With a live contract for this supplier and item, the order is a call-off at the contract rate.
+  const ag = contractFor(prod?.id, +q.qty, supplier)
+  if (ag) { const c = callOffOf(ag, +q.qty, q.neededBy); return { ...c, requestedBy: `${q.requestedBy} · ${q.number} · call-off on ${ag.number}` } }
   const cur = vendorOf(supplier)?.currency || 'INR', fx = FX[cur] || 1
   const line: Line = { item: q.item, product: prod?.id, hsn: prod?.hsn ?? '', unit: q.unit || prod?.unit, qty: +q.qty, rate: cur === 'INR' ? rate : Math.round((rate / fx) * 100) / 100, gstRate: +prod?.gstRate || 18 }
   const value = +q.qty * rate
@@ -516,8 +595,16 @@ export function procurementAlerts(): Alert[] {
   const week = po.filter((p) => isPayable(p) && dueIn(p) >= 0 && dueIn(p) <= 7)
   if (week.length) out.push({ id: `proc-due-${week.map((p) => p.id).join('.')}`, level: 'warn', title: `${money(week.reduce((a, p) => a + (+p.billTotal || 0), 0))} to pay suppliers in the next 7 days`, detail: `${week.length} bill${week.length > 1 ? 's' : ''}`, due: week.map((p) => p.dueOn).sort()[0], to: '/m/procurement#payables' })
   for (const p of po.filter(isLate)) out.push({ id: `proc-late-${p.id}`, level: 'warn', title: receiptOf(p) === 'Part received' ? `The rest of ${p.number} from ${vname(p.supplier)} hasn’t arrived` : `${p.number} from ${vname(p.supplier)} hasn’t arrived`, detail: String(p.items), due: p.expected, to: '/m/procurement/e/purchaseOrders' })
-  const dear = po.filter((p) => ['Draft', 'Approved'].includes(p.status)).map((p) => ({ p, gap: priceGapOf(p) })).filter((x) => x.gap > 0)
+  const dear = po.filter((p) => ['Draft', 'Approved'].includes(p.status) && !p.agreement).map((p) => ({ p, gap: priceGapOf(p) })).filter((x) => x.gap > 0)
   if (dear.length) out.push({ id: `proc-list-${dear.map((x) => x.p.id).join('.')}`, level: 'warn', title: dear.length === 1 ? `${dear[0].p.number} pays ${money(dear[0].gap)} more than ${vname(dear[0].p.supplier)}’s own price list` : `${dear.length} orders pay ${money(dear.reduce((a, x) => a + x.gap, 0))} more than the suppliers’ price lists`, detail: 'reprice before you send', to: '/m/procurement#approvals' })
+  for (const a of getRows('agreements').filter((x) => contractState(x) === 'Ending soon')) { const u = contractUse(a); if (u.left > +a.qty * 0.2) out.push({ id: `proc-rc-end-${a.id}`, level: 'warn', title: `Contract ${a.number} with ${vname(a.supplier)} ends with ${num(u.left)} ${a.unit || ''} of ${a.item} not taken`.replace('  ', ' '), detail: 'call off the rest or agree an extension', due: a.validTo, to: '/m/procurement#contracts' }) }
+  for (const a of getRows('agreements').filter((x) => contractState(x) === 'Active' && contractUse(x).used >= 85)) out.push({ id: `proc-rc-used-${a.id}`, level: 'info', title: `Contract ${a.number} for ${a.item} is ${contractUse(a).used}% used`, detail: `agree the next one with ${vname(a.supplier)}`, to: '/m/procurement#contracts' })
+  // An import contract is compared at its landed cost, since duty and freight come on top of the rate.
+  const agInr = (a: Row) => +a.rate * (FX[a.currency || 'INR'] || 1) * ((a.currency || 'INR') === 'INR' ? 1 : IMPORT_UPLIFT)
+  const offContract = po.filter((p) => ['Draft', 'Approved'].includes(p.status) && !p.agreement).flatMap((p) => poLines(p).map((l) => ({ p, l, ag: contractFor(l.product, +l.qty) }))).filter((x) => x.ag && +x.l.rate * fxOf(x.p) * (isImport(x.p) ? IMPORT_UPLIFT : 1) > agInr(x.ag) * 1.005)
+  for (const x of offContract.slice(0, 2)) { const a = x.ag!, imp = (a.currency || 'INR') !== 'INR'; out.push({ id: `proc-rc-off-${x.p.id}`, level: 'warn', title: `${x.p.number} buys ${x.l.item} at ${fmtCur(curOf(x.p), +x.l.rate)}; contract ${a.number} has it at ${fmtCur(a.currency || 'INR', +a.rate)}${imp ? ` (about ${fmtCur('INR', Math.round(agInr(a)))} landed)` : ''}`, detail: `with ${vname(a.supplier)}${imp ? `, ${a.leadDays} days’ delivery` : ''}`, to: '/m/procurement#approvals' }) }
+  const overRate = po.filter((p) => ['Draft', 'Approved'].includes(p.status) && p.agreement).map((p) => ({ p, gap: priceGapOf(p) })).filter((x) => x.gap > 0)
+  for (const x of overRate) out.push({ id: `proc-rc-over-${x.p.id}`, level: 'warn', title: `${x.p.number} is called off a contract but pays ${money(x.gap)} more than the agreed rate`, detail: 'set it back to the contract rate before you send', to: '/m/procurement#approvals' })
   const ending = getRows('priceLists').filter((l) => plStatus(l) === 'Expiring soon')
   if (ending.length) out.push({ id: `proc-plx-${ending.map((l) => l.id).join('.')}`, level: 'info', title: `${ending.length} supplier price${ending.length > 1 ? 's' : ''} run out in the next 2 weeks`, detail: [...new Set(ending.map((l) => l.item))].slice(0, 2).join(', '), due: ending.map((l) => l.validTo).sort()[0], to: '/m/procurement/e/priceLists' })
   const noLanded = po.filter((p) => isImport(p) && ['Received', 'Invoiced'].includes(p.status) && !(+p.customsDuty > 0))
@@ -539,8 +626,8 @@ export const procurement: ModuleDef = {
   id: 'procurement', name: 'Purchase & Supplier Management', short: 'Procurement', icon: 'handshake', accent: "#A3245E", homeLabel: "Buying desk", quote: "I can't tell if the price I paid is fair, or which supplier is slipping.", proof: [{ big: "8–12%", label: "procurement savings" }, { big: "5 → 1", label: "day PO cycle" }],
   tagline: 'Know exactly what you pay and who delivers. Approve team requests, compare quotes, send GST purchase orders, and check every bill against the PO and the goods received before you pay.',
   problem: 'No visibility into supplier performance & pricing', results: '8–12% savings on procurement | Reduce PO cycle from 5→1 days',
-  features: ['Purchase requests', 'Quote comparison', 'Supplier price lists', 'GST purchase orders', 'Imports in foreign currency', 'Approval limits', 'Part deliveries & 3-way bill check', 'Landed costs', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
-  entities: [requisitions, purchaseOrders, quotes, priceLists, vendors, benchmarks, products],
+  features: ['Purchase requests', 'Quote comparison', 'Supplier price lists', 'Rate contracts & call-offs', 'GST purchase orders', 'Imports in foreign currency', 'Approval limits', 'Part deliveries & 3-way bill check', 'Landed costs', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
+  entities: [requisitions, purchaseOrders, quotes, agreements, priceLists, vendors, benchmarks, products],
   alerts: procurementAlerts,
   dashboard: [
     { type: 'kpi', label: 'Procurement spend', entity: 'purchaseOrders', agg: 'sum', field: 'amount', where: (r) => r.status !== 'Cancelled', format: 'money', icon: 'rupee', tone: 'blue', hint: 'All POs before GST, last 6 months' },
