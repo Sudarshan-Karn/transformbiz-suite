@@ -90,13 +90,13 @@ export const tallySales: ExportDef = {
 /** EPFO ECR 2.0 text file: one line per member, fields joined by #~#. */
 export const pfEcr: ExportDef = {
   label: 'PF ECR file (TXT)',
-  hint: 'The monthly return for the EPFO unified portal: one line per employee with UAN, wages and the EPF and EPS split, capped at ₹15,000 of basic. Days not paid are set to 0, so correct them for anyone with unpaid leave before you upload.',
+  hint: 'The monthly return for the EPFO unified portal: one line per employee with UAN, wages and the EPF and EPS split, capped at ₹15,000 of basic. Unpaid days come from attendance and go in as NCP days.',
   month: (r) => (r.payDate ? String(r.payDate).slice(0, 7) : undefined),
   build: (rows, m) => {
     const emps = getRows('employees')
     const lines = rows.filter((p) => (+p.pf || 0) > 0).map((p) => {
-      const e = emps.find((x) => x.id === p.employee), wage = Math.min(+p.basic || 0, 15000), eps = Math.round(wage * 0.0833), epf = +p.pf || 0
-      return [e?.uan ?? '', String(e?.name ?? p.employee).toUpperCase(), Math.round(+p.gross || 0), wage, wage, wage, epf, eps, epf - eps, 0, 0].join('#~#')
+      const lop = +p.lopDays || 0, e = emps.find((x) => x.id === p.employee), wage = Math.min(Math.round((+p.basic || 0) * (30 - lop) / 30), 15000), eps = Math.round(wage * 0.0833), epf = +p.pf || 0
+      return [e?.uan ?? '', String(e?.name ?? p.employee).toUpperCase(), Math.round(+p.gross || 0), wage, wage, wage, epf, eps, epf - eps, Math.round(lop), 0].join('#~#')
     })
     return { name: `ECR_${tag(m)}.txt`, text: lines.join('\n') + '\n', type: 'text/plain' }
   },
