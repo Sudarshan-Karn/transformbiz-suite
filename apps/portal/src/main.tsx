@@ -121,7 +121,7 @@ function App() {
                   </div>
                   <p className="mt-2 text-[11.5px] text-faint">Typical results our clients target — not a guarantee.</p>
                   <div className="mt-5 flex flex-wrap items-center gap-3"><Demo id={id} label={`Try the ${m.homeLabel}`} />{MOD_PRICE[m.id] && <a href="#pricing" className="text-[13.5px] text-mute hover:text-ink"><b className="mono text-ink">{inr(MOD_PRICE[m.id])}</b> one-time</a>}</div>
-                  <p className="mt-3 text-[12px] leading-snug text-faint">The demo runs on sample data in your browser. Reminder and quote buttons show you the exact message, but nothing is actually sent.</p>
+                  <p className="mt-3 text-[12px] leading-snug text-faint">The demo opens for anyone, with no sign-up, and runs on sample data in your browser. Reminder and quote buttons show you the exact message, but nothing is actually sent.</p>
                 </div>
               </div>
             </div>
@@ -164,7 +164,7 @@ function App() {
           <div className="mt-14 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <div>
               <p className="display text-[24px] font-semibold">Support</p>
-              <p className="mt-2 text-[14px] leading-relaxed text-mute">You talk to the people who set your system up, not a call centre. Support hours and how fast we respond are agreed with you before you go live.</p>
+              <p className="mt-2 text-[14px] leading-relaxed text-mute">You talk to the people who set your system up, not a call centre, and there is no monthly support fee.</p>
             </div>
             <div>
               <p className="display text-[24px] font-semibold">Keeping your data safe</p>
