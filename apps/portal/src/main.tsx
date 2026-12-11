@@ -34,7 +34,8 @@ const ROLES = [
 ]
 
 const inr = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n)
-type Plan = { name: string; for: string; setup: number | null; monthly: number | null; from?: boolean; featured?: boolean; includes: string[] }
+type Plan = { name: string; for: string; setup: number | null; setupMax?: number; unit?: string; monthly: number | null; from?: boolean; featured?: boolean; showModules?: boolean; includes: string[] }
+const MOD_PRICE = pricing.modulePrices as Record<string, number>
 const PLANS = pricing.plans as Plan[]
 
 const STEPS = [
@@ -119,7 +120,7 @@ function App() {
                     {m.proof.map((p) => <div key={p.label}><p className="display text-[34px] font-semibold leading-none" style={{ color: m.accent }}>{p.big}</p><p className="mt-1.5 text-[12.5px] leading-snug text-mute">{p.label}</p></div>)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-faint">Typical results our clients target — not a guarantee.</p>
-                  <div className="mt-5 flex flex-wrap items-center gap-3"><Demo id={id} label={`Try the ${m.homeLabel}`} /></div>
+                  <div className="mt-5 flex flex-wrap items-center gap-3"><Demo id={id} label={`Try the ${m.homeLabel}`} />{MOD_PRICE[m.id] && <a href="#pricing" className="text-[13.5px] text-mute hover:text-ink"><b className="mono text-ink">{inr(MOD_PRICE[m.id])}</b> one-time</a>}</div>
                   <p className="mt-3 text-[12px] leading-snug text-faint">The demo runs on sample data in your browser. Reminder and quote buttons show you the exact message, but nothing is actually sent.</p>
                 </div>
               </div>
@@ -134,7 +135,7 @@ function App() {
             <p className="kicker mb-4" style={{ color: '#e8a14a' }}>Or take all eight</p>
             <h2 className="display text-[40px] font-medium leading-[1.08] sm:text-[56px]">One set of records. Every module reads from it.</h2>
             <p className="mt-6 max-w-[480px] text-[17px] leading-relaxed text-paper/70">Change a customer once and approvals, invoices, reminders and reports all see it. The 360° CRM is the eight tools above on a shared foundation, with one login, one set of roles and one audit trail.</p>
-            <div className="mt-8"><Demo id="crm" label="Open the 360° CRM" /></div>
+            <div className="mt-8 flex flex-wrap items-center gap-4"><Demo id="crm" label="Open the 360° CRM" /><a href="#pricing" className="text-[14px] text-paper/70 hover:text-paper"><b className="mono text-paper">{inr(PLANS.find((p) => p.featured)?.setup ?? 0)}</b> + {inr(PLANS.find((p) => p.featured)?.monthly ?? 0)} a month</a></div>
           </div>
           <div><img src={`${import.meta.env.BASE_URL}shots/crm.jpg`} alt="360° CRM command centre" className="w-full border border-paper/15 shadow-2xl" loading="lazy" /></div>
         </div>
@@ -187,11 +188,16 @@ function App() {
                 {p.setup == null && p.monthly == null
                   ? <p className="display text-[28px] font-semibold leading-none">Price on consult</p>
                   : <>
-                      {p.setup != null && <p>{p.from && <span className="text-[13px] text-mute">From </span>}<span className="display text-[32px] font-semibold leading-none">{inr(p.setup)}</span> <span className="text-[13px] text-mute">one-time setup</span></p>}
+                      {p.setup != null && <p>{p.from && <span className="text-[13px] text-mute">From </span>}<span className="display text-[32px] font-semibold leading-none">{inr(p.setup)}{p.setupMax ? <> to {inr(p.setupMax)}</> : null}</span> <span className="text-[13px] text-mute">{p.unit ?? 'one-time setup'}</span></p>}
                       {p.monthly != null && <p className="mt-1"><span className="display text-[22px] font-semibold">{p.setup != null ? '+ ' : ''}{inr(p.monthly)}</span> <span className="text-[13px] text-mute">a month</span></p>}
                       <p className="mt-1 text-[11.5px] text-faint">Excluding GST</p>
                     </>}
               </div>
+              {p.showModules && (
+                <ul className="mt-4 divide-y divide-line border-y border-line text-[13.5px]">
+                  {mods.filter((x) => MOD_PRICE[x.id]).map((x) => <li key={x.id} className="flex items-center justify-between gap-3 py-1.5"><span className="flex items-center gap-2"><i className="h-2 w-2 rounded-full" style={{ background: x.accent }} />{x.name}</span><span className="mono font-medium">{inr(MOD_PRICE[x.id])}</span></li>)}
+                </ul>
+              )}
               <ul className="mt-5 flex-1 space-y-1.5 text-[14px]">{p.includes.map((x) => <li key={x} className="flex gap-2"><span className="text-faint">—</span>{x}</li>)}</ul>
               <a href={CONSULT} target="_blank" rel="noreferrer" className={`btn ${p.featured ? 'btn-primary' : 'btn-ghost'} mt-6 justify-center !py-2.5`}>Get a quote<ArrowUpRight size={15} /></a>
             </div>

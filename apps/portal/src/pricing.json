@@ -1,30 +1,42 @@
 {
-  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee, monthly the recurring one. Set a price to null to show 'Price on consult'. from: true shows 'From' before the setup price. Set on Dec 11, 2026 against Zoho One, Odoo, Zoho Books/Inventory, greytHR and partner setup fees.",
+  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee (setupMax makes it a range), monthly the recurring one. Set a price to null to show 'Price on consult'. modulePrices is the one-time price of each module, shown on its card and in the module showcase. Set by Sudarshan on Dec 11, 2026: 360 CRM 60,000 plus 2,500 a month; each other module 5,000 to 8,000 by how much code it carries.",
+  "modulePrices": {
+    "delegation": 5000,
+    "kpi": 5000,
+    "workflow": 6000,
+    "procurement": 6000,
+    "sales": 6500,
+    "inventory": 7000,
+    "payments": 7500,
+    "payroll": 8000
+  },
   "plans": [
     {
       "name": "Single module",
       "for": "Fix the one problem that costs you most, first.",
-      "setup": 60000,
-      "monthly": 2500,
+      "setup": 5000,
+      "setupMax": 8000,
+      "unit": "one-time, per module",
+      "monthly": null,
+      "showModules": true,
       "includes": [
-        "One module of your choice",
         "Up to 25 users",
         "Set up around how you work today",
         "Your existing data brought in",
-        "Training for each role on your team",
-        "Updates and support in the monthly fee"
+        "Training for each role on your team"
       ]
     },
     {
       "name": "360° CRM",
       "for": "All eight tools on one set of records.",
-      "setup": 240000,
-      "monthly": 12000,
+      "setup": 60000,
+      "monthly": 2500,
       "featured": true,
       "includes": [
         "All eight modules",
         "Up to 25 users, larger teams quoted",
         "One login, one set of roles, one audit trail",
+        "Alerts from every module in one place",
         "Your existing data brought in",
         "Training for each role on your team",
         "Updates and support in the monthly fee"
@@ -33,14 +45,13 @@
     {
       "name": "Custom workflows",
       "for": "Steps only your business has.",
-      "setup": 75000,
+      "setup": null,
       "monthly": null,
       "includes": [
         "Designed with you on the consult",
         "Built on the same records and roles",
         "Final price once the scope is agreed"
-      ],
-      "from": true
+      ]
     }
   ]
 }
