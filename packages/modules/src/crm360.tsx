@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   useRows, getEntity, save, useAuth, permsFor, Link, Badge, Panel, PageHeader, Modal, Button, C,
@@ -6,6 +6,7 @@ import {
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
 import { payProfile, health, reminderText, statementText } from './collect'
+import { CALL_OUTCOMES } from './crm-data'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -91,6 +92,10 @@ function Profile({ c }: { c: R }) {
   const [modal, setModal] = useState<null | { kind: 'remind' | 'statement'; title: string; body: string; inv?: R }>(null)
   const [dealOpen, setDealOpen] = useState(false); const [dealValue, setDealValue] = useState('')
   const [act, setAct] = useState({ type: 'Call', note: '', next: '' })
+  // A call in progress: started by the Call button, ended by logging how it went.
+  const [call, setCall] = useState<null | { start: number; outcome: string; note: string; next: string }>(null)
+  const [, setTick] = useState(0)
+  useEffect(() => { if (!call) return; const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t) }, [call])
 
   // The one thing most worth doing for this customer today.
   const next: { title: string; why: string; button?: { label: string; go: () => void } } = overdue.length
@@ -109,7 +114,7 @@ function Profile({ c }: { c: R }) {
     ...payments.filter((x) => ids.has(x.invoice)).map((x) => ({ id: `p-${x.id}`, at: x.date, title: <>Paid {moneyCompact(+x.amount)} by {x.mode}</>, detail: refLabel('invoices', x.invoice), tone: 'green' as const })),
     ...myQuotes.map((x) => ({ id: `q-${x.id}`, at: x.date, title: <>Quote {x.number} · {x.status}</>, detail: moneyCompact(+x.total), tone: 'violet' as const })),
     ...reminders.filter((x) => ids.has(x.invoice) && x.status !== 'Scheduled').map((x) => ({ id: `r-${x.id}`, at: x.scheduledOn, title: <>{x.channel} reminder ({x.tone ?? 'Gentle'})</>, detail: `${x.status}${x.promisedOn ? `, promised ${fmtDate(x.promisedOn)}` : ''}`, tone: x.status === 'Failed' ? 'red' as const : 'amber' as const })),
-    ...acts.filter((x) => x.customer === c.id).map((x) => ({ id: `a-${x.id}`, at: x.date, title: <>{x.type}: {x.note}</>, who: x.by, tone: 'slate' as const })),
+    ...acts.filter((x) => x.customer === c.id).map((x) => ({ id: `a-${x.id}`, at: x.date, title: <>{x.type}: {x.note}</>, detail: x.type === 'Call' && x.outcome ? `${x.outcome}${+x.minutes > 0 ? `, ${x.minutes} min` : ''}` : undefined, who: x.by, tone: x.type === 'Call' && x.outcome && x.outcome !== 'Connected' ? 'amber' as const : 'slate' as const })),
     ...deals.map((l) => (l.lastActivity ? { id: `d-${l.id}`, at: l.lastActivity, title: <>Deal {l.stage === 'Won' ? 'won' : l.stage === 'Lost' ? 'lost' : `at ${l.stage}`}</>, detail: moneyCompact(+l.value), tone: l.stage === 'Won' ? 'green' as const : l.stage === 'Lost' ? 'red' as const : 'teal' as const } : null)),
     ...followUps.filter((x) => deals.some((l) => l.id === x.lead) && x.status === 'Done').map((x) => ({ id: `f-${x.id}`, at: x.dueDate, title: <>{x.type}: {x.title}</>, tone: 'slate' as const })),
   ]
@@ -121,6 +126,18 @@ function Profile({ c }: { c: R }) {
     run('activities', { date: todayISO(), customer: c.id, type: act.type, note: act.note.trim(), by: user?.name }, `${act.type} logged for ${c.name}`)
     if (act.next && open[0] && can('followUps')) run('followUps', { title: `Next step with ${c.name}`, lead: open[0].id, type: 'Call', dueDate: act.next, assignee: open[0].owner, status: 'Open' }, `Logged, and next step booked for ${fmtDate(act.next)}`)
     setAct({ type: act.type, note: '', next: '' })
+  }
+  const startCall = () => { if (can('activities')) setCall({ start: Date.now(), outcome: 'Connected', note: '', next: '' }) }
+  const secs = call ? Math.max(0, Math.floor((Date.now() - call.start) / 1000)) : 0
+  const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10) }
+  const pickOutcome = (o: string) => call && setCall({ ...call, outcome: o, next: call.next || (['No answer', 'Busy', 'Call back later'].includes(o) && open[0] ? tomorrow() : '') })
+  const endCall = () => {
+    if (!call) return
+    const minutes = call.outcome === 'Connected' ? Math.max(1, Math.round(secs / 60)) : 0
+    const note = call.note.trim() || (call.outcome === 'Connected' ? `Spoke with ${c.contact || c.name}` : call.outcome)
+    run('activities', { date: todayISO(), customer: c.id, type: 'Call', outcome: call.outcome, minutes, note, by: user?.name }, `Call logged for ${c.name}`)
+    if (call.next && open[0] && can('followUps')) run('followUps', { title: `${call.outcome === 'Connected' ? 'Next step' : 'Call again'} with ${c.name}`, lead: open[0].id, type: 'Call', dueDate: call.next, assignee: open[0].owner, status: 'Open' }, `Call logged, and ${call.outcome === 'Connected' ? 'next step' : 'a retry'} booked for ${fmtDate(call.next)}`)
+    setCall(null)
   }
   const send = () => {
     if (!modal) return
@@ -159,7 +176,7 @@ function Profile({ c }: { c: R }) {
             <p className="mt-1 text-[13px] text-mute">{[c.contact, c.phone, c.email].filter(Boolean).join(' · ')}</p>
             {c.gstin && <p className="mono mt-0.5 text-[12px] text-faint">GSTIN {c.gstin}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
-              {c.phone && <a className="btn btn-ghost !py-1.5" href={`tel:${String(c.phone).replace(/[^\d+]/g, '')}`}>Call</a>}
+              {c.phone && <a className="btn btn-ghost !py-1.5" href={`tel:${String(c.phone).replace(/[^\d+]/g, '')}`} onClick={startCall}>Call</a>}
               {c.phone && <a className="btn btn-ghost !py-1.5" href={waLink(c.phone, `Hi ${c.contact || c.name},`)} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
               {c.email && <a className="btn btn-ghost !py-1.5" href={mailLink(c.email, '', `Hi ${c.contact || c.name},\n\n`)}>Email</a>}
             </div>
@@ -180,6 +197,24 @@ function Profile({ c }: { c: R }) {
         </p>
         <p className="mt-2 text-[12.5px] text-mute">Health is based on: {h.why.join('; ')}.</p>
       </section>
+
+      {call && (
+        <section className="card p-5" aria-live="polite" style={{ borderColor: 'color-mix(in srgb, var(--accent) 35%, transparent)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><p className="kicker">On a call</p><p className="display text-[20px] font-semibold">{c.contact || c.name} <span className="mono text-[16px] text-mute">{String(Math.floor(secs / 60)).padStart(2, '0')}:{String(secs % 60).padStart(2, '0')}</span></p></div>
+            <p className="text-[12.5px] text-mute">Your phone places the call. When it ends, note how it went and log it.</p>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="How did the call go">
+            {CALL_OUTCOMES.map((o) => <button key={o} type="button" role="radio" aria-checked={call.outcome === o} onClick={() => pickOutcome(o)} className={`rounded-full border px-3 py-1 text-[12.5px] font-medium transition ${call.outcome === o ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line2 text-mute hover:text-ink'}`}>{o}</button>)}
+          </div>
+          <form onSubmit={(e) => { e.preventDefault(); endCall() }} className="mt-3 flex flex-wrap items-center gap-2">
+            <input className="input min-w-[200px] flex-1" placeholder={call.outcome === 'Connected' ? 'What did you agree?' : 'Anything to note? (optional)'} value={call.note} onChange={(e) => setCall({ ...call, note: e.target.value })} aria-label="Call notes" />
+            {open[0] && can('followUps') && <label className="flex items-center gap-1.5 text-[12px] text-mute">{call.outcome === 'Connected' ? 'Next step' : 'Call again'}<input type="date" className="input !w-auto !py-1" min={todayISO()} value={call.next} onChange={(e) => setCall({ ...call, next: e.target.value })} aria-label="Next step date" /></label>}
+            <Button type="button" onClick={() => setCall(null)}>Discard</Button>
+            <Button variant="primary" type="submit">Log call</Button>
+          </form>
+        </section>
+      )}
 
       <section className="card flex flex-wrap items-center gap-4 p-5" style={{ background: 'var(--accent-soft)', borderColor: 'color-mix(in srgb, var(--accent) 25%, transparent)' }}>
         <div className="min-w-0 flex-1"><p className="kicker !text-accent-ink">Next best step</p><p className="display text-[20px] font-semibold leading-snug">{next.title}</p><p className="text-[13px] text-mute">{next.why}</p></div>

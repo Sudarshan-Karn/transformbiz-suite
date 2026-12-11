@@ -11,6 +11,8 @@ const NOTES: Record<string, string[]> = {
   Note: ['Prefers calls after 4 pm', 'Decision maker is the owner, not purchase'],
 }
 const TYPES = Object.keys(NOTES)
+/** How a call ended. Logged from the call panel on the Customer 360 page. */
+export const CALL_OUTCOMES = ['Connected', 'No answer', 'Busy', 'Call back later', 'Wrong number']
 
 /** Calls, meetings, visits and notes logged against a customer: the timeline every CRM keeps. */
 export const activities: Entity = {
@@ -19,11 +21,13 @@ export const activities: Entity = {
   fields: [
     f.date('date', 'Date', { required: true }), f.ref('customer', 'Customer', 'customers', { required: true }),
     f.sel('type', 'Type', TYPES, { filter: true, required: true }), f.text('note', 'What happened', { required: true }),
+    f.sel('outcome', 'Call outcome', CALL_OUTCOMES, { filter: true }), f.num('minutes', 'Minutes on call'),
     f.text('by', 'Logged by'),
   ],
-  stats: [{ label: 'Logged', agg: 'count' }, { label: 'This week', agg: 'count', where: (r) => !!r.date && r.date >= new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10) && r.date <= todayISO() }],
+  stats: [{ label: 'Logged', agg: 'count' }, { label: 'Calls connected', agg: 'count', where: (r) => r.type === 'Call' && r.outcome === 'Connected' }, { label: 'This week', agg: 'count', where: (r) => !!r.date && r.date >= new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10) && r.date <= todayISO() }],
   seed: (r) => A(N.customers * 3).map((i) => {
     const type = r.pick(TYPES)
-    return { date: r.day(-r.int(0, 70)), customer: `customers-${(i % N.customers) + 1}`, type, note: r.pick(NOTES[type]), by: r.pick(['Priya Nair', 'Rohan Mehta', 'Vikram Singh']) }
+    const call = type === 'Call' ? (r.int(0, 9) < 6 ? { outcome: 'Connected', minutes: r.int(2, 14) } : { outcome: r.pick(['No answer', 'Busy', 'Call back later']), minutes: 0 }) : {}
+    return { date: r.day(-r.int(0, 70)), customer: `customers-${(i % N.customers) + 1}`, type, note: r.pick(NOTES[type]), by: r.pick(['Priya Nair', 'Rohan Mehta', 'Vikram Singh']), ...call }
   }),
 }
