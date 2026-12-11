@@ -9,3 +9,7 @@ import { workflow } from './workflow'
 
 export { delegation, kpi, sales, paymentsMod as payments, inventory, procurement, payrollMod as payroll, workflow }
 export const ALL_MODULES = [delegation, kpi, sales, paymentsMod, inventory, procurement, payrollMod, workflow]
+
+import { DelegationHome, KpiHome, SalesHome, PaymentsHome, InventoryHome, ProcurementHome, PayrollHome, WorkflowHome } from './homes'
+delegation.home = DelegationHome; kpi.home = KpiHome; sales.home = SalesHome; paymentsMod.home = PaymentsHome
+inventory.home = InventoryHome; procurement.home = ProcurementHome; payrollMod.home = PayrollHome; workflow.home = WorkflowHome

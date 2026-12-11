@@ -1,8 +1,8 @@
-import { StrictMode } from 'react'
+import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowRight, CheckCircle2, Layers, Sparkles, TrendingUp } from 'lucide-react'
+import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import { ALL_MODULES } from '@tb/modules'
-import { icon } from '@tb/core'
+import { themeStyle, Logo } from '@tb/core/src/Login'
 import '@tb/core/src/styles.css'
 import fallback from './demos.json'
 
@@ -15,67 +15,130 @@ const demos = Object.fromEntries(Object.entries(fallback).map(([k, v]) => {
 })) as Record<keyof typeof fallback, { url: string; live: boolean }>
 
 const SITE = 'https://www.transformbiz.co.in'
-const ID: Record<string, keyof typeof fallback> = { delegation: 'delegation', kpi: 'kpi', sales: 'sales', payments: 'payments', inventory: 'inventory', procurement: 'procurement', payroll: 'payroll', workflow: 'workflow' }
-const hue = (h: number) => ({ ['--accent' as any]: `hsl(${h} 78% 56%)`, ['--accent-strong' as any]: `hsl(${h} 78% 44%)`, ['--accent-soft' as any]: `hsl(${h} 100% 97%)` })
+const CONSULT = `${SITE}/contact-us/`
 
-function Wrapper({ live, href, children, ...rest }: { live: boolean; href: string; children: React.ReactNode } & React.HTMLAttributes<HTMLElement>) {
-  return live ? <a href={href} {...(rest as any)}>{children}</a> : <div aria-disabled="true" {...(rest as any)}>{children}</div>
+function Demo({ id, label, primary = true }: { id: keyof typeof fallback; label: string; primary?: boolean }) {
+  const d = demos[id]
+  const cls = `btn ${primary ? 'btn-primary' : 'btn-ghost'} !px-5 !py-2.5`
+  return d.live
+    ? <a href={d.url} className={cls}>{label}<ArrowRight size={15} /></a>
+    : <button disabled className={cls} title="This demo is being finished">{label} — coming soon</button>
+}
+
+const ROLES = [
+  ['Owner', 'Sees everything, including team, roles and settings.'],
+  ['Manager', 'Creates, edits and approves. Cannot delete or change roles.'],
+  ['Staff', 'Does the day-to-day entry. Can raise requests, cannot approve them.'],
+  ['Viewer', 'Read-only. For your CA, auditor or a partner.'],
+]
+
+function Browser({ src, alt }: { src: string; alt: string }) {
+  return (
+    <div className="overflow-hidden border border-line2 bg-surface shadow-[0_30px_60px_-30px_rgba(26,24,18,.35)]">
+      <div className="flex items-center gap-1.5 border-b border-line bg-paper2 px-3 py-2"><i className="h-2 w-2 rounded-full bg-line2" /><i className="h-2 w-2 rounded-full bg-line2" /><i className="h-2 w-2 rounded-full bg-line2" /></div>
+      <img src={src} alt={alt} className="block w-full" loading="lazy" />
+    </div>
+  )
 }
 
 function App() {
-  const crm = demos.crm
+  const [i, setI] = useState(0)
+  const mods = ALL_MODULES
+  const m = mods[i]
+  const id = m.id as keyof typeof fallback
   return (
-    <div className="min-h-full">
-      <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-        <div className="flex items-center gap-2.5"><div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-strong text-white"><Sparkles size={18} /></div><span className="text-lg font-extrabold tracking-tight">Transform<span className="text-accent">Biz</span></span></div>
-        <a href={`${SITE}/contact-us/`} target="_blank" rel="noreferrer" className="btn btn-primary">Book a free consult</a>
+    <div className="min-h-full bg-paper text-ink">
+      <header className="mx-auto flex max-w-[1240px] items-center justify-between px-6 py-5">
+        <Logo />
+        <nav className="flex items-center gap-6 text-[14px]">
+          <a href="#week" className="hidden text-mute hover:text-ink sm:inline">Your week</a>
+          <a href="#crm" className="hidden text-mute hover:text-ink sm:inline">360° CRM</a>
+          <a href={CONSULT} target="_blank" rel="noreferrer" className="btn btn-primary">Book a free consult</a>
+        </nav>
       </header>
-      <section className="relative mx-auto max-w-7xl px-6 pb-14 pt-10 text-center">
-        <p className="mx-auto mb-4 inline-flex items-center gap-2 rounded-full bg-accent-soft px-4 py-1.5 text-sm font-semibold text-accent"><TrendingUp size={15} />Built for growing MSMEs</p>
-        <h1 className="mx-auto max-w-4xl text-4xl font-extrabold leading-[1.1] tracking-tight sm:text-6xl">Stop running your business on <span className="text-accent">Excel & WhatsApp.</span></h1>
-        <p className="mx-auto mt-5 max-w-2xl text-lg text-slate-600">Try the same tools we build for MSME owners — live, with real-looking data and role-based logins. Pick a problem below and click through it yourself.</p>
-        <div className="mt-8 flex flex-wrap justify-center gap-3">
-          {crm.live
-            ? <a href={crm.url} className="btn btn-primary !px-6 !py-3 text-base"><Layers size={18} />Open the 360° CRM</a>
-            : <button disabled className="btn btn-primary !px-6 !py-3 text-base"><Layers size={18} />360° CRM — coming soon</button>}
-          <a href="#modules" className="btn btn-ghost !px-6 !py-3 text-base">Explore single modules</a>
-        </div>
-        <p className="mt-4 text-sm text-slate-500">No sign-up. One click logs you in as Owner, Manager, Staff or Viewer.</p>
-      </section>
 
-      <section className="mx-auto max-w-7xl px-6 pb-8">
-        <Wrapper live={crm.live} href={crm.url} style={hue(245)} className={`group relative block overflow-hidden rounded-3xl bg-slate-950 p-8 text-white shadow-xl sm:p-12 ${crm.live ? '' : 'cursor-not-allowed'}`}>
-          <div className="pointer-events-none absolute -right-20 -top-20 h-80 w-80 rounded-full bg-accent/40 blur-3xl" />
-          <p className="relative text-sm font-bold uppercase tracking-wider text-accent">All-in-one</p>
-          <h2 className="relative mt-2 max-w-2xl text-3xl font-extrabold tracking-tight sm:text-4xl">TransformBiz 360° CRM</h2>
-          <p className="relative mt-3 max-w-2xl text-slate-300">Delegation, KPIs, sales, payments, inventory, purchase, payroll and custom workflows — one login, one shared customer & product database, one command centre.</p>
-          <div className="relative mt-6 flex flex-wrap gap-2">{ALL_MODULES.map((m) => <span key={m.id} className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold ring-1 ring-white/15">{m.short}</span>)}</div>
-          {crm.live
-            ? <span className="relative mt-7 inline-flex items-center gap-2 font-bold">Launch live demo <ArrowRight size={18} className="transition group-hover:translate-x-1" /></span>
-            : <span className="relative mt-7 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-sm font-bold ring-1 ring-white/20">Coming soon — being finalised</span>}
-        </Wrapper>
-      </section>
-
-      <section id="modules" className="mx-auto max-w-7xl px-6 py-12">
-        <h2 className="text-center text-3xl font-extrabold tracking-tight">Or start with just the problem that hurts most</h2>
-        <p className="mx-auto mt-2 max-w-xl text-center text-slate-500">Every module works standalone — and plugs into the 360° CRM when you're ready.</p>
-        <div className="mt-10 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-          {ALL_MODULES.map((m) => { const I = icon(m.icon); const d = demos[ID[m.id]]; const [r1, r2] = m.results.split('|').map((s) => s.trim()); return (
-            <div key={m.id} style={hue(m.hue)} className="card flex flex-col p-6 transition hover:-translate-y-1 hover:shadow-xl">
-              <div className="mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-accent-soft text-accent"><I size={24} /></div>
-              <h3 className="text-lg font-bold">{m.name}</h3>
-              <p className="mt-1.5 text-sm font-medium text-rose-600">{m.problem}</p>
-              <ul className="mt-4 space-y-2">{m.features.map((x) => <li key={x} className="flex items-start gap-2 text-sm text-slate-600"><CheckCircle2 size={16} className="mt-0.5 shrink-0 text-accent" />{x}</li>)}</ul>
-              <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs font-semibold leading-relaxed text-emerald-700">{r1}<br />{r2}</div>
-              {d.live
-                ? <a href={d.url} className="btn btn-primary mt-5 justify-center">Try live demo <ArrowRight size={15} /></a>
-                : <button disabled aria-disabled className="btn btn-ghost mt-5 justify-center">Demo coming soon</button>}
-            </div>) })}
+      <section className="mx-auto max-w-[1240px] px-6 pb-16 pt-14 sm:pt-20">
+        <p className="kicker mb-5" style={{ color: '#b45309' }}>Built for MSMEs moving off Excel and WhatsApp</p>
+        <h1 className="display max-w-[960px] text-[44px] font-medium leading-[1.05] sm:text-[84px]">The business runs on <em className="italic" style={{ color: '#b45309' }}>memory</em>. It shouldn’t have to.</h1>
+        <p className="mt-7 max-w-[620px] text-[18px] leading-relaxed text-mute">Approvals stuck on someone’s desk. Payments you chase by phone. Stock you count by eye. Try the tools we build to fix each one — real screens, sample data, and a login for every role on your team.</p>
+        <div className="mt-9 flex flex-wrap items-center gap-3">
+          <a href="#week" className="btn btn-primary !px-6 !py-3">Find your problem<ArrowRight size={16} /></a>
+          <Demo id="crm" label="Open the 360° CRM" primary={false} />
         </div>
       </section>
 
-      <footer className="border-t border-slate-200 bg-white py-8 text-center text-sm text-slate-500">
-        Demo data is fictional. Want this configured for your business? <a className="font-semibold text-accent hover:underline" href={`${SITE}/contact-us/`} target="_blank" rel="noreferrer">Talk to TransformBiz →</a>
+      <section id="week" className="border-y border-line2 bg-paper2/60">
+        <div className="mx-auto max-w-[1240px] px-6 py-16">
+          <p className="kicker mb-3">Which of these sounds like your week?</p>
+          <div className="grid gap-10 lg:grid-cols-[400px_minmax(0,1fr)]">
+            <ol className="border-t border-line2">
+              {mods.map((x, k) => (
+                <li key={x.id} className="border-b border-line2">
+                  <button onClick={() => setI(k)} aria-pressed={k === i} className="group flex w-full items-start gap-4 py-4 text-left">
+                    <span className="mono mt-1 w-6 text-[12px]" style={{ color: k === i ? x.accent : '#a29b8a' }}>{String(k + 1).padStart(2, '0')}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className={`display block text-[20px] leading-snug transition ${k === i ? '' : 'text-mute group-hover:text-ink'}`}>“{x.quote}”</span>
+                      {k === i && <span className="kicker mt-2 block" style={{ color: x.accent }}>{x.name}</span>}
+                    </span>
+                    <i className="mt-2 h-2 w-2 shrink-0 rounded-full transition" style={{ background: k === i ? x.accent : 'transparent', boxShadow: k === i ? 'none' : 'inset 0 0 0 1px #cfc7b2' }} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+
+            <div key={m.id} className="fade-in lg:sticky lg:top-6 lg:self-start" style={themeStyle(m.accent)}>
+              <Browser src={`${import.meta.env.BASE_URL}shots/${m.id}.jpg`} alt={`${m.name} — ${m.homeLabel} screen`} />
+              <div className="mt-7 grid gap-8 sm:grid-cols-[1fr_1fr]">
+                <div>
+                  <h2 className="display text-[30px] font-semibold leading-tight">{m.name}</h2>
+                  <p className="mt-2 text-[15px] leading-relaxed text-mute">{m.tagline}</p>
+                  <ul className="mt-4 space-y-1.5 text-[14px]">{m.features.map((f) => <li key={f} className="flex gap-2"><span style={{ color: m.accent }}>—</span>{f}</li>)}</ul>
+                </div>
+                <div>
+                  <div className="grid grid-cols-2 gap-5 border-t-2 border-ink pt-4">
+                    {m.proof.map((p) => <div key={p.label}><p className="display text-[34px] font-semibold leading-none" style={{ color: m.accent }}>{p.big}</p><p className="mt-1.5 text-[12.5px] leading-snug text-mute">{p.label}</p></div>)}
+                  </div>
+                  <p className="mt-2 text-[11.5px] text-faint">Typical results our clients target — not a guarantee.</p>
+                  <div className="mt-5 flex flex-wrap items-center gap-3"><Demo id={id} label={`Try the ${m.homeLabel}`} /></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="crm" className="bg-ink text-paper">
+        <div className="mx-auto grid max-w-[1240px] items-center gap-12 px-6 py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+          <div>
+            <p className="kicker mb-4" style={{ color: '#e8a14a' }}>Or take all eight</p>
+            <h2 className="display text-[40px] font-medium leading-[1.08] sm:text-[56px]">One set of records. Every module reads from it.</h2>
+            <p className="mt-6 max-w-[480px] text-[17px] leading-relaxed text-paper/70">Change a customer once and approvals, invoices, reminders and reports all see it. The 360° CRM is the eight tools above on a shared foundation, with one login, one set of roles and one audit trail.</p>
+            <div className="mt-8"><Demo id="crm" label="Open the 360° CRM" /></div>
+          </div>
+          <div><img src={`${import.meta.env.BASE_URL}shots/crm.jpg`} alt="360° CRM command centre" className="w-full border border-paper/15 shadow-2xl" loading="lazy" /></div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-[1240px] px-6 py-20">
+        <p className="kicker mb-3">Role control, built in</p>
+        <h2 className="display max-w-[760px] text-[34px] font-medium leading-tight sm:text-[44px]">Your accountant shouldn’t see payroll. Your new hire shouldn’t approve their own leave.</h2>
+        <div className="mt-10 grid border-t-2 border-ink sm:grid-cols-4">
+          {ROLES.map(([r, d], k) => (
+            <div key={r} className={`py-5 sm:px-6 ${k ? 'sm:border-l sm:border-line2' : 'sm:pl-0'}`}><p className="display text-[24px] font-semibold">{r}</p><p className="mt-2 text-[14px] leading-snug text-mute">{d}</p></div>
+          ))}
+        </div>
+        <p className="mt-6 text-[14px] text-mute">Every demo has a “Viewing as” switch at the top, so you can try each role in one click.</p>
+      </section>
+
+      <section className="border-t border-line2 bg-paper2/60">
+        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-6 px-6 py-14">
+          <h2 className="display max-w-[640px] text-[32px] font-medium leading-tight sm:text-[40px]">Want this running around <em>your</em> business?</h2>
+          <a href={CONSULT} target="_blank" rel="noreferrer" className="btn btn-primary !px-6 !py-3">Book a free consult<ArrowUpRight size={16} /></a>
+        </div>
+      </section>
+      <footer className="mx-auto flex max-w-[1240px] flex-wrap justify-between gap-3 px-6 py-8 text-[12.5px] text-faint">
+        <span>© {new Date().getFullYear()} TransformBiz · <a className="underline-offset-2 hover:underline" href={SITE} target="_blank" rel="noreferrer">transformbiz.co.in</a></span>
+        <span>Demo environment — all data is fictional and stays in your browser.</span>
       </footer>
     </div>
   )

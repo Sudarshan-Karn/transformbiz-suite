@@ -20,7 +20,7 @@ const movements: Entity = {
 }
 
 export const inventory: ModuleDef = {
-  id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', hue: 215,
+  id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', accent: "#1F5F99", homeLabel: "Stock room", quote: "Either we're out of the fast movers or cash is stuck in the slow ones.", proof: [{ big: "35–40%", label: "lower inventory cost" }, { big: "Zero", label: "stockouts on tracked items" }],
   tagline: 'End stockouts and overstocking. Multi-location visibility, auto-reorder points and expiry tracking.',
   problem: 'Stockouts & overstocking tying up capital', results: '35–40% cost reduction | Zero stockouts | 15–20% less wastage',
   features: ['Multi-location visibility', 'Auto-reorder points', 'Barcode/RFID integration', 'Expiry date tracking'],

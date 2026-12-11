@@ -104,9 +104,13 @@ export interface ModuleDef {
   results: string
   features: string[]
   icon: string
-  hue: number // accent hue 0-360
+  accent: string // hex, muted earthy tone used as the module's single accent
+  homeLabel: string // name of the module's home screen, e.g. "Collections desk"
+  quote: string // the pain, in the owner's own words
+  proof: { big: string; label: string }[] // the module's headline results
   entities: Entity[]
-  dashboard: Widget[]
+  dashboard?: Widget[]
+  home?: () => ReactNode
   pages?: CustomPage[]
 }
 

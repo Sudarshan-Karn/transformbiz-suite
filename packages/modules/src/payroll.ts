@@ -48,7 +48,7 @@ const statutory: Entity = {
 }
 
 export const payrollMod: ModuleDef = {
-  id: 'payroll', name: 'HR Payroll Management', short: 'HR & Payroll', icon: 'usercheck', hue: 290,
+  id: 'payroll', name: 'HR Payroll Management', short: 'HR & Payroll', icon: 'usercheck', accent: "#8A5A00", homeLabel: "Payroll run", quote: "Payroll eats three days every month and one slip means a compliance notice.", proof: [{ big: "2 hrs", label: "for payroll, down from 3 days" }, { big: "100%", label: "payroll accuracy" }],
   tagline: 'Payroll in 2 hours, not 3 days. Automated salary calculation, PF/ESI/TDS compliance and attendance in one place.',
   problem: 'Manual payroll errors & compliance challenges', results: '100% payroll accuracy | Process in 2 hrs instead of 3 days | Save ₹5–10L/yr',
   features: ['Automated salary calculations', 'Tax compliance (PF/ESI/TDS)', 'Leave & attendance tracking', 'Audit-ready records'],

@@ -1,17 +1,17 @@
 import { Component, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ChevronDown, ExternalLink, LogOut, Menu, Search, X, ArrowRight } from 'lucide-react'
-import type { Entity, ModuleDef, Role, User } from './types'
+import { ChevronDown, LogOut, Menu, Search, X, ArrowUpRight } from 'lucide-react'
+import type { Entity, ModuleDef, User } from './types'
 import { getRows, initDB, useRows } from './db'
 import { setRegistry, cell } from './registry'
 import { AuthProvider, ROLE_INFO, ROLES, permsFor, useAuth } from './auth'
-import { Login, Logo, BRAND_URL } from './Login'
-import { Dashboard, Kpi } from './Dashboard'
+import { Login, Logo, BRAND_URL, themeStyle } from './Login'
 import { EntityPage } from './EntityPage'
 import { ActivityPage, SettingsPage, TeamPage } from './Admin'
 import { icon } from './icons'
-import { Avatar, Badge } from './ui'
-import { cn } from './util'
+import { Avatar } from './ui'
+import { Brief, Hl, Panel } from './viz'
+import { cn, moneyCompact, todayISO, daysBetween } from './util'
 import './styles.css'
 
 class Boundary extends Component<{ children: ReactNode }, { err: boolean }> {
@@ -21,7 +21,7 @@ class Boundary extends Component<{ children: ReactNode }, { err: boolean }> {
     if (!this.state.err) return this.props.children
     return (
       <div className="grid h-full place-items-center p-6 text-center">
-        <div><h1 className="text-xl font-bold">Something went wrong</h1><p className="mt-1 text-sm text-slate-500">Your data is safe. Reload to continue, or reset the demo data if this keeps happening.</p>
+        <div><h1 className="display text-2xl font-semibold">Something went wrong</h1><p className="mt-1 text-sm text-mute">Your data is safe. Reload to continue, or reset the demo data if this keeps happening.</p>
           <div className="mt-4 flex justify-center gap-2"><button className="btn btn-primary" onClick={() => location.reload()}>Reload</button>
             <button className="btn btn-ghost" onClick={() => { Object.keys(localStorage).filter((k) => k.startsWith('tb:')).forEach((k) => localStorage.removeItem(k)); location.href = '/' }}>Reset demo data</button></div></div>
       </div>
@@ -35,13 +35,11 @@ function uniq(mods: ModuleDef[]): Entity[] {
   return [...m.values()]
 }
 
-const hueStyle = (h: number) => ({ ['--hue' as any]: h, ['--accent' as any]: `hsl(${h} 78% 56%)`, ['--accent-strong' as any]: `hsl(${h} 78% 44%)`, ['--accent-soft' as any]: `hsl(${h} 100% 97%)` })
-
-function NavItem({ to, icon: ic, label, end, onClick }: { to: string; icon: string; label: string; end?: boolean; onClick?: () => void }) {
+function NavItem({ to, icon: ic, label, end, count }: { to: string; icon: string; label: string; end?: boolean; count?: number }) {
   const I = icon(ic)
   return (
-    <NavLink to={to} end={end} onClick={onClick} className={({ isActive }) => cn('flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition', isActive ? 'bg-accent text-white shadow-md shadow-accent/25' : 'text-slate-400 hover:bg-white/5 hover:text-white')}>
-      <I size={18} />{label}
+    <NavLink to={to} end={end} className={({ isActive }) => cn('group flex items-center gap-2.5 border-l-2 py-[7px] pl-3 pr-3 text-[13.5px] transition', isActive ? 'border-accent bg-surface font-semibold text-ink' : 'border-transparent text-mute hover:bg-paper/70 hover:text-ink')}>
+      <I size={16} strokeWidth={1.7} className="shrink-0" /><span className="flex-1 truncate">{label}</span>{count ? <span className="mono text-[11px] text-faint">{count}</span> : null}
     </NavLink>
   )
 }
@@ -56,7 +54,6 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
   useEffect(() => { setOpen(false); setMenu(false) }, [loc.pathname])
   const activeId = loc.pathname.match(/^\/m\/([^/]+)/)?.[1]
   const active = mods.find((m) => m.id === activeId)
-  const ents = useMemo(() => uniq(mods), [mods])
   useEffect(() => { document.title = `${active?.name ?? (suite ? '360° CRM' : mods[0].name)} · TransformBiz Demo` }, [active, suite, mods])
 
   const results = useMemo(() => {
@@ -72,26 +69,27 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
     return out
   }, [q, mods, user])
 
+  const accent = active?.accent ?? (suite ? '#1a1812' : mods[0].accent)
   const sidebar = (
-    <div className="flex h-full flex-col bg-slate-950 px-3 py-4">
-      <div className="px-2 pb-5"><Logo light /></div>
-      <nav className="flex-1 space-y-5 overflow-y-auto pr-1">
-        {suite && <NavItem to="/" end icon="dashboard" label="360° Command Centre" />}
+    <div className="flex h-full flex-col border-r border-line2 bg-paper2">
+      <div className="px-5 pb-5 pt-6"><Logo sub={suite ? '360° CRM' : mods[0].name} /></div>
+      <nav className="flex-1 space-y-5 overflow-y-auto pb-4">
+        {suite && <NavItem to="/" end icon="dashboard" label="Command centre" />}
         {mods.map((m) => {
           const isOpen = !suite || m.id === activeId
           const vis = m.entities.filter((e) => permsFor(e, user!.role).includes('view'))
           const pages = (m.pages ?? []).filter((p) => !p.roles || p.roles.includes(user!.role))
           return (
-            <div key={m.id}>
+            <div key={m.id} style={themeStyle(m.accent)}>
               {suite && (
-                <Link to={`/m/${m.id}`} className="mb-1 flex items-center justify-between rounded-lg px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-300">
-                  <span className="flex items-center gap-2"><span className="h-1.5 w-1.5 rounded-full" style={{ background: `hsl(${m.hue} 80% 62%)` }} />{m.short}</span>
-                  <ChevronDown size={14} className={cn('transition', isOpen && 'rotate-180')} />
+                <Link to={`/m/${m.id}`} className="mb-0.5 flex items-center justify-between px-5 py-1.5 hover:text-ink">
+                  <span className="kicker flex items-center gap-2"><i className="inline-block h-2 w-2 rounded-full" style={{ background: m.accent }} />{m.short}</span>
+                  <ChevronDown size={13} className={cn('text-faint transition', isOpen && 'rotate-180')} />
                 </Link>
               )}
               {isOpen && (
-                <div className="space-y-0.5" style={hueStyle(m.hue)}>
-                  <NavItem to={`/m/${m.id}`} end icon="dashboard" label="Dashboard" />
+                <div>
+                  <NavItem to={`/m/${m.id}`} end icon={m.icon} label={m.homeLabel} />
                   {vis.map((e) => <NavItem key={e.key} to={`/m/${m.id}/e/${e.key}`} icon={e.icon} label={e.plural} />)}
                   {pages.map((p) => <NavItem key={p.path} to={`/m/${m.id}/p/${p.path}`} icon={p.icon} label={p.label} />)}
                 </div>
@@ -99,66 +97,66 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
             </div>
           )
         })}
-        <div>
-          <p className="mb-1 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">Administration</p>
-          <div className="space-y-0.5" style={hueStyle(active?.hue ?? 245)}>
-            <NavItem to="/team" icon="usercog" label="Team & Roles" />
-            <NavItem to="/activity" icon="history" label="Activity log" />
-            <NavItem to="/settings" icon="settings" label="Settings" />
-          </div>
+        <div style={themeStyle(accent)}>
+          <p className="kicker px-5 pb-1">Administration</p>
+          <NavItem to="/team" icon="usercog" label="Team & roles" />
+          <NavItem to="/activity" icon="history" label="Audit trail" />
+          <NavItem to="/settings" icon="settings" label="Settings" />
         </div>
       </nav>
-      <a href={`${BRAND_URL}/contact-us/`} target="_blank" rel="noreferrer" className="mt-4 block rounded-2xl bg-gradient-to-br from-accent to-accent-strong p-4 text-white shadow-lg">
-        <p className="text-sm font-bold">Want this for your business?</p>
-        <p className="mt-0.5 text-xs text-white/80">Get it set up and customised by TransformBiz.</p>
-        <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold">Book a free consult <ArrowRight size={14} /></span>
+      <a href={`${BRAND_URL}/contact-us/`} target="_blank" rel="noreferrer" className="m-3 block border border-line2 bg-surface p-4 transition hover:border-ink">
+        <p className="display text-[16px] font-semibold leading-tight">Want this in your business?</p>
+        <p className="mt-1 text-[12px] text-mute">We configure it around how you already work.</p>
+        <span className="mt-2.5 inline-flex items-center gap-1 text-[12.5px] font-semibold">Book a free consult <ArrowUpRight size={14} /></span>
       </a>
     </div>
   )
 
   return (
-    <div className="flex h-full" style={hueStyle(active?.hue ?? 245)}>
-      <aside className="hidden w-64 shrink-0 lg:block">{sidebar}</aside>
-      {open && <div className="fixed inset-0 z-40 lg:hidden"><div className="absolute inset-0 bg-black/50" onClick={() => setOpen(false)} /><div className="absolute inset-y-0 left-0 w-64">{sidebar}</div></div>}
+    <div className="flex h-full" style={themeStyle(accent)}>
+      <aside className="hidden w-[252px] shrink-0 lg:block">{sidebar}</aside>
+      {open && <div className="fixed inset-0 z-40 lg:hidden"><div className="absolute inset-0 bg-ink/50" onClick={() => setOpen(false)} /><div className="absolute inset-y-0 left-0 w-[270px]">{sidebar}</div></div>}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="z-30 flex items-center gap-3 border-b border-slate-200/70 bg-white/80 px-4 py-3 backdrop-blur sm:px-8">
-          <button aria-label="Open menu" className="rounded-lg p-2 hover:bg-slate-100 lg:hidden" onClick={() => setOpen(true)}><Menu size={20} /></button>
-          <div className="relative max-w-md flex-1">
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input className="input !rounded-full bg-slate-50 pl-9" placeholder={suite ? 'Search customers, invoices, products, people…' : 'Search records…'} value={q} onChange={(e) => setQ(e.target.value)} />
-            {q && <button className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" onClick={() => setQ('')}><X size={14} /></button>}
+        <header className="z-30 flex items-center gap-3 border-b border-line2 bg-paper px-4 py-2.5 sm:px-8">
+          <button aria-label="Open menu" className="rounded-md p-2 hover:bg-paper2 lg:hidden" onClick={() => setOpen(true)}><Menu size={20} /></button>
+          <div className="relative max-w-sm flex-1">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+            <input className="input !border-line !bg-surface/60 !pl-9" placeholder={suite ? 'Find a customer, invoice, item, person…' : 'Find a record…'} value={q} onChange={(e) => setQ(e.target.value)} />
+            {q && <button aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 text-faint" onClick={() => setQ('')}><X size={14} /></button>}
             {results.length > 0 && (
-              <div className="card absolute left-0 right-0 top-12 z-50 overflow-hidden p-1.5 shadow-xl">
+              <div className="card absolute left-0 right-0 top-11 z-50 p-1 shadow-xl">
                 {results.map(({ e, mod, row }, i) => { const I = icon(e.icon); return (
-                  <button key={i} onClick={() => { setQ(''); nav(`/m/${mod.id}/e/${e.key}`) }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-slate-50">
-                    <I size={16} className="text-slate-400" /><span className="flex-1 truncate text-sm font-medium">{String(row[e.titleField])}</span><span className="text-xs text-slate-400">{e.label}</span>
+                  <button key={i} onClick={() => { setQ(''); nav(`/m/${mod.id}/e/${e.key}`) }} className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-paper">
+                    <I size={15} className="text-faint" /><span className="flex-1 truncate text-[13.5px] font-medium">{String(row[e.titleField])}</span><span className="text-[12px] text-faint">{e.label}</span>
                   </button>) })}
               </div>
             )}
           </div>
           <div className="ml-auto flex items-center gap-3">
-            <a href={BRAND_URL} target="_blank" rel="noreferrer" className="hidden items-center gap-1 text-sm font-medium text-slate-500 hover:text-accent sm:flex">transformbiz.co.in<ExternalLink size={13} /></a>
+            <div className="hidden items-center gap-2.5 md:flex">
+              <span className="kicker">Viewing as</span>
+              <div className="flex overflow-hidden rounded-md border border-line2 bg-surface" role="group" aria-label="Switch demo role">
+                {ROLES.map((r) => { const u = users.find((x) => x.role === r); return u ? (
+                  <button key={r} onClick={() => login(u)} aria-pressed={u.id === user!.id || (user!.role === r)} className={cn('border-l border-line2 px-3 py-1.5 text-[12.5px] font-medium transition first:border-l-0', user!.role === r ? 'bg-ink text-paper' : 'text-mute hover:bg-paper hover:text-ink')}>{ROLE_INFO[r].label}</button>) : null })}
+              </div>
+            </div>
             <div className="relative">
-              <button onClick={() => setMenu(!menu)} className="flex items-center gap-2.5 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 hover:shadow-sm">
-                <Avatar name={user!.name} size={30} />
-                <div className="hidden text-left sm:block"><p className="text-sm font-semibold leading-tight">{user!.name}</p><p className="text-[11px] leading-tight text-slate-500">{ROLE_INFO[user!.role].label}</p></div>
-                <ChevronDown size={14} className="text-slate-400" />
+              <button onClick={() => setMenu(!menu)} aria-label="Account menu" className="flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 hover:bg-paper2">
+                <Avatar name={user!.name} size={30} /><span className="hidden text-[13px] font-medium sm:block">{user!.name.split(' ')[0]}</span><ChevronDown size={14} className="text-faint" />
               </button>
               {menu && (
-                <div className="card absolute right-0 top-12 z-50 w-72 p-2 shadow-xl">
-                  <p className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">Switch demo role</p>
-                  {ROLES.map((r) => { const u = users.find((x) => x.role === r); return u ? (
-                    <button key={r} onClick={() => login(u)} className={cn('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-slate-50', u.id === user!.id && 'bg-accent-soft')}>
-                      <Avatar name={u.name} size={28} /><div className="flex-1"><p className="text-sm font-semibold">{u.name}</p></div><Badge value={ROLE_INFO[r].label} tone={r === 'owner' ? 'violet' : r === 'manager' ? 'blue' : r === 'staff' ? 'teal' : 'slate'} />
-                    </button>) : null })}
-                  <div className="my-1 h-px bg-slate-100" />
-                  <button onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"><LogOut size={16} />Sign out</button>
+                <div className="card absolute right-0 top-11 z-50 w-64 p-1.5 shadow-xl">
+                  <p className="px-3 pb-1 pt-2 text-[12px] text-mute">{user!.name}<br /><span className="text-faint">{ROLE_INFO[user!.role].label} · {user!.title}</span></p>
+                  <p className="kicker px-3 pb-1 pt-3 md:hidden">Switch role</p>
+                  <div className="md:hidden">{ROLES.map((r) => { const u = users.find((x) => x.role === r); return u ? <button key={r} onClick={() => login(u)} className={cn('flex w-full items-center justify-between rounded px-3 py-2 text-left text-[13.5px] hover:bg-paper', user!.role === r && 'font-semibold')}>{ROLE_INFO[r].label}{user!.role === r && <span className="text-accent">●</span>}</button> : null })}</div>
+                  <div className="my-1 h-px bg-line" />
+                  <button onClick={logout} className="flex w-full items-center gap-2 rounded px-3 py-2 text-[13.5px] text-mute hover:bg-paper hover:text-ink"><LogOut size={15} />Sign out</button>
                 </div>
               )}
             </div>
           </div>
         </header>
-        <main className="flex-1 overflow-y-auto p-4 sm:p-8">{children}</main>
+        <main className="flex-1 overflow-y-auto px-4 py-7 sm:px-8 sm:py-9">{children}</main>
       </div>
     </div>
   )
@@ -169,7 +167,7 @@ function ModuleRoute({ mods, kind }: { mods: ModuleDef[]; kind: 'dash' | 'entity
   const { user } = useAuth()
   const mod = mods.find((m) => m.id === moduleId)
   if (!mod) return <Navigate to="/" replace />
-  if (kind === 'dash') return <Dashboard mod={mod} base={`/m/${mod.id}/e`} />
+  if (kind === 'dash') { const H = mod.home; return H ? <div className="fade-in"><H /></div> : null }
   if (kind === 'entity') {
     const e = mod.entities.find((x) => x.key === key)
     if (!e) return <Navigate to={`/m/${mod.id}`} replace />
@@ -185,51 +183,78 @@ function ModuleRoute({ mods, kind }: { mods: ModuleDef[]; kind: 'dash' | 'entity
 function NoAccess({ what }: { what: string }) {
   const { user } = useAuth()
   return (
-    <div className="grid place-items-center py-24 text-center fade-in">
-      <div className="mb-4 grid h-16 w-16 place-items-center rounded-2xl bg-rose-50 text-rose-500"><X size={28} /></div>
-      <h2 className="text-xl font-bold">No access to {what}</h2>
-      <p className="mt-1 max-w-sm text-sm text-slate-500">Your role (<b>{ROLE_INFO[user!.role].label}</b>) doesn't include this area. Switch role from the top-right menu to see how access changes.</p>
+    <div className="fade-in mx-auto max-w-md py-24 text-center">
+      <p className="kicker mb-3">Restricted</p>
+      <h2 className="display text-[30px] font-semibold leading-tight">{what} isn't available to a {ROLE_INFO[user!.role].label}.</h2>
+      <p className="mt-3 text-[13.5px] text-mute">This is the role control working as designed. Use <b className="text-ink">Viewing as</b> at the top to see the same screen as an Owner or Manager.</p>
     </div>
   )
 }
 
+/** Cross-module briefing for the 360° CRM: what needs a human today, drawn from every module. */
 function Home({ mods }: { mods: ModuleDef[] }) {
   const { user } = useAuth()
+  const approvals = useRows('approvals'), invoices = useRows('invoices'), products = useRows('products'), leaves = useRows('leaves')
+  const kpis = useRows('kpis'), follow = useRows('followUps'), pos = useRows('purchaseOrders'), runs = useRows('runs'), fil = useRows('statutory')
+  const customers = useRows('customers'), vendors = useRows('vendors'), employees = useRows('employees'), leads = useRows('leads')
+  const pend = approvals.filter((r) => r.status === 'Pending'), over = invoices.filter((r) => r.status === 'Overdue')
+  const overAmt = over.reduce((a, r) => a + (+r.balance || 0), 0), reorder = products.filter((r) => r.status !== 'In Stock')
+  const items = [
+    { m: 'delegation', t: `${pend.length} approvals waiting for a decision`, v: moneyCompact(pend.reduce((a, r) => a + (+r.amount || 0), 0)), to: '/m/delegation', n: pend.length },
+    { m: 'payments', t: `${over.length} invoices past due`, v: moneyCompact(overAmt), to: '/m/payments', n: over.length },
+    { m: 'inventory', t: `${reorder.length} items at or below reorder level`, v: '', to: '/m/inventory', n: reorder.length },
+    { m: 'sales', t: `${follow.filter((r) => r.status === 'Overdue').length} follow-ups missed, ${leads.filter((r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage)).length} deals going cold`, v: moneyCompact(leads.filter((r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage)).reduce((a, r) => a + (+r.value || 0), 0)), to: '/m/sales', n: follow.filter((r) => r.status === 'Overdue').length + 1 },
+    { m: 'kpi', t: `${kpis.filter((r) => r.status === 'Off Track').length} KPIs off target`, v: '', to: '/m/kpi', n: kpis.filter((r) => r.status === 'Off Track').length },
+    { m: 'procurement', t: `${pos.filter((r) => r.status === 'Draft').length} purchase orders in draft`, v: moneyCompact(pos.filter((r) => r.status === 'Draft').reduce((a, r) => a + (+r.amount || 0), 0)), to: '/m/procurement', n: pos.filter((r) => r.status === 'Draft').length },
+    { m: 'payroll', t: `${leaves.filter((r) => r.status === 'Pending').length} leave requests, ${fil.filter((r) => r.status !== 'Filed').length} statutory filings open`, v: '', to: '/m/payroll', n: leaves.filter((r) => r.status === 'Pending').length + fil.filter((r) => r.status !== 'Filed').length },
+    { m: 'workflow', t: `${runs.filter((r) => r.status === 'Failed').length} automation runs failed`, v: '', to: '/m/workflow', n: runs.filter((r) => r.status === 'Failed').length },
+  ].filter((x) => x.n > 0)
+  const first = user!.name.split(' ')[0]
   return (
     <div className="fade-in">
-      <div className="relative mb-8 overflow-hidden rounded-3xl bg-slate-950 p-8 text-white sm:p-10">
-        <div className="pointer-events-none absolute -right-16 -top-16 h-72 w-72 rounded-full bg-accent/40 blur-3xl" />
-        <p className="relative text-sm font-semibold text-accent">TransformBiz 360° CRM</p>
-        <h1 className="relative mt-2 max-w-2xl text-3xl font-extrabold tracking-tight sm:text-4xl">Welcome, {user!.name.split(' ')[0]}. Your whole business, one screen.</h1>
-        <p className="relative mt-3 max-w-2xl text-slate-300">Eight connected modules share the same customers, products, people and invoices — so nothing is typed twice and nothing falls through the cracks.</p>
+      <Brief kicker={`Command centre · ${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}`}>
+        {first}, <Hl>{pend.length} approvals</Hl> are waiting on you and customers owe <Hl tone="bad">{moneyCompact(overAmt)}</Hl> past due. <Hl tone="warn">{reorder.length} items</Hl> need reordering.
+      </Brief>
+      <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
+        <Panel title="Needs a human today" kicker="Across all modules" pad={false}>
+          <ul className="divide-y divide-line">
+            {items.map((it) => { const m = mods.find((x) => x.id === it.m)!; return (
+              <li key={it.m}><Link to={it.to} className="group flex items-center gap-4 px-5 py-3.5 transition hover:bg-paper/70">
+                <i className="h-8 w-[3px] shrink-0 rounded-full" style={{ background: m.accent }} />
+                <div className="min-w-0 flex-1"><p className="kicker !text-[10.5px]">{m.short}</p><p className="truncate text-[14px] font-medium">{it.t}</p></div>
+                {it.v && <span className="mono text-[13px] text-mute">{it.v}</span>}
+                <ArrowUpRight size={16} className="text-faint transition group-hover:text-ink" />
+              </Link></li>) })}
+          </ul>
+        </Panel>
+        <Panel title="One set of records" kicker="Shared by every module">
+          <p className="mb-4 text-[13.5px] leading-relaxed text-mute">Change a customer, product or person once and every module sees it. Nothing is typed twice.</p>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-5">
+            {[['Customers', customers.length], ['Suppliers', vendors.length], ['Products', products.length], ['People', employees.length], ['Invoices', invoices.length], ['Open deals', leads.filter((r) => !['Won', 'Lost'].includes(r.stage)).length]].map(([l, n]) => (
+              <div key={l as string}><dt className="kicker">{l}</dt><dd className="display text-[30px] font-semibold leading-tight">{n}</dd></div>
+            ))}
+          </dl>
+        </Panel>
       </div>
-      <h2 className="mb-4 text-lg font-bold">Business health at a glance</h2>
-      <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {mods.map((m) => { const k = m.dashboard.find((w) => w.type === 'kpi'); const kk = m.dashboard.filter((w) => w.type === 'kpi')[1]; return (
-          <div key={m.id} style={hueStyle(m.hue)} className="contents">
-            {k && k.type === 'kpi' && <Link to={`/m/${m.id}`} aria-label={`Open ${m.name}`} className="block transition hover:-translate-y-0.5"><Kpi w={{ ...k, hint: `${m.short} →` }} /></Link>}
-            {kk && kk.type === 'kpi' && mods.indexOf(m) < 0 && <Kpi w={kk} />}
-          </div>) })}
-      </div>
-      <h2 className="mb-4 text-lg font-bold">Your modules</h2>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {mods.map((m) => { const I = icon(m.icon); return (
-          <Link key={m.id} to={`/m/${m.id}`} style={hueStyle(m.hue)} className="card group p-5 transition hover:-translate-y-1 hover:shadow-lg">
-            <div className="mb-4 grid h-11 w-11 place-items-center rounded-xl bg-accent-soft text-accent"><I size={22} /></div>
-            <h3 className="font-bold text-slate-900">{m.name}</h3>
-            <p className="mt-1.5 text-sm leading-relaxed text-slate-500">{m.tagline}</p>
-            <p className="mt-3 text-xs font-semibold text-emerald-600">{m.results.split('|')[0]}</p>
-            <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-accent">Open module <ArrowRight size={15} className="transition group-hover:translate-x-1" /></span>
-          </Link>) })}
-      </div>
+      <h2 className="kicker mb-3 mt-10">The eight modules</h2>
+      <ol className="divide-y divide-line2 border-y border-line2">
+        {mods.map((m, i) => (
+          <li key={m.id}><Link to={`/m/${m.id}`} style={themeStyle(m.accent)} className="group grid items-baseline gap-x-6 gap-y-1 py-5 transition hover:bg-surface/70 sm:grid-cols-[48px_1.1fr_1.6fr_auto] sm:px-3">
+            <span className="display text-[22px] text-faint">{String(i + 1).padStart(2, '0')}</span>
+            <span className="display text-[22px] font-semibold leading-tight group-hover:text-accent-ink">{m.name}</span>
+            <span className="text-[13.5px] text-mute">{m.problem}. <span className="text-ink">{m.proof[0].big} {m.proof[0].label}.</span></span>
+            <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-accent-ink">{m.homeLabel}<ArrowUpRight size={15} /></span>
+          </Link></li>
+        ))}
+      </ol>
     </div>
   )
 }
 
-function Gate({ ns, mods, suite }: { ns: string; mods: ModuleDef[]; suite: boolean }) {
+function Gate({ mods, suite }: { mods: ModuleDef[]; suite: boolean }) {
   const { user } = useAuth()
   const ents = useMemo(() => uniq(mods), [mods])
-  if (!user) return <div style={hueStyle(mods[0].hue)} className="h-full"><Login mod={mods[0]} suite={suite} /></div>
+  if (!user) return <div style={themeStyle(suite ? '#b45309' : mods[0].accent)} className="h-full overflow-y-auto"><Login mod={mods[0]} suite={suite} /></div>
   return (
     <Shell mods={mods} suite={suite}>
       <Routes>
@@ -237,7 +262,7 @@ function Gate({ ns, mods, suite }: { ns: string; mods: ModuleDef[]; suite: boole
         <Route path="/m/:moduleId" element={<ModuleRoute mods={mods} kind="dash" />} />
         <Route path="/m/:moduleId/e/:key" element={<ModuleRoute mods={mods} kind="entity" />} />
         <Route path="/m/:moduleId/p/:key" element={<ModuleRoute mods={mods} kind="page" />} />
-        <Route path="/team" element={user.role === 'viewer' ? <NoAccess what="Team & Roles" /> : <TeamPage entities={ents} />} />
+        <Route path="/team" element={user.role === 'viewer' ? <NoAccess what="Team & roles" /> : <TeamPage entities={ents} />} />
         <Route path="/activity" element={<ActivityPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -254,8 +279,9 @@ export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: bool
   return function App() {
     return (
       <BrowserRouter>
-        <Boundary><AuthProvider ns={opts.ns}><Gate ns={opts.ns} mods={opts.modules} suite={suite} /></AuthProvider></Boundary>
+        <Boundary><AuthProvider ns={opts.ns}><Gate mods={opts.modules} suite={suite} /></AuthProvider></Boundary>
       </BrowserRouter>
     )
   }
 }
+export { todayISO, daysBetween }

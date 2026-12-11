@@ -52,7 +52,7 @@ const approvals: Entity = {
 }
 
 export const delegation: ModuleDef = {
-  id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', hue: 262,
+  id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', accent: "#3B3FA0", homeLabel: "Decision desk", quote: "Approvals sit on someone's desk for days and nobody knows whose turn it is.", proof: [{ big: "24 hrs", label: "approvals, down from 3–5 days" }, { big: "15–20 hrs", label: "saved every month" }],
   tagline: 'Stop approval bottlenecks. Delegate tasks, route multi-level approvals and keep a complete audit trail.',
   problem: 'Approval bottlenecks blocking business operations', results: 'Reduce approval time from 3–5 days → 24 hours | Save 15–20 hrs/month',
   features: ['Multi-level approval workflows', 'Instant mobile notifications', 'Complete audit trail', 'Role-based access control'],

@@ -35,7 +35,7 @@ const bank: Entity = {
 }
 
 export const paymentsMod: ModuleDef = {
-  id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', hue: 152,
+  id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
   features: ['Automated payment reminders', 'Online payment portal', 'Aging reports & analytics', 'Bank auto-reconciliation'],

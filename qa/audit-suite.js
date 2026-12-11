@@ -30,7 +30,7 @@ const note = (where, what) => { issues.push(`${where}: ${what}`); console.log('I
     if (!h1) { note(t, 'no heading'); continue }
     const rowsBefore = await p.locator('tbody tr').count()
     // tabs
-    const tabs = await p.locator('main button:has(span.rounded-full)').all()
+    const tabs = await p.locator('main [data-tab]').all()
     for (const tb of tabs.slice(0, 8)) { await tb.click().catch(() => note(t, 'tab not clickable')); await p.waitForTimeout(40) }
     if (tabs.length) await tabs[0].click()
     // filters
@@ -96,11 +96,11 @@ const note = (where, what) => { issues.push(`${where}: ${what}`); console.log('I
     await go('/'); await p.evaluate(() => localStorage.removeItem('tb:crm-360:session')); await login(who)
     await go('/m/payroll'); const pay = await p.locator('aside a[href="/m/payroll/e/payroll"]').count()
     if (rules !== 'manager' && pay) note(rules, 'payroll visible in nav')
-    await go('/m/payroll/e/payroll'); if (rules !== 'manager' && !(await p.getByText(/No access/).count())) note(rules, 'payroll URL not blocked')
+    await go('/m/payroll/e/payroll'); if (rules !== 'manager' && !(await p.getByText(/isn't available to a/).count())) note(rules, 'payroll URL not blocked')
     await go('/m/payments/e/invoices'); const del = await p.getByTitle('Delete').count(); if (del) note(rules, 'delete button visible')
     const nw = await p.getByRole('button', { name: /^New Invoice/ }).count(); if (rules === 'viewer' && nw) note(rules, 'viewer can create')
     await go('/m/delegation/e/approvals'); await p.locator('tbody tr').first().click(); const ed = await p.getByRole('button', { name: 'Edit' }).count(); if (rules === 'staff' && ed) note(rules, 'staff can edit approvals'); await p.keyboard.press('Escape')
-    await go('/team'); if (rules === 'viewer' && !(await p.getByText(/No access/).count())) note(rules, 'viewer can open team page')
+    await go('/team'); if (rules === 'viewer' && !(await p.getByText(/isn't available to a/).count())) note(rules, 'viewer can open team page')
     if (rules === 'manager') { if (await p.getByRole('button', { name: /Invite member/ }).count()) note(rules, 'manager can invite') }
   }
   console.log('\nTOTAL ISSUES:', issues.length); issues.forEach((i) => console.log(' -', i))

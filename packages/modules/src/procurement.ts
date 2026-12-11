@@ -25,7 +25,7 @@ const benchmarks: Entity = {
 }
 
 export const procurement: ModuleDef = {
-  id: 'procurement', name: 'Purchase & Supplier Management', short: 'Procurement', icon: 'handshake', hue: 335,
+  id: 'procurement', name: 'Purchase & Supplier Management', short: 'Procurement', icon: 'handshake', accent: "#A3245E", homeLabel: "Buying desk", quote: "I can't tell if the price I paid is fair, or which supplier is slipping.", proof: [{ big: "8–12%", label: "procurement savings" }, { big: "5 → 1", label: "day PO cycle" }],
   tagline: 'Know exactly what you pay and who delivers. Supplier scorecards, PO-to-invoice tracking and price benchmarking.',
   problem: 'No visibility into supplier performance & pricing', results: '8–12% savings on procurement | Reduce PO cycle from 5→1 days',
   features: ['Supplier scorecards', 'PO-to-invoice tracking', 'Price benchmarking', 'Supplier analytics'],

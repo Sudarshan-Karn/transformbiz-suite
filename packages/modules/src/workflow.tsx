@@ -119,7 +119,7 @@ const integrations: Entity = {
 }
 
 export const workflow: ModuleDef = {
-  id: 'workflow', name: 'Custom Workflow Automation', short: 'Workflows', icon: 'workflow', hue: 45,
+  id: 'workflow', name: 'Custom Workflow Automation', short: 'Workflows', icon: 'workflow', accent: "#4B6B12", homeLabel: "Automation room", quote: "Half my team's day is copying data between sheets and chasing people.", proof: [{ big: "40–60%", label: "less manual work" }, { big: "Yours", label: "built around your business" }],
   tagline: "Software that fits your business — not the other way round. Build no-code workflows and connect the tools you already use.",
   problem: "Off-the-shelf software doesn't match your unique processes", results: '40–60% reduction in manual work | Built specifically for YOUR business',
   features: ['No-code workflow builder', 'Full customization capability', 'Integration with your tools', 'Scales with your business'],

@@ -58,7 +58,7 @@ const followUps: Entity = {
 }
 
 export const sales: ModuleDef = {
-  id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', hue: 22,
+  id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', accent: "#C2410C", homeLabel: "Pipeline", quote: "Leads go quiet because nobody remembers to follow up.", proof: [{ big: "25–35%", label: "faster deal closure" }, { big: "+15%", label: "win rate" }],
   tagline: 'From lead to invoice on autopilot. Smart follow-ups, funnel analytics and deal-risk alerts close deals faster.',
   problem: 'Deals stuck in pipeline, lost opportunities', results: 'Close deals 25–35% faster | 15% increase in win rate',
   features: ['Lead-to-invoice automation', 'Smart follow-up reminders', 'Conversion funnel analytics', 'Deal risk identification'],

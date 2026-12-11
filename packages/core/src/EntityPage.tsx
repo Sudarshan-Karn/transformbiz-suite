@@ -1,40 +1,38 @@
 import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Eye, KanbanSquare, Lock, Pencil, Plus, Printer, Table2, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Kanban, Lock, Pencil, Plus, Printer, Table2, Trash2 } from 'lucide-react'
 import type { Entity, Field, QuickAction, Row } from './types'
-import { removeRow, saveRow, useRows } from './db'
+import { getRows, removeRow, saveRow, useRows } from './db'
 import { useAuth } from './auth'
 import { cell, getEntity } from './registry'
-import { aggregate, cn, download, fmtDate, money, moneyCompact, num, toCSV, toneOf } from './util'
+import { aggregate, cn, download, fmtDate, fmtTime, moneyCompact, num, toCSV } from './util'
 import { Badge, Button, Drawer, Empty, Modal, PageHeader, SearchBox } from './ui'
 import { icon as iconOf } from './icons'
-import { getRows } from './db'
 
-const PAGE = 10
+const PAGE = 12
+const isNum = (f: Field) => f.type === 'money' || f.type === 'number' || f.type === 'percent'
 
 function Cell({ f, r }: { f: Field; r: Row }) {
   const v = r[f.key]
   if (f.type === 'select') return v ? <Badge value={v} /> : <>—</>
   if (f.type === 'percent') {
     const n = Number(v) || 0
-    return <div className="flex items-center gap-2"><div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, n)}%` }} /></div><span className="text-xs text-slate-600">{n}%</span></div>
+    return <div className="flex items-center justify-end gap-2"><div className="h-1 w-14 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(0, Math.min(100, n))}%` }} /></div><span>{n}%</span></div>
   }
   if (f.type === 'boolean') return <Badge value={v ? 'Yes' : 'No'} tone={v ? 'green' : 'slate'} />
-  if (f.type === 'money') return <span className="font-semibold tabular-nums text-slate-800">{money(Number(v) || 0)}</span>
-  return <span className="text-slate-700">{cell(f, r)}</span>
+  return <>{cell(f, r)}</>
 }
 
-function Input({ f, value, onChange, disabled }: { f: Field; value: any; onChange: (v: any) => void; disabled?: boolean }) {
-  const common = { disabled, className: 'input' }
+function Input({ f, value, onChange }: { f: Field; value: any; onChange: (v: any) => void }) {
+  const common = { className: 'input' }
   switch (f.type) {
     case 'select':
       return <select {...common} value={value ?? ''} onChange={(e) => onChange(e.target.value)}><option value="">Select…</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select>
     case 'ref': {
       const e = getEntity(f.ref!)
-      const rows = getRows(f.ref!)
-      return <select {...common} value={value ?? ''} onChange={(ev) => onChange(ev.target.value)}><option value="">Select…</option>{rows.map((r) => <option key={r.id} value={r.id}>{String(r[e?.titleField ?? 'id'])}</option>)}</select>
+      return <select {...common} value={value ?? ''} onChange={(ev) => onChange(ev.target.value)}><option value="">Select…</option>{getRows(f.ref!).map((r) => <option key={r.id} value={r.id}>{String(r[e?.titleField ?? 'id'])}</option>)}</select>
     }
     case 'textarea': return <textarea {...common} rows={3} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
-    case 'boolean': return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!value} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-[var(--accent)]" />Enabled</label>
+    case 'boolean': return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-[var(--accent)]" />Yes</label>
     case 'number': case 'money': case 'percent':
       return <input {...common} type="number" value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} />
     case 'date': return <input {...common} type="date" value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
@@ -46,16 +44,29 @@ function Input({ f, value, onChange, disabled }: { f: Field; value: any; onChang
 function PrintSheet({ e, r }: { e: Entity; r: Row }) {
   return (
     <div id="print-sheet" className="hidden print:block">
-      <div className="p-10 text-slate-900">
-        <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4">
-          <div><h1 className="text-2xl font-bold">TransformBiz Demo Pvt. Ltd.</h1><p className="text-sm text-slate-500">12, Business Park, Mumbai 400001 · GSTIN 27ABCDE1234F1Z5</p></div>
-          <div className="text-right"><p className="text-xl font-bold uppercase tracking-wide">{e.label}</p><p className="text-sm">{String(r[e.titleField] ?? '')}</p></div>
+      <div className="p-10 text-black">
+        <div className="flex items-start justify-between border-b-2 border-black pb-4">
+          <div><h1 className="display text-2xl font-bold">TransformBiz Demo Pvt. Ltd.</h1><p className="text-sm">12, Business Park, Mumbai 400001 · GSTIN 27ABCDE1234F1Z5</p></div>
+          <div className="text-right"><p className="display text-xl font-bold uppercase tracking-wide">{e.label}</p><p className="mono text-sm">{String(r[e.titleField] ?? '')}</p></div>
         </div>
         <table className="mt-6 w-full text-sm"><tbody>
-          {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <tr key={f.key} className="border-b border-slate-200"><td className="w-1/3 py-2 font-medium text-slate-500">{f.label}</td><td className="py-2 font-semibold">{cell(f, r)}</td></tr>)}
+          {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <tr key={f.key} className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">{f.label}</td><td className="py-2 font-semibold">{cell(f, r)}</td></tr>)}
         </tbody></table>
-        <p className="mt-10 text-xs text-slate-400">Generated from TransformBiz demo · This is sample data for demonstration.</p>
+        <p className="mt-10 text-xs text-stone-500">Generated from the TransformBiz demo. Sample data for demonstration only.</p>
       </div>
+    </div>
+  )
+}
+
+function History({ e, r }: { e: Entity; r: Row }) {
+  const log = (useRows('_activity') as any[]).filter((a) => a.entity === e.label && a.label === String(r[e.titleField] ?? '')).slice(0, 5)
+  if (!log.length) return null
+  return (
+    <div className="mt-8 border-t border-line pt-5">
+      <p className="kicker mb-3">History</p>
+      <ol className="space-y-2.5 border-l border-line2 pl-4">
+        {log.map((a) => <li key={a.id} className="relative text-[13px]"><i className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-accent" /><b className="font-medium">{a.user}</b> <span className="text-mute">{a.action}</span> <span className="text-faint">· {fmtTime(a.at)}</span></li>)}
+      </ol>
     </div>
   )
 }
@@ -85,10 +96,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
     let r = rows
     if (tabField && tab !== 'All') r = r.filter((x) => x[tabField.key] === tab)
     for (const [k, v] of Object.entries(filters)) if (v) r = r.filter((x) => String(x[k]) === v)
-    if (q.trim()) {
-      const s = q.toLowerCase()
-      r = r.filter((x) => e.fields.some((f) => cell(f, x).toLowerCase().includes(s)))
-    }
+    if (q.trim()) { const s = q.toLowerCase(); r = r.filter((x) => e.fields.some((f) => cell(f, x).toLowerCase().includes(s))) }
     if (sort) {
       const f = e.fields.find((f) => f.key === sort.key)
       r = [...r].sort((a, b) => {
@@ -103,7 +111,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE))
   const cur = Math.min(page, pages - 1)
   const pageRows = filtered.slice(cur * PAGE, cur * PAGE + PAGE)
-  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2200) }
+  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2400) }
 
   const openCreate = () => { setDraft({ id: '' }); setErrors({}); setDrawer({ mode: 'create', row: { id: '' } }) }
   const openRow = (r: Row, mode: 'view' | 'edit' = 'view') => { setDraft({ ...r }); setErrors({}); setDrawer({ mode, row: r }) }
@@ -125,72 +133,71 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
     if (a.patch) saveRow(e, { ...r, ...a.patch(r) }, user!.name, a.verb)
     flash(a.toast ?? `${labelOf(a, r)} ✓`); setDrawer(null)
   }
-  const ACT_CLS = { green: 'bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100', red: 'bg-rose-50 text-rose-700 ring-rose-200 hover:bg-rose-100', blue: 'bg-sky-50 text-sky-700 ring-sky-200 hover:bg-sky-100', slate: 'bg-slate-50 text-slate-700 ring-slate-200 hover:bg-slate-100' }
-  const ActBtn = ({ a, r, small }: { a: QuickAction; r: Row; small?: boolean }) => { const I = a.icon ? iconOf(a.icon) : null; return <button onClick={(ev) => { ev.stopPropagation(); runAction(a, r) }} className={cn('inline-flex items-center gap-1.5 rounded-lg font-semibold ring-1 ring-inset transition', small ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-2 text-sm', ACT_CLS[a.tone ?? 'slate'])}>{I && <I size={small ? 13 : 15} />}{labelOf(a, r)}</button> }
+  const ACT: Record<string, string> = { green: 'border-emerald-700/40 text-emerald-800 hover:bg-emerald-700 hover:text-white', red: 'border-red-700/40 text-red-800 hover:bg-red-700 hover:text-white', blue: 'border-blue-700/40 text-blue-800 hover:bg-blue-700 hover:text-white', slate: 'border-line2 text-ink hover:bg-ink hover:text-paper' }
+  const ActBtn = ({ a, r, small }: { a: QuickAction; r: Row; small?: boolean }) => { const I = a.icon ? iconOf(a.icon) : null; return <button data-action onClick={(ev) => { ev.stopPropagation(); runAction(a, r) }} className={cn('inline-flex items-center gap-1.5 rounded-md border bg-surface font-medium transition', small ? 'px-2.5 py-1 text-[12px]' : 'px-3.5 py-1.5 text-[13.5px]', ACT[a.tone ?? 'slate'])}>{I && <I size={small ? 12 : 14} strokeWidth={2} />}{labelOf(a, r)}</button> }
 
   const toggleSort = (k: string) => setSort((s) => (s?.key === k ? (s.dir === 'asc' ? { key: k, dir: 'desc' } : null) : { key: k, dir: 'asc' }))
-
   const kb = e.kanban ? e.fields.find((f) => f.key === e.kanban)! : null
   const stats = e.stats ?? []
 
   return (
     <div className="fade-in">
-      <PageHeader icon={e.icon} title={e.plural} subtitle={e.description}
+      <PageHeader kicker={`${e.label} register`} title={e.plural} subtitle={e.description}
         actions={<>
-          <Button onClick={() => download(`${e.key}.csv`, toCSV(filtered, e.fields))}><Download size={16} />Export CSV</Button>
-          {canCreate ? <Button variant="primary" onClick={openCreate}><Plus size={16} />New {e.label}</Button>
-            : <span className="flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-500"><Lock size={13} />Read-only for your role</span>}
+          <Button onClick={() => download(`${e.key}.csv`, toCSV(filtered, e.fields))}><Download size={15} />Export CSV</Button>
+          {canCreate ? <Button variant="primary" onClick={openCreate}><Plus size={15} />New {e.label}</Button>
+            : <span className="flex items-center gap-1.5 border border-line2 px-3 py-1.5 text-[12.5px] text-mute"><Lock size={12} />Read-only for your role</span>}
         </>} />
 
       {stats.length > 0 && (
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="mb-6 grid grid-cols-2 divide-line2 border-b border-line2 pb-5 sm:flex sm:divide-x">
           {stats.map((s, i) => {
             const rs = s.where ? rows.filter(s.where) : rows
             const v = aggregate(rs, s.agg, s.field)
-            return <div key={i} className="card px-4 py-3"><p className="text-xs font-medium text-slate-500">{s.label}</p><p className="mt-1 text-xl font-bold">{s.format === 'money' ? moneyCompact(v) : num(v)}</p></div>
+            return <div key={i} className="py-2 sm:px-7 sm:first:pl-0"><dt className="kicker">{s.label}</dt><dd data-stat className="display mt-1 text-[28px] font-semibold leading-none">{s.format === 'money' ? moneyCompact(v) : num(v)}</dd></div>
           })}
-        </div>
+        </dl>
       )}
 
       <div className="card overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line p-3.5">
           <div className="w-full sm:w-64"><SearchBox value={q} onChange={(v) => { setQ(v); setPage(0) }} placeholder={`Search ${e.plural.toLowerCase()}…`} /></div>
           {filterFields.map((f) => (
-            <select key={f.key} className="input !w-auto" value={filters[f.key] ?? ''} onChange={(ev) => { setFilters({ ...filters, [f.key]: ev.target.value }); setPage(0) }}>
+            <select key={f.key} aria-label={f.label} className="input !w-auto" value={filters[f.key] ?? ''} onChange={(ev) => { setFilters({ ...filters, [f.key]: ev.target.value }); setPage(0) }}>
               <option value="">{f.label}: all</option>{f.options!.map((o) => <option key={o}>{o}</option>)}
             </select>
           ))}
-          <div className="ml-auto flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-            <button onClick={() => setView('table')} className={cn('rounded-md p-1.5', view === 'table' ? 'bg-white shadow-sm text-accent' : 'text-slate-500')} title="Table"><Table2 size={16} /></button>
-            {kb && <button onClick={() => setView('board')} className={cn('rounded-md p-1.5', view === 'board' ? 'bg-white shadow-sm text-accent' : 'text-slate-500')} title="Board"><KanbanSquare size={16} /></button>}
+          <div className="ml-auto flex overflow-hidden rounded-md border border-line2">
+            <button onClick={() => setView('table')} title="Table" className={cn('p-2', view === 'table' ? 'bg-ink text-paper' : 'text-mute hover:bg-paper')}><Table2 size={15} /></button>
+            {kb && <button onClick={() => setView('board')} title="Board" className={cn('border-l border-line2 p-2', view === 'board' ? 'bg-ink text-paper' : 'text-mute hover:bg-paper')}><Kanban size={15} /></button>}
           </div>
         </div>
 
         {tabField && view === 'table' && (
-          <div className="flex gap-1 overflow-x-auto border-b border-slate-100 px-4 pt-2">
+          <div className="flex gap-0.5 overflow-x-auto border-b border-line px-3">
             {['All', ...tabField.options!].map((t) => {
               const n = t === 'All' ? rows.length : rows.filter((r) => r[tabField.key] === t).length
-              return <button key={t} onClick={() => { setTab(t); setPage(0) }} className={cn('whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold transition', tab === t ? 'border-accent text-accent' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t} <span className="ml-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">{n}</span></button>
+              return <button key={t} data-tab onClick={() => { setTab(t); setPage(0) }} className={cn('whitespace-nowrap border-b-2 px-3 py-2.5 text-[13px] transition', tab === t ? 'border-accent font-semibold text-ink' : 'border-transparent text-mute hover:text-ink')}>{t} <span className="mono ml-1 text-[11px] text-faint">{n}</span></button>
             })}
           </div>
         )}
 
         {view === 'board' && kb ? (
-          <div className="flex gap-4 overflow-x-auto bg-slate-50/60 p-4">
+          <div className="flex gap-4 overflow-x-auto bg-paper p-4">
             {kb.options!.map((col) => {
               const items = filtered.filter((r) => r[kb.key] === col)
               return (
                 <div key={col} className="w-72 shrink-0" onDragOver={(ev) => canEdit && ev.preventDefault()}
                   onDrop={(ev) => { const id = ev.dataTransfer.getData('text'); const r = rows.find((x) => x.id === id); if (r) move(r, col) }}>
-                  <div className="mb-2 flex items-center justify-between px-1"><div className="flex items-center gap-2"><Badge value={col} /></div><span className="text-xs font-semibold text-slate-400">{items.length}</span></div>
-                  <div className="min-h-24 space-y-2.5 rounded-xl bg-slate-100/70 p-2">
+                  <div className="mb-2 flex items-center justify-between border-b-2 border-ink pb-1.5"><Badge value={col} /><span className="mono text-[12px] text-mute">{items.length}</span></div>
+                  <div className="min-h-24 space-y-2">
                     {items.map((r) => (
                       <div key={r.id} draggable={canEdit} onDragStart={(ev) => ev.dataTransfer.setData('text', r.id)} onClick={() => openRow(r)}
-                        className="cursor-pointer rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-                        <p className="text-sm font-semibold text-slate-800">{String(r[e.titleField])}</p>
-                        {e.subtitleField && <p className="mt-0.5 text-xs text-slate-500">{cell(e.fields.find((f) => f.key === e.subtitleField)!, r)}</p>}
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                          {tableFields.filter((f) => f.key !== e.titleField && f.key !== e.subtitleField && f.key !== kb.key && (f.type === 'money' || f.type === 'date' || (f.type === 'select'))).slice(0, 3).map((f) => f.type === 'select' ? <Badge key={f.key} value={r[f.key]} /> : <span key={f.key} className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">{f.type === 'money' ? moneyCompact(r[f.key]) : fmtDate(r[f.key])}</span>)}
+                        className="cursor-pointer rounded-md border border-line bg-surface p-3 transition hover:border-ink">
+                        <p className="text-[13.5px] font-medium leading-snug">{String(r[e.titleField])}</p>
+                        {e.subtitleField && <p className="mt-0.5 text-[12px] text-mute">{cell(e.fields.find((f) => f.key === e.subtitleField)!, r)}</p>}
+                        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+                          {tableFields.filter((f) => f.key !== e.titleField && f.key !== e.subtitleField && f.key !== kb.key && (f.type === 'money' || f.type === 'date' || f.type === 'select')).slice(0, 3).map((f) => f.type === 'select' ? <Badge key={f.key} value={r[f.key]} /> : <span key={f.key} className="mono text-mute">{f.type === 'money' ? moneyCompact(r[f.key]) : fmtDate(r[f.key])}</span>)}
                         </div>
                       </div>
                     ))}
@@ -200,15 +207,15 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
             })}
           </div>
         ) : filtered.length === 0 ? (
-          <Empty title={`No ${e.plural.toLowerCase()} found`} hint="Try changing your search or filters.">{canCreate && <Button variant="primary" onClick={openCreate}><Plus size={16} />Add the first one</Button>}</Empty>
+          <Empty title={`No ${e.plural.toLowerCase()} found`} hint="Try a different search or filter.">{canCreate && <Button variant="primary" onClick={openCreate}><Plus size={15} />Add the first one</Button>}</Empty>
         ) : (
           <>
             <div className="overflow-x-auto">
               <table className="tbl w-full">
                 <thead><tr>
                   {tableFields.map((f) => (
-                    <th key={f.key} onClick={() => toggleSort(f.key)} className="cursor-pointer select-none hover:text-slate-900">
-                      <span className="inline-flex items-center gap-1">{f.label}{sort?.key === f.key && (sort.dir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}</span>
+                    <th key={f.key} onClick={() => toggleSort(f.key)} className={cn('cursor-pointer select-none hover:text-ink', isNum(f) && 'num')}>
+                      <span className="inline-flex items-center gap-1">{f.label}{sort?.key === f.key && (sort.dir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}</span>
                     </th>
                   ))}
                   <th className="text-right">Actions</th>
@@ -216,13 +223,12 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
                 <tbody>
                   {pageRows.map((r) => (
                     <tr key={r.id} className="cursor-pointer" onClick={() => openRow(r)}>
-                      {tableFields.map((f, i) => <td key={f.key} className={cn(i === 0 && 'font-semibold')}><Cell f={f} r={r} /></td>)}
+                      {tableFields.map((f, i) => <td key={f.key} className={cn(isNum(f) && 'num', i === 0 && 'font-medium')}><Cell f={f} r={r} /></td>)}
                       <td className="text-right" onClick={(ev) => ev.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
                           {actionsFor(r).slice(0, 2).map((a, i) => <ActBtn key={i} a={a} r={r} small />)}
-                          <button title="View" aria-label="View" onClick={() => openRow(r)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Eye size={16} /></button>
-                          {canEdit && <button title="Edit" aria-label="Edit" onClick={() => openRow(r, 'edit')} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-accent"><Pencil size={16} /></button>}
-                          {canDelete && <button title="Delete" aria-label="Delete" onClick={() => setDel(r)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={16} /></button>}
+                          {canEdit && <button title="Edit" aria-label="Edit" onClick={() => openRow(r, 'edit')} className="rounded p-1.5 text-faint hover:bg-paper hover:text-ink"><Pencil size={15} /></button>}
+                          {canDelete && <button title="Delete" aria-label="Delete" onClick={() => setDel(r)} className="rounded p-1.5 text-faint hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button>}
                         </div>
                       </td>
                     </tr>
@@ -230,12 +236,12 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
-              <span>Showing {cur * PAGE + 1}–{Math.min(filtered.length, cur * PAGE + PAGE)} of {filtered.length}</span>
+            <div className="flex items-center justify-between border-t border-line px-4 py-3 text-[13px] text-mute">
+              <span className="mono text-[12px]">{cur * PAGE + 1}–{Math.min(filtered.length, cur * PAGE + PAGE)} of {filtered.length}</span>
               <div className="flex items-center gap-1">
-                <button aria-label="Previous page" disabled={cur === 0} onClick={() => setPage(cur - 1)} className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30"><ChevronLeft size={18} /></button>
-                <span className="px-2 font-medium">{cur + 1} / {pages}</span>
-                <button aria-label="Next page" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)} className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-30"><ChevronRight size={18} /></button>
+                <button aria-label="Previous page" disabled={cur === 0} onClick={() => setPage(cur - 1)} className="rounded p-1.5 hover:bg-paper disabled:opacity-30"><ChevronLeft size={17} /></button>
+                <span className="mono px-1.5 text-[12px]">{cur + 1} / {pages}</span>
+                <button aria-label="Next page" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)} className="rounded p-1.5 hover:bg-paper disabled:opacity-30"><ChevronRight size={17} /></button>
               </div>
             </div>
           </>
@@ -243,29 +249,30 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
       </div>
 
       <Drawer open={!!drawer} onClose={() => setDrawer(null)} wide
-        title={drawer?.mode === 'create' ? `New ${e.label}` : String(drawer?.row[e.titleField] ?? e.label)}
-        subtitle={drawer?.mode === 'view' ? e.label : drawer?.mode === 'edit' ? `Editing ${e.label.toLowerCase()}` : 'Fill in the details below'}
+        title={drawer?.mode === 'create' ? `New ${e.label.toLowerCase()}` : String(drawer?.row[e.titleField] ?? e.label)}
+        subtitle={drawer?.mode === 'view' ? e.label : drawer?.mode === 'edit' ? `Editing ${e.label.toLowerCase()}` : 'New record'}
         footer={drawer?.mode === 'view' ? (<>
           {actionsFor(drawer.row).map((a, i) => <ActBtn key={i} a={a} r={drawer.row} />)}
-          {e.printable && <Button onClick={() => window.print()}><Printer size={16} />Print</Button>}
-          {canDelete && <Button variant="danger" onClick={() => { setDel(drawer!.row); setDrawer(null) }}><Trash2 size={16} />Delete</Button>}
-          {canEdit && <Button variant="primary" onClick={() => setDrawer({ mode: 'edit', row: drawer!.row })}><Pencil size={16} />Edit</Button>}
-        </>) : (<><Button onClick={() => setDrawer(null)}>Cancel</Button><Button variant="primary" onClick={submit}>{drawer?.mode === 'create' ? `Create ${e.label}` : 'Save changes'}</Button></>)}>
-        {drawer?.mode === 'view' ? (
-          <dl className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
-            {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <div key={f.key} className={cn(f.type === 'textarea' && 'sm:col-span-2')}><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">{f.label}</dt><dd className="mt-1 text-sm text-slate-800"><Cell f={f} r={drawer.row} /></dd></div>)}
+          {e.printable && <Button onClick={() => window.print()}><Printer size={15} />Print</Button>}
+          {canDelete && <Button variant="danger" onClick={() => { setDel(drawer!.row); setDrawer(null) }}><Trash2 size={15} />Delete</Button>}
+          {canEdit && <Button variant="primary" onClick={() => setDrawer({ mode: 'edit', row: drawer!.row })}><Pencil size={15} />Edit</Button>}
+        </>) : (<><Button onClick={() => setDrawer(null)}>Cancel</Button><Button variant="primary" onClick={submit}>{drawer?.mode === 'create' ? `Create ${e.label.toLowerCase()}` : 'Save changes'}</Button></>)}>
+        {drawer?.mode === 'view' ? (<>
+          <dl className="grid gap-x-8 sm:grid-cols-2">
+            {e.fields.filter((f) => !(f.hideInForm && f.hideInTable)).map((f) => <div key={f.key} className={cn('border-b border-line py-3', f.type === 'textarea' && 'sm:col-span-2')}><dt className="kicker">{f.label}</dt><dd className={cn('mt-1 text-[14.5px]', isNum(f) && 'mono')}><Cell f={f} r={drawer.row} /></dd></div>)}
           </dl>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <History e={e} r={drawer.row} />
+        </>) : (
+          <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
             {formFields.map((f) => (
               <div key={f.key} className={cn(f.type === 'textarea' && 'sm:col-span-2')}>
-                <label className="mb-1.5 block text-sm font-semibold text-slate-700">{f.label}{f.required && <span className="text-rose-500"> *</span>}</label>
+                <label className="mb-1.5 block text-[12.5px] font-semibold">{f.label}{f.required && <span className="text-red-600"> *</span>}</label>
                 <Input f={f} value={draft[f.key]} onChange={(v) => setDraft({ ...draft, [f.key]: v })} />
-                {f.hint && <p className="mt-1 text-xs text-slate-400">{f.hint}</p>}
-                {errors[f.key] && <p className="mt-1 text-xs font-medium text-rose-600">{errors[f.key]}</p>}
+                {f.hint && <p className="mt-1 text-[12px] text-faint">{f.hint}</p>}
+                {errors[f.key] && <p className="mt-1 text-[12px] font-medium text-red-700">{errors[f.key]}</p>}
               </div>
             ))}
-            {e.fields.some((f) => f.hideInForm) && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500 sm:col-span-2">Some fields (codes, totals, status) are calculated automatically when you save.</p>}
+            {e.fields.some((f) => f.hideInForm) && <p className="border-l-2 border-accent bg-accent-soft px-3 py-2 text-[12.5px] text-mute sm:col-span-2">Codes, totals and status are worked out automatically when you save.</p>}
           </div>
         )}
       </Drawer>
@@ -273,11 +280,10 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
 
       <Modal open={!!del} onClose={() => setDel(null)} title={`Delete this ${e.label.toLowerCase()}?`}
         footer={<><Button onClick={() => setDel(null)}>Cancel</Button><Button variant="danger" onClick={() => { removeRow(e, del!.id, user!.name); setDel(null); flash(`${e.label} deleted`) }}>Delete</Button></>}>
-        <b className="text-slate-800">{String(del?.[e.titleField] ?? '')}</b> will be removed. This is recorded in the activity log.
+        <b className="text-ink">{String(del?.[e.titleField] ?? '')}</b> will be removed and the deletion recorded in the audit trail.
       </Modal>
 
-      {toast && <div className="fade-in fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-xl">{toast}</div>}
+      {toast && <div role="status" className="fade-in fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-md bg-ink px-4 py-2.5 text-[13.5px] font-medium text-paper shadow-xl">{toast}</div>}
     </div>
   )
 }
-export { toneOf }

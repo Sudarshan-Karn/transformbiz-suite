@@ -18,10 +18,10 @@ const conv=p.locator('tbody tr').first().getByRole('button',{name:'Convert to in
 await go('/m/sales/e/invoices'); const invAfter=+(await p.locator('main button:has-text("All") span').first().textContent())
 ok(invAfter===invBefore+1,`convert creates invoice ${invBefore}->${invAfter}`)
 // 3 record payment creates receipt + clears balance
-await go('/m/payments/e/payments'); const rBefore=+(await p.locator('main p.text-xl').first().textContent())
+await go('/m/payments/e/payments'); const rBefore=+(await p.locator('main [data-stat]').first().textContent())
 await go('/m/payments/e/invoices'); await p.locator('main button:has-text("Overdue")').first().click(); await p.waitForTimeout(100)
 await p.locator('tbody tr').first().getByRole('button',{name:'Record payment'}).click();await p.waitForTimeout(250)
-await go('/m/payments/e/payments'); const rAfter=+(await p.locator('main p.text-xl').first().textContent())
+await go('/m/payments/e/payments'); const rAfter=+(await p.locator('main [data-stat]').first().textContent())
 ok(rAfter===rBefore+1,`record payment creates receipt ${rBefore}->${rAfter}`)
 // 4 PO advance
 await go('/m/procurement/e/purchaseOrders'); await p.locator('main button:has-text("Draft")').first().click(); await p.waitForTimeout(100)
@@ -39,5 +39,5 @@ await go('/m/inventory/e/stockMovements'); await p.locator('button[aria-label="N
 await p.locator('main button:has-text("Adjustment")').first().click(); await p.waitForTimeout(150)
 ok((await p.locator('tbody tr').count())>0||(await p.getByText(/No .* found/).count())>0,'filter after paging shows rows or empty state')
 // 8 home tile click
-await go('/'); await p.locator('a[aria-label^="Open "]').first().click(); await p.waitForTimeout(200); ok(/\/m\//.test(p.url()),'home tile navigates to module')
+await go('/'); await p.locator('main a[href^="/m/"]').first().click(); await p.waitForTimeout(200); ok(/\/m\//.test(p.url()),'home tile navigates to module')
 console.log(bad.length?'\nFAILURES:\n'+bad.join('\n'):'\nALL FLOWS PASS');await b.close()})()
