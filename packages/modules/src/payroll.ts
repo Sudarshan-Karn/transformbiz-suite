@@ -5,6 +5,7 @@ import { employees } from './common'
 import { pfEcr } from './filings'
 import { bankFile, esiFile } from './payroll-files'
 import { CUR_FY, fyOf, monthlyTds, structureOf, bothRegimes, recovered, advanceDue } from './payroll-tax'
+import { exits, claims, reimbDue, payClaims } from './payroll-exit'
 import { shifts, roster, holidays, shiftOf, shiftByCode, holidayOn, dayTime, toMin, hhmm, OFF, otFrom, otPayFor, latesIn, lateCut } from './payroll-time'
 
 const attendance: Entity = {
@@ -65,7 +66,8 @@ export function split(p: Row) {
   const tds = Math.min(Math.max(0, gross - pf - esi - pt), monthlyTds(p.employee, structureOf(p), p.payDate))
   const advance = Math.max(0, Math.min(+p.advance || 0, gross - pf - esi - pt - tds))
   const esiEmployer = gross <= 21000 ? Math.round(gross * 0.0325) : 0
-  return { gross, pf, esi, pt, tds, advance, net: gross - pf - esi - pt - tds - advance, esiEmployer, lopCut, otPay, ctc: gross + pf + esiEmployer }
+  const reimb = Math.max(0, +p.reimb || 0)
+  return { gross, pf, esi, pt, tds, advance, reimb, net: gross - pf - esi - pt - tds - advance + reimb, esiEmployer, lopCut, otPay, ctc: gross + pf + esiEmployer }
 }
 /** Unpaid days for one person in one month, from the attendance register. */
 export function lopFrom(att: Row[], emp: string, month: string) {
@@ -84,20 +86,21 @@ const SEED_LOANS = [
 const issuedOn = (ago: number) => { const d = new Date(); d.setDate(5); d.setMonth(d.getMonth() - ago); return d.toISOString().slice(0, 10) }
 
 const payroll: Entity = {
-  key: 'payroll', label: 'Payslip', plural: 'Payroll Runs', icon: 'wallet', printable: true, seedAfter: ['employees', 'attendance', 'taxdecl'], hideFrom: ['staff', 'viewer'], description: 'Auto-calculated salaries with PF, ESI, PT, TDS by tax regime and advance recovery. Visible to Owner and Manager only; staff see their own payslips under My pay.',
+  key: 'payroll', label: 'Payslip', plural: 'Payroll Runs', icon: 'wallet', printable: true, seedAfter: ['employees', 'attendance', 'taxdecl', 'claims'], hideFrom: ['staff', 'viewer'], description: 'Auto-calculated salaries with PF, ESI, PT, TDS by tax regime and advance recovery. Visible to Owner and Manager only; staff see their own payslips under My pay.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'PS-', pad: 4 }, defaultSort: { key: 'payDate', dir: 'desc' },
   exports: [bankFile, pfEcr, esiFile],
   actions: [
-    { label: 'Process', icon: 'zap', tone: 'blue', when: (r) => r.status === 'Draft', patch: (r) => ({ status: 'Processed', advance: advanceDue(r.employee, r.id), lopDays: lopFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)), otHours: otFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)) }) },
+    { label: 'Process', icon: 'zap', tone: 'blue', when: (r) => r.status === 'Draft', patch: (r) => ({ status: 'Processed', advance: advanceDue(r.employee, r.id), lopDays: lopFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)), otHours: otFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)), reimb: reimbDue(r.employee, r.payDate) }) },
     { label: 'Mark paid', icon: 'cash', tone: 'green', when: (r) => r.status === 'Processed', patch: () => ({ status: 'Paid' }) },
   ],
   fields: [f.code('code', 'Payslip'), f.ref('employee', 'Employee', 'employees', { required: true }), f.text('period', 'Period', { required: true, hint: 'e.g. Nov 2026' }), f.date('payDate', 'Pay date', { required: true }), f.money('basic', 'Basic', { required: true }), f.money('hra', 'HRA'), f.money('allowances', 'Allowances'),
     f.num('lopDays', 'Unpaid days', { hideInTable: true, hint: 'Filled from attendance: absent days, half of each half day, and half a day for every third late mark. Salary is cut pro rata over 30 days.' }), f.calc('lopCut', 'Cut for unpaid days', 'money', { hideInTable: true }),
     f.num('otHours', 'Overtime hours', { hideInTable: true, hint: 'Approved overtime from attendance, paid at twice the hourly rate.' }), f.calc('otPay', 'Overtime pay', 'money', { hideInTable: true }),
+    f.money('reimb', 'Expense claims', { hideInTable: true, hint: 'Approved claims paid with this salary. Not part of gross, so no PF, ESI or TDS.' }),
     f.money('advance', 'Advance recovery', { hideInTable: true, hint: 'Filled from open salary advances when the payslip is processed.' }),
     f.calc('gross', 'Gross', 'money'), f.calc('pf', 'PF (12%)', 'money', { hideInTable: true }), f.calc('esi', 'ESI', 'money', { hideInTable: true }), f.calc('pt', 'Prof. tax', 'money', { hideInTable: true }), f.calc('tds', 'TDS', 'money', { hideInTable: true }), f.calc('net', 'Net pay', 'money'), f.sel('status', 'Status', ['Draft', 'Processed', 'Paid'], { tabs: true })],
-  compute: (p) => { const { gross, pf, esi, pt, tds, advance, net, lopCut, otPay } = split(p); return { gross, pf, esi, pt, tds, advance, net, lopCut, otPay } },
-  afterWrite: (p) => getRows('loans').filter((l) => l.employee === p.employee).forEach((l) => patchRow('loans', l.id, {})),
+  compute: (p) => { const { gross, pf, esi, pt, tds, advance, net, lopCut, otPay, reimb } = split(p); return { gross, pf, esi, pt, tds, advance, net, lopCut, otPay, reimb } },
+  afterWrite: (p) => { getRows('loans').filter((l) => l.employee === p.employee).forEach((l) => patchRow('loans', l.id, {})); if (p.status === 'Paid' && +p.reimb > 0) payClaims(p.employee, p.payDate) },
   stats: [{ label: 'Payslips', agg: 'count' }, { label: 'Gross payroll', agg: 'sum', field: 'gross', format: 'money' }, { label: 'Net payable', agg: 'sum', field: 'net', format: 'money' }, { label: 'TDS', agg: 'sum', field: 'tds', format: 'money' }],
   // Every month of the financial year so far (at least three), so Form 16 and the quarterly TDS return have real figures.
   seed: (r, get) => {
@@ -110,7 +113,7 @@ const payroll: Entity = {
       return get('employees').filter((e) => e.status !== 'Resigned').map((e) => {
         let advance = 0
         SEED_LOANS.filter((l) => l.employee === e.id && pay > issuedOn(l.ago)).forEach((l) => { const k = `${l.employee}${l.ago}`, done = paidBack[k] ?? 0, x = Math.min(l.emi, l.amount - done); if (x > 0) { advance += x; paidBack[k] = done + x } })
-        return { employee: e.id, period: label, payDate: pay, ...structureFromSalary(e.salary), lopDays: m === 0 ? lopFrom(get('attendance'), e.id, CUR) : r.pick([0, 0, 0, 0, 0, 0, 1, 2]), otHours: m === 0 ? otFrom(get('attendance'), e.id, CUR) : ['employees-9', 'employees-11'].includes(e.id) ? [4, 6, 2, 8][m % 4] : 0, advance, status: m === 0 ? 'Draft' : 'Paid' }
+        return { employee: e.id, period: label, payDate: pay, ...structureFromSalary(e.salary), lopDays: m === 0 ? lopFrom(get('attendance'), e.id, CUR) : r.pick([0, 0, 0, 0, 0, 0, 1, 2]), reimb: m === 0 ? reimbDue(e.id, pay) : 0, otHours: m === 0 ? otFrom(get('attendance'), e.id, CUR) : ['employees-9', 'employees-11'].includes(e.id) ? [4, 6, 2, 8][m % 4] : 0, advance, status: m === 0 ? 'Draft' : 'Paid' }
       })
     })
   },
@@ -184,8 +187,8 @@ export const payrollMod: ModuleDef = {
   id: 'payroll', name: 'HR Payroll Management', short: 'HR & Payroll', icon: 'usercheck', accent: "#8A5A00", homeLabel: "Payroll run", quote: "Payroll eats three days every month and one slip means a compliance notice.", proof: [{ big: "2 hrs", label: "for payroll, down from 3 days" }, { big: "100%", label: "payroll accuracy" }],
   tagline: 'Payroll in 2 hours, not 3 days. Automated salary calculation, PF/ESI/TDS compliance and attendance in one place.',
   problem: 'Manual payroll errors & compliance challenges', results: '100% payroll accuracy | Process in 2 hrs instead of 3 days | Save ₹5–10L/yr',
-  features: ['Salaries worked out from attendance, with unpaid days cut automatically', 'Checks before you pay: undecided leave, missing UAN or bank details, big changes from last month', 'Process, download the bank transfer file and pay the whole team in three clicks', 'TDS from each person’s tax regime and declarations, with Form 16 and the quarterly 24Q', 'Staff self-service: payslips, leave balance, leave requests and tax declarations on their own login', 'PF ECR and ESI contribution files ready to upload, salary advances recovered automatically', 'Attendance from your fingerprint machine: eSSL, ZKTeco and others, as CSV, text or Excel', 'Shifts and a weekly roster, late marks by grace time, overtime approved and paid at double rate'],
-  entities: [employees, attendance, leaves, shifts, holidays, payroll, taxdecl, loans, statutory, roster],
+  features: ['Salaries worked out from attendance, with unpaid days cut automatically', 'Checks before you pay: undecided leave, missing UAN or bank details, big changes from last month', 'Process, download the bank transfer file and pay the whole team in three clicks', 'TDS from each person’s tax regime and declarations, with Form 16 and the quarterly 24Q', 'Staff self-service: payslips, leave balance, leave requests and tax declarations on their own login', 'PF ECR and ESI contribution files ready to upload, salary advances recovered automatically', 'Attendance from your fingerprint machine: eSSL, ZKTeco and others, as CSV, text or Excel', 'Shifts and a weekly roster, late marks by grace time, overtime approved and paid at double rate', 'Expense claims from the staff login, paid with salary', 'Full and final settlement with gratuity and leave encashment, and a relieving letter'],
+  entities: [employees, attendance, leaves, shifts, holidays, payroll, taxdecl, loans, claims, exits, statutory, roster],
   alerts: payrollAlerts,
   dashboard: [
     { type: 'kpi', label: 'Headcount', entity: 'employees', agg: 'count', where: (r) => r.status !== 'Resigned', icon: 'users', tone: 'blue', hint: 'Active employees' },
@@ -220,6 +223,9 @@ export function payrollAlerts(): Alert[] {
   if (switchers.length) out.push({ id: `regime-${switchers.length}`, level: 'info', title: `${switchers.length} ${switchers.length === 1 ? 'person' : 'people'} would pay less tax on the other regime`, detail: `₹${switchers.reduce((a, d) => a + (+d.saving || 0), 0).toLocaleString('en-IN')} a year in total`, to: '/m/payroll/p/tax', module: 'Payroll' })
   const mo = +today.slice(5, 7), proofs = getRows('taxdecl').filter((d) => d.fy === CUR_FY && d.status !== 'Verified')
   if (mo >= 1 && mo <= 3 && proofs.length) out.push({ id: `proofs-${proofs.length}-${today.slice(0, 7)}`, level: 'warn', title: `${proofs.length} investment ${proofs.length === 1 ? 'proof is' : 'proofs are'} not verified`, detail: 'Verify before the March payroll so the year’s TDS is right', to: '/m/payroll/e/taxdecl', module: 'Payroll' })
+  const cl = getRows('claims').filter((c) => c.status === 'Submitted')
+  if (cl.length) out.push({ id: `claims-${cl.length}-${today}`, level: 'info', title: `${cl.length} expense ${cl.length === 1 ? 'claim needs' : 'claims need'} approval`, detail: `₹${cl.reduce((a, c) => a + (+c.amount || 0), 0).toLocaleString('en-IN')}; approved claims are paid with salary`, to: '/m/payroll/e/claims', module: 'Payroll' })
+  getRows('exits').filter((x) => x.status === 'Ready to settle').forEach((x) => { const d = daysBetween(today, x.dueBy); out.push({ id: `fnf-${x.id}`, level: d < 0 ? 'critical' : 'warn', title: `Final settlement for ${getRows('employees').find((e) => e.id === x.employee)?.name ?? 'a leaver'} ${d < 0 ? `is ${-d} days late` : 'is due'}`, detail: +x.net < 0 ? `₹${Math.abs(+x.net).toLocaleString('en-IN')} to recover from them; settle within two working days of the last day` : `₹${Number(x.net).toLocaleString('en-IN')}; pay within two working days of the last day`, due: x.dueBy, to: '/m/payroll/e/exits', module: 'Payroll' }) })
   const att = getRows('attendance'), ot = att.filter((a) => a.otStatus === 'Pending')
   if (ot.length) out.push({ id: `ot-${ot.length}-${today}`, level: 'info', title: `${ot.length} overtime ${ot.length === 1 ? 'entry needs' : 'entries need'} approval`, detail: `${ot.reduce((n, a) => n + (+a.otHours || 0), 0)} hours; only approved overtime is paid`, to: '/m/payroll', module: 'Payroll' })
   const month = today.slice(0, 7), late = getRows('employees').filter((e) => e.status !== 'Resigned' && lateCut(latesIn(att, e.id, month)) > 0)

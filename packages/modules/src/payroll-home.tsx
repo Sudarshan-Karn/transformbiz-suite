@@ -12,6 +12,8 @@ import { bankRows, bankCsv, SALARY_ACCOUNT } from './payroll-files'
 import { useDesk, Page, KeyNumbers, Mini, Nothing, Li, more, sum, by, plural, type R } from './desk'
 import { otFrom, latesIn, lateCut, OT_RATE, LATE_RULE, addDays, mondayOf, shiftOf, shiftByCode, holidayOn, OFF, SHIFT_COLORS, otPayFor } from './payroll-time'
 import { RosterPage, ImportPunches } from './payroll-time-pages'
+import { FnfSheet, ExitsAndClaimsPanel, MyClaims } from './payroll-exit-sheets'
+import { reimbDue } from './payroll-exit'
 
 const first = (n: string) => String(n ?? '').split(' ')[0]
 const name = (id: string) => refLabel('employees', id)
@@ -70,6 +72,7 @@ export function PayslipSheet({ p }: { p: Row }) {
           <tr className="font-semibold"><td className={cell}>Gross earnings</td><td className={cell + ' mono text-right'}>{money(+p.gross).replace('₹', '')}</td><td className={cell}>Total deductions</td><td className={cell + ' mono text-right'}>{money(totDed).replace('₹', '')}</td></tr>
         </tbody>
       </table>
+      {+p.reimb > 0 && <p className="mt-2 flex justify-between border border-stone-300 px-3 py-1.5"><span>Expense claims reimbursed (not taxed)</span><span className="mono">{money(+p.reimb).replace('₹', '')}</span></p>}
       {+p.lopCut > 0 && <p className="mt-2 text-[12px] text-stone-600">{+p.lopDays} unpaid {+p.lopDays === 1 ? 'day' : 'days'} this month reduced earnings by {money(+p.lopCut)}.</p>}
       <div className="mt-4 flex items-center justify-between border-2 border-black px-4 py-3">
         <div><p className="text-[12px] uppercase tracking-wide text-stone-600">Net pay</p><p className="text-[12px]">{inWords(+p.net)}</p></div>
@@ -169,7 +172,7 @@ export function PayrollHome() {
   const noUan = active.filter((e) => !String(e.uan ?? '').trim())
   const noBank = active.filter((e) => !String(e.bankAccount ?? '').trim() || !String(e.ifsc ?? '').trim())
   const swings = run_.map((p) => { const b = prev.find((x) => x.employee === p.employee); const ch = b && +b.net ? ((+p.net - +b.net) / +b.net) * 100 : 0; return { p, ch } }).filter((x) => Math.abs(x.ch) >= 10)
-  const stale = drafts.filter((p) => +p.lopDays !== lopFrom(at, p.employee, month) || (+p.otHours || 0) !== otFrom(at, p.employee, month) || (+p.advance || 0) !== advanceDue(p.employee, p.id))
+  const stale = drafts.filter((p) => +p.lopDays !== lopFrom(at, p.employee, month) || (+p.otHours || 0) !== otFrom(at, p.employee, month) || (+p.advance || 0) !== advanceDue(p.employee, p.id) || (+p.reimb || 0) !== reimbDue(p.employee, p.payDate))
   const lateFolk = active.filter((e) => lateCut(latesIn(at, e.id, month)) > 0)
   const otPend = by(at.filter((a) => a.otStatus === 'Pending'), (a) => -new Date(a.date))
   const hourly = (emp: string) => { const e = em.find((x) => x.id === emp); return e ? otPayFor(+e.salary || 0, 1) : 0 }
@@ -184,10 +187,12 @@ export function PayrollHome() {
     { ok: !otPend.length, text: otPend.length ? <>{plural(otPend.length, 'overtime entry', 'overtime entries')} ({otPend.reduce((n, a) => n + (+a.otHours || 0), 0)} h) {otPend.length === 1 ? 'waits' : 'wait'} for approval; only approved overtime is paid.</> : <>All overtime is decided{otMonth.length ? `: ${otMonth.reduce((n, a) => n + (+a.otHours || 0), 0)} h approved this month` : ''}.</> },
     { ok: !swings.length, text: swings.length ? <>{plural(swings.length, 'person', 'people')} {swings.length === 1 ? 'gets' : 'get'} 10% more or less than last month: {swings.slice(0, 2).map((x) => `${first(name(x.p.employee))} ${x.ch > 0 ? '+' : ''}${Math.round(x.ch)}%`).join(', ')}{swings.length > 2 ? '…' : ''}.</> : <>No one's pay moved more than 10% from last month.</> },
   ]
+  const clPend = useRows('claims').filter((c) => c.status === 'Submitted' && String(c.date) <= String(run_[0]?.payDate ?? today))
+  checks.splice(6, 0, { ok: !clPend.length, text: clPend.length ? <>{plural(clPend.length, 'expense claim')} ({money(clPend.reduce((a, c) => a + (+c.amount || 0), 0))}) {clPend.length === 1 ? 'waits' : 'wait'} for approval; approved claims go out with this salary.</> : <>No expense claims are waiting{sum(run_, 'reimb') ? `: ${money(sum(run_, 'reimb'))} in claims goes out with this run` : ''}.</> })
   const issues = checks.filter((c) => !c.ok).length
 
   const saveAll = (rows: R[], patch: (p: R) => R, msg: string, verb: string) => { rows.forEach((p) => put('payroll', patch(p), verb)); say(msg) }
-  const processAll = () => saveAll(drafts, (p) => ({ ...p, lopDays: lopFrom(at, p.employee, month), otHours: otFrom(at, p.employee, month), advance: advanceDue(p.employee, p.id), status: 'Processed' }), `${plural(drafts.length, 'payslip')} processed from attendance, overtime and advances`, 'processed')
+  const processAll = () => saveAll(drafts, (p) => ({ ...p, lopDays: lopFrom(at, p.employee, month), otHours: otFrom(at, p.employee, month), advance: advanceDue(p.employee, p.id), reimb: reimbDue(p.employee, p.payDate), status: 'Processed' }), `${plural(drafts.length, 'payslip')} processed from attendance, overtime, advances and claims`, 'processed')
   const payAll = () => saveAll(processed, (p) => ({ ...p, status: 'Paid' }), `${plural(processed.length, 'payslip')} marked paid`, 'paid')
   const br = bankRows(run_), bankTotal = br.ok.reduce((a, x) => a + (+x.p.net || 0), 0)
   const getBankFile = () => { const f = bankCsv(run_, month); download(f.name, f.text, f.type); say(`Bank file downloaded: ${plural(br.ok.length, 'transfer')}, ${money(bankTotal)}`) }
@@ -238,6 +243,7 @@ export function PayrollHome() {
             </ul>
           </Panel>
         )}
+        {canPay && <ExitsAndClaimsPanel />}
         <Panel title="Leave to approve" kicker={`${pend.length} pending`} pad={false}>
           {pend.length === 0 ? <Nothing>No pending requests.</Nothing> : (
             <ul className="px-5">
@@ -397,6 +403,7 @@ export function MyPay() {
           <p className="mt-2 text-[12px]" style={{ color: lb && lb.left < days ? C.bad : undefined }}>{plural(days, 'day')}{lb ? `, ${lb.left} ${leave.type.toLowerCase()} left${lb.left < days ? ': the rest would be unpaid' : ''}` : ': unpaid, cut from salary'}.</p>
           <Button variant="primary" className="mt-3 w-full justify-center" onClick={applyLeave}>Send request</Button>
         </Panel>
+        <MyClaims emp={me.id} />
         <Panel title="My shifts" kicker="This week" pad={false}>
           <ul className="grid grid-cols-7 gap-1 px-4 py-4 text-center">
             {Array.from({ length: 7 }, (_, i) => addDays(mondayOf(todayISO()), i)).map((d, i) => { const c = shiftOf(me.id, d), s = shiftByCode(c), h = holidayOn(d); return (
@@ -424,7 +431,7 @@ export function MyPay() {
           <ul className="px-5">
             {slips.slice(0, 6).map((p, i, a) => (
               <Li key={p.id} last={i === a.length - 1}>
-                <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{p.period}</p><p className="text-[12px] text-mute">Gross {money(+p.gross)}{+p.tds ? ` · TDS ${money(+p.tds)}` : ''}{+p.otPay ? ` · overtime ${money(+p.otPay)}` : ''}{+p.advance ? ` · advance ${money(+p.advance)}` : ''}{+p.lopDays ? ` · ${p.lopDays} unpaid ${+p.lopDays === 1 ? 'day' : 'days'}` : ''}</p></div>
+                <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{p.period}</p><p className="text-[12px] text-mute">Gross {money(+p.gross)}{+p.tds ? ` · TDS ${money(+p.tds)}` : ''}{+p.otPay ? ` · overtime ${money(+p.otPay)}` : ''}{+p.advance ? ` · advance ${money(+p.advance)}` : ''}{+p.reimb ? ` · claims ${money(+p.reimb)}` : ''}{+p.lopDays ? ` · ${p.lopDays} unpaid ${+p.lopDays === 1 ? 'day' : 'days'}` : ''}</p></div>
                 <p className="mono text-[14px] font-semibold">{money(+p.net)}</p>
                 <Mini onClick={() => { setF16(false); setSlip(p) }}>View</Mini>
               </Li>
@@ -516,6 +523,8 @@ export function TaxPage() {
 /* ---------------- wiring ---------------- */
 const payslipEntity = payrollMod.entities.find((e) => e.key === 'payroll')
 if (payslipEntity) payslipEntity.print = (r) => <PayslipSheet p={r} />
+const exitEntity = payrollMod.entities.find((e) => e.key === 'exits')
+if (exitEntity) exitEntity.print = (r) => <FnfSheet x={r} />
 payrollMod.pages = [
   { path: 'my-pay', label: 'My pay', icon: 'usercheck', element: <MyPay />, roles: ['owner', 'manager', 'staff'] },
   { path: 'tax', label: 'Tax & Form 16', icon: 'calc', element: <TaxPage />, roles: ['owner', 'manager'] },
