@@ -54,6 +54,16 @@ export interface QuickAction {
   toast?: string
 }
 
+/** A file built from one month of a register. */
+export interface ExportDef {
+  label: string
+  /** one line under the picker: what the file is for and what to check before using it */
+  hint?: string
+  /** the 'YYYY-MM' month a row belongs to */
+  month: (r: Row) => string | undefined
+  build: (rows: Row[], month: string) => { name: string; text: string; type?: string }
+}
+
 export interface Entity {
   key: string
   label: string
@@ -77,6 +87,8 @@ export interface Entity {
   kanban?: string // select field key to use as board columns
   printable?: boolean
   actions?: QuickAction[]
+  /** downloads built from the whole register for one month, e.g. a GSTR-1 sheet or a PF ECR file */
+  exports?: ExportDef[]
   defaultSort?: { key: string; dir: 'asc' | 'desc' }
   /** summary chips above the table */
   stats?: { label: string; agg: 'count' | 'sum'; field?: string; where?: (r: Row) => boolean; format?: 'money' | 'number' }[]

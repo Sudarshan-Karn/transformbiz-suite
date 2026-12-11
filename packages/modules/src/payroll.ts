@@ -2,6 +2,7 @@ import type { Entity, ModuleDef, Row } from '@tb/core'
 import { daysBetween, todayISO } from '@tb/core'
 import { f, N, A } from './h'
 import { employees } from './common'
+import { pfEcr } from './filings'
 
 const attendance: Entity = {
   key: 'attendance', label: 'Attendance', plural: 'Attendance', icon: 'calendar', description: 'Daily attendance with check-in / check-out. Staff can mark and correct entries.',
@@ -32,6 +33,7 @@ function split(p: Row) {
 const payroll: Entity = {
   key: 'payroll', label: 'Payslip', plural: 'Payroll Runs', icon: 'wallet', printable: true, hideFrom: ['staff', 'viewer'], description: 'Auto-calculated salaries with PF, ESI, PT and TDS. Visible to Owner and Manager only.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'PS-', pad: 4 }, defaultSort: { key: 'payDate', dir: 'desc' },
+  exports: [pfEcr],
   actions: [
     { label: 'Process', icon: 'zap', tone: 'blue', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Processed' }) },
     { label: 'Mark paid', icon: 'cash', tone: 'green', when: (r) => r.status === 'Processed', patch: () => ({ status: 'Paid' }) },
@@ -66,7 +68,7 @@ export const payrollMod: ModuleDef = {
   id: 'payroll', name: 'HR Payroll Management', short: 'HR & Payroll', icon: 'usercheck', accent: "#8A5A00", homeLabel: "Payroll run", quote: "Payroll eats three days every month and one slip means a compliance notice.", proof: [{ big: "2 hrs", label: "for payroll, down from 3 days" }, { big: "100%", label: "payroll accuracy" }],
   tagline: 'Payroll in 2 hours, not 3 days. Automated salary calculation, PF/ESI/TDS compliance and attendance in one place.',
   problem: 'Manual payroll errors & compliance challenges', results: '100% payroll accuracy | Process in 2 hrs instead of 3 days | Save ₹5–10L/yr',
-  features: ['Automated salary calculations', 'Tax compliance (PF/ESI/TDS)', 'Leave & attendance tracking', 'Audit-ready records'],
+  features: ['Automated salary calculations', 'PF/ESI/TDS due dates, with the PF ECR file ready to upload', 'Leave & attendance tracking', 'Audit-ready records'],
   entities: [employees, attendance, leaves, payroll, statutory],
   dashboard: [
     { type: 'kpi', label: 'Headcount', entity: 'employees', agg: 'count', where: (r) => r.status !== 'Resigned', icon: 'users', tone: 'blue', hint: 'Active employees' },

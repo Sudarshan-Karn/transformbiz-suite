@@ -34,7 +34,7 @@ const ROLES = [
 ]
 
 const inr = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n)
-type Plan = { name: string; for: string; setup: number | null; monthly: number | null; featured?: boolean; includes: string[] }
+type Plan = { name: string; for: string; setup: number | null; monthly: number | null; from?: boolean; featured?: boolean; includes: string[] }
 const PLANS = pricing.plans as Plan[]
 
 const STEPS = [
@@ -187,7 +187,7 @@ function App() {
                 {p.setup == null && p.monthly == null
                   ? <p className="display text-[28px] font-semibold leading-none">Price on consult</p>
                   : <>
-                      {p.setup != null && <p><span className="display text-[32px] font-semibold leading-none">{inr(p.setup)}</span> <span className="text-[13px] text-mute">one-time setup</span></p>}
+                      {p.setup != null && <p>{p.from && <span className="text-[13px] text-mute">From </span>}<span className="display text-[32px] font-semibold leading-none">{inr(p.setup)}</span> <span className="text-[13px] text-mute">one-time setup</span></p>}
                       {p.monthly != null && <p className="mt-1"><span className="display text-[22px] font-semibold">{p.setup != null ? '+ ' : ''}{inr(p.monthly)}</span> <span className="text-[13px] text-mute">a month</span></p>}
                       <p className="mt-1 text-[11.5px] text-faint">Excluding GST</p>
                     </>}

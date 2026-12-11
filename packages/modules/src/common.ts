@@ -1,6 +1,7 @@
 import type { Entity, Field, Line, Row } from '@tb/core'
 import { COMPANY_A, COMPANY_B, CITIES, NAMES, daysBetween, todayISO, makeRng, gstTotals, getRows, getEntity, money } from '@tb/core'
 import { f, N, id, A } from './h'
+import { gstr1B2B, gstr1HSN, tallySales } from './filings'
 
 const phone = (r: ReturnType<typeof makeRng>) => `+91 9${r.int(100, 999)}${r.int(10, 99)}${r.int(100, 999)}`.replace(/(\d{5})(\d{5})$/, '$1 $2')
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, '')
@@ -47,12 +48,13 @@ export const employees: Entity = {
     f.code('code', 'Emp ID'), f.text('name', 'Full name', { required: true }), f.text('designation', 'Designation', { required: true }),
     f.sel('department', 'Department', ['Operations', 'Sales', 'Accounts', 'HR', 'Production', 'Warehouse'], { filter: true, required: true }),
     f.email('email', 'Email'), f.phone('phone', 'Phone'), f.date('joinDate', 'Date of joining'), f.money('salary', 'Monthly CTC', { required: true }),
+    f.text('uan', 'UAN (PF)', { hideInTable: true, hint: '12-digit Universal Account Number' }),
     f.sel('status', 'Status', ['Active', 'On Leave', 'Resigned'], { tabs: true }),
   ],
   seed: (r) => A(N.employees).map((i) => {
     const dept = ['Operations', 'Sales', 'Accounts', 'HR', 'Production', 'Warehouse'][i % 6]
     const des: Record<string, string[]> = { Operations: ['Operations Manager', 'Logistics Executive'], Sales: ['Sales Manager', 'Sales Executive'], Accounts: ['Accountant', 'Accounts Executive'], HR: ['HR Manager', 'HR Executive'], Production: ['Production Supervisor', 'Machine Operator'], Warehouse: ['Warehouse Lead', 'Store Keeper'] }
-    return { name: NAMES[i], designation: des[dept][i < 6 ? 0 : 1], department: dept, email: `${slug(NAMES[i].split(' ')[0])}@demo.transformbiz.in`, phone: phone(r), joinDate: r.day(-r.int(120, 1500)), salary: r.money(18000, 95000, 500), status: i === 9 ? 'On Leave' : 'Active' }
+    return { name: NAMES[i], designation: des[dept][i < 6 ? 0 : 1], department: dept, email: `${slug(NAMES[i].split(' ')[0])}@demo.transformbiz.in`, phone: phone(r), joinDate: r.day(-r.int(120, 1500)), salary: r.money(18000, 95000, 500), uan: String(100734520000 + i * 7919), status: i === 9 ? 'On Leave' : 'Active' }
   }),
 }
 
@@ -117,6 +119,7 @@ export const products: Entity = {
 export const invoices: Entity = {
   key: 'invoices', label: 'Invoice', plural: 'Invoices', icon: 'receipt', description: 'GST invoices with HSN-wise items, CGST/SGST or IGST worked out from the buyer’s state, and part payments.', printable: true,
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'INV-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
+  exports: [gstr1B2B, gstr1HSN, tallySales],
   actions: [{ label: 'Record payment', icon: 'cash', tone: 'green', toast: 'Payment recorded & receipt created', when: (r) => r.balance > 0,
     form: {
       title: (r) => `Record a payment for ${r.number}`, submit: 'Record payment',

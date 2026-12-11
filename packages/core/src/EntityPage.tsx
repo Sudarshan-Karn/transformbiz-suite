@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Kanban, Lock, Pencil, Plus, Printer, Table2, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, FileDown, Kanban, Lock, Pencil, Plus, Printer, Table2, Trash2, X } from 'lucide-react'
 import type { Entity, Field, Line, QuickAction, Row } from './types'
 import { getRows, removeRow, saveRow, useRows } from './db'
 import { useAuth } from './auth'
@@ -147,6 +147,8 @@ function History({ e, r }: { e: Entity; r: Row }) {
   )
 }
 
+const monthLabel = (m: string) => new Date(m + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+
 export function EntityPage({ entity: e }: { entity: Entity }) {
   const rows = useRows(e.key)
   const { user, can } = useAuth()
@@ -161,6 +163,9 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [del, setDel] = useState<Row | null>(null)
   const [toast, setToast] = useState('')
+  const [exp, setExp] = useState<{ i: number; month: string } | null>(null)
+  const monthsOf = (i: number) => { const x = e.exports?.[i]; return x ? [...new Set(rows.map(x.month).filter(Boolean) as string[])].sort().reverse() : [] }
+  const months = monthsOf(exp?.i ?? 0)
   const [ask, setAsk] = useState<{ a: QuickAction; r: Row; input: Row; err?: string } | null>(null)
 
   const tabField = e.fields.find((f) => f.tabs)
@@ -227,6 +232,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
       <PageHeader kicker={`${e.label} register`} title={e.plural} subtitle={e.description}
         actions={<>
           <Button onClick={() => download(`${e.key}.csv`, toCSV(filtered, e.fields))}><Download size={15} />Export CSV</Button>
+          {e.exports?.length ? <Button onClick={() => setExp({ i: 0, month: months[0] ?? '' })}><FileDown size={15} />{e.exports.length === 1 ? e.exports[0].label : 'Returns & files'}</Button> : null}
           {canCreate ? <Button variant="primary" onClick={openCreate}><Plus size={15} />New {e.label}</Button>
             : <span className="flex items-center gap-1.5 border border-line2 px-3 py-1.5 text-[12.5px] text-mute"><Lock size={12} />Read-only for your role</span>}
         </>} />
@@ -391,6 +397,22 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
           {ask.a.form!.note && <p className="text-[13px] text-mute">{typeof ask.a.form!.note === 'function' ? ask.a.form!.note(ask.r) : ask.a.form!.note}</p>}
           {ask.a.form!.fields.map((f) => <div key={f.key}><label className="mb-1 block text-[12.5px] font-semibold">{f.label}</label><Input f={f} value={ask.input[f.key]} row={ask.input} onChange={(v) => setAsk({ ...ask, err: undefined, input: { ...ask.input, [f.key]: v } })} />{f.hint && f.hint !== 'preview' && <p className="mt-1 text-[12px] text-faint">{f.hint}</p>}</div>)}
           {ask.err && <p className="text-[12.5px] font-medium text-red-700">{ask.err}</p>}
+        </div>}
+      </Modal>
+
+      <Modal open={!!exp} onClose={() => setExp(null)} title={exp && e.exports ? (e.exports.length === 1 ? e.exports[0].label : 'Download a return or file') : ''}
+        footer={<><Button onClick={() => setExp(null)}>Cancel</Button><Button variant="primary" disabled={!exp?.month} onClick={() => {
+          if (!exp || !e.exports) return
+          const x = e.exports[exp.i], { name, text, type } = x.build(rows.filter((r) => x.month(r) === exp.month), exp.month)
+          download(name, text, type); setExp(null); flash(`${name} downloaded`)
+        }}><Download size={15} />Download</Button></>}>
+        {exp && e.exports && <div className="space-y-3.5 text-ink">
+          {e.exports.length > 1 && <div><label className="mb-1 block text-[12.5px] font-semibold">File</label>
+            <select className="input" value={exp.i} onChange={(ev) => { const i = +ev.target.value, ms = monthsOf(i); setExp({ i, month: ms.includes(exp.month) ? exp.month : ms[0] ?? '' }) }}>{e.exports.map((x, i) => <option key={x.label} value={i}>{x.label}</option>)}</select></div>}
+          <div><label className="mb-1 block text-[12.5px] font-semibold">Month</label>
+            {months.length ? <select className="input" value={exp.month} onChange={(ev) => setExp({ ...exp, month: ev.target.value })}>{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>
+              : <p className="text-[13px] text-mute">There are no {e.plural.toLowerCase()} yet.</p>}</div>
+          {e.exports[exp.i].hint && <p className="text-[12.5px] leading-relaxed text-mute">{e.exports[exp.i].hint}</p>}
         </div>}
       </Modal>
 

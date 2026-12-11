@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Entity, Row, User } from './types'
 import { makeRng } from './util'
 
-const SEED_V = '5'
+const SEED_V = '6'
 let NS = 'tb'
 let ENTS: Entity[] = []
 let data: Record<string, Row[]> = {}

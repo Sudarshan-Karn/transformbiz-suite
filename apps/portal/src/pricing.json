@@ -1,27 +1,46 @@
 {
-  "_how": "Put a number in rupees (no commas) in setup and/or monthly to show it on the page. Leave null and the card shows 'Price on consult'. Prices are shown as excluding GST.",
+  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee, monthly the recurring one. Set a price to null to show 'Price on consult'. from: true shows 'From' before the setup price. Set on Dec 11, 2026 against Zoho One, Odoo, Zoho Books/Inventory, greytHR and partner setup fees.",
   "plans": [
     {
       "name": "Single module",
       "for": "Fix the one problem that costs you most, first.",
-      "setup": null,
-      "monthly": null,
-      "includes": ["One module of your choice", "Set up around how you work today", "Your existing data brought in", "Training for each role on your team"]
+      "setup": 60000,
+      "monthly": 2500,
+      "includes": [
+        "One module of your choice",
+        "Up to 25 users",
+        "Set up around how you work today",
+        "Your existing data brought in",
+        "Training for each role on your team",
+        "Updates and support in the monthly fee"
+      ]
     },
     {
       "name": "360° CRM",
       "for": "All eight tools on one set of records.",
-      "setup": null,
-      "monthly": null,
+      "setup": 240000,
+      "monthly": 12000,
       "featured": true,
-      "includes": ["All eight modules", "One login, one set of roles, one audit trail", "Your existing data brought in", "Training for each role on your team"]
+      "includes": [
+        "All eight modules",
+        "Up to 25 users, larger teams quoted",
+        "One login, one set of roles, one audit trail",
+        "Your existing data brought in",
+        "Training for each role on your team",
+        "Updates and support in the monthly fee"
+      ]
     },
     {
       "name": "Custom workflows",
       "for": "Steps only your business has.",
-      "setup": null,
+      "setup": 75000,
       "monthly": null,
-      "includes": ["Designed with you on the consult", "Built on the same records and roles", "Priced once the scope is agreed"]
+      "includes": [
+        "Designed with you on the consult",
+        "Built on the same records and roles",
+        "Final price once the scope is agreed"
+      ],
+      "from": true
     }
   ]
 }
