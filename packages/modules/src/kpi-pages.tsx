@@ -6,7 +6,7 @@ import {
   moneyCompact, fmtDate, todayISO, daysBetween, download, SELLER, useDataVersion,
 } from '@tb/core'
 import { Page, Mini, Nothing, useDesk, by, plural, type R } from './desk'
-import { impactOf, recordReading, readingsOf, trendOf, dueOf, unusual, refsOf, greenAt, amberAt } from './kpi'
+import { impactOf, recordReading, readingsOf, trendOf, dueOf, unusual, refsOf, greenAt, amberAt, breakdownOf } from './kpi'
 
 /** "₹112 Lakh", "24%", "4.3 /5", "58 Days". */
 export const fmtK = (k: R, v: number) => (String(k.unit).startsWith('₹') ? `₹${Number(v).toLocaleString('en-IN')}${String(k.unit).slice(1)}` : `${Number(v).toLocaleString('en-IN')}${k.unit ? (k.unit === '%' ? '%' : ' ' + k.unit) : ''}`)
@@ -54,7 +54,7 @@ export function TrendChart({ k, rs, odd, next }: { k: R; rs: R[]; odd: Set<strin
 /* ───────────── One metric in depth ───────────── */
 
 export function ExplorePage() {
-  const ks = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts')
+  const ks = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts'), sp = useRows('kpiSplits')
   const { can, put, say, toast, user } = useDesk()
   const [params, setParams] = useSearchParams()
   const k = ks.find((x) => x.id === params.get('k')) ?? by(ks, (x) => +x.attainment)[0]
@@ -72,7 +72,9 @@ export function ExplorePage() {
   const canEdit = can('kpis', 'edit') && can('kpiReadings', 'create'), canNote = can('kpiReadings', 'edit')
   const save = () => { if (!upd || upd.v === '' || isNaN(+upd.v)) return; recordReading(k, +upd.v, (key, row) => put(key, row), upd.note, user?.name); say(`${k.name} updated to ${fmtK(k, +upd.v)}`); setUpd(null) }
 
+  const bd = breakdownOf(k, sp)
   const causes: ReactNode[] = []
+  if (bd?.worst && bd.prevMonth) causes.push(<><span className="font-medium">{bd.worst.segment}</span> moved the wrong way most, {bd.worst.change! > 0 ? 'up' : 'down'} {fmtK(k, Math.abs(bd.worst.change!))} since {monthName(bd.prevMonth + '-15')}, the biggest change by {bd.by.toLowerCase()}.</>)
   if (inputs.length) inputs.forEach((x) => causes.push(<><Link to={explore(x.id)} className="font-medium hover:text-accent-ink">{x.name}</Link> is {fmtK(x, +x.actual)} against {fmtK(x, +x.target)} <Badge value={x.status} /></>))
   const lastOdd = rs.filter((x) => odd.has(x.id)).at(-1)
   if (lastOdd) causes.push(<>The {fmtDate(lastOdd.date)} reading of {fmtK(k, +lastOdd.value)} is far from its usual range{lastOdd.note ? <>: “{lastOdd.note}”</> : '. Check it was typed right.'}</>)
@@ -145,6 +147,7 @@ export function ExplorePage() {
             <span className="inline-flex items-center gap-1.5"><i className="inline-block h-0 w-4 border-t-2 border-dashed" style={{ borderColor: C.good }} />goal</span>
           </div>
         </Panel>
+        <SplitPanel k={k} bd={bd} />
         <Panel title="Every reading" kicker="Newest first" pad={false}>
           <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Date</th><th className="num">Value</th><th className="hidden sm:table-cell">Against goal</th><th>Note</th>{canNote && <th />}</tr></thead><tbody>
             {[...rs].reverse().map((x) => {
@@ -164,6 +167,76 @@ export function ExplorePage() {
         </Panel>
       </WorkArea>
     </Page>
+  )
+}
+
+/* ───────────── Breakdown of one metric ───────────── */
+
+type Split = ReturnType<typeof breakdownOf>
+function SplitPanel({ k, bd }: { k: R; bd: Split }) {
+  const { can, put, say, toast } = useDesk()
+  const [add, setAdd] = useState<{ segment: string; value: string; date: string; note: string } | null>(null)
+  const [setup, setSetup] = useState<string | null>(null)
+  const canAdd = can('kpiSplits', 'create'), canSet = can('kpis', 'edit')
+  const save = () => {
+    if (!add || !add.segment.trim() || add.value === '' || isNaN(+add.value)) return
+    put('kpiSplits', { kpi: k.id, segment: add.segment.trim(), value: +add.value, date: add.date || todayISO(), note: add.note.trim() || undefined })
+    say(`${add.segment.trim()} saved`); setAdd(null)
+  }
+  const saveSetup = () => { if (setup === null || !setup.trim()) return; put('kpis', { ...k, breakdownBy: setup.trim() }, 'set up a breakdown'); say(`${k.name} can now be split by ${setup.trim().toLowerCase()}`); setSetup(null) }
+  const by = String(k.breakdownBy || bd?.by || '')
+  const low = k.direction === 'Lower'
+  const max = Math.max(1, ...(bd?.rows ?? []).map((x) => Math.abs(x.value)))
+
+  const modals = <>
+    <Modal open={!!add} onClose={() => setAdd(null)} title={`Add a number by ${by.toLowerCase() || 'part'}`}
+      footer={<><Button onClick={() => setAdd(null)}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></>}>
+      {add && <div className="space-y-2.5">
+        <p className="text-[12.5px] text-mute">{bd?.sums ? `The parts should add up to ${k.name}. ` : ''}The metric's own number doesn't change.</p>
+        <label className="block text-[12.5px] font-medium">{by || 'Part'}<input autoFocus list={`parts-${k.id}`} className="input mt-1" value={add.segment} onChange={(e) => setAdd({ ...add, segment: e.target.value })} /></label>
+        <datalist id={`parts-${k.id}`}>{(bd?.rows ?? []).map((x) => <option key={x.segment} value={x.segment} />)}</datalist>
+        <div className="grid grid-cols-2 gap-2.5">
+          <label className="block text-[12.5px] font-medium">Value ({k.unit})<input type="number" inputMode="decimal" className="input mt-1" value={add.value} onChange={(e) => setAdd({ ...add, value: e.target.value })} /></label>
+          <label className="block text-[12.5px] font-medium">Date<input type="date" className="input mt-1" value={add.date} onChange={(e) => setAdd({ ...add, date: e.target.value })} /></label>
+        </div>
+        <input aria-label="Note" placeholder="Note (optional)" className="input" value={add.note} onChange={(e) => setAdd({ ...add, note: e.target.value })} />
+      </div>}
+    </Modal>
+    <Modal open={setup !== null} onClose={() => setSetup(null)} title={`Split ${k.name}`}
+      footer={<><Button onClick={() => setSetup(null)}>Cancel</Button><Button variant="primary" onClick={saveSetup}>Save</Button></>}>
+      <p className="mb-3 text-[12.5px] text-mute">What should this metric be split by? Then add a number for each part, or import them from a spreadsheet in the Breakdowns register.</p>
+      <input autoFocus aria-label="Split by" placeholder="e.g. Region, Product line or Branch" className="input" value={setup ?? ''} onChange={(e) => setSetup(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveSetup()} />
+    </Modal>
+    {toast}
+  </>
+
+  if (!bd) {
+    if (!canSet || k.formula) return null
+    return <Panel title="Breakdown" kicker="Not split yet">{modals}
+      <p className="text-[13px] text-mute">{k.breakdownBy ? `No numbers by ${String(k.breakdownBy).toLowerCase()} yet.` : 'Split this metric by region, product line or branch to see which part moves it.'}</p>
+      <div className="mt-3">{k.breakdownBy ? (canAdd && <Button onClick={() => setAdd({ segment: '', value: '', date: todayISO(), note: '' })}>Add a number</Button>) : <Button onClick={() => setSetup('')}>Split this metric</Button>}</div>
+    </Panel>
+  }
+  return (
+    <Panel title={`By ${by.toLowerCase()}`} kicker={`${monthName(bd.month + '-15')}${bd.prevMonth ? ` against ${monthName(bd.prevMonth + '-15')}` : ''}`}
+      action={canAdd ? <button className="text-[12.5px] text-accent-ink hover:underline" onClick={() => setAdd({ segment: '', value: '', date: todayISO(), note: '' })}>Add a number</button> : undefined} pad={false}>
+      {modals}
+      <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>{by}</th><th className="hidden w-[30%] sm:table-cell">{bd.sums ? 'Share' : 'Size'}</th><th className="num">Now</th><th className="num">Change</th><th className="hidden md:table-cell">Trend</th></tr></thead><tbody>
+        {bd.rows.map((x) => {
+          const bad = x.change !== null && (low ? x.change > 0 : x.change < 0), col = x === bd.worst ? C.bad : x === bd.best ? C.good : undefined
+          return (
+            <tr key={x.segment}>
+              <td className="font-medium">{x.segment}{x === bd.worst ? <p className="text-[11.5px]" style={{ color: C.bad }}>moved the wrong way most</p> : x === bd.best ? <p className="text-[11.5px]" style={{ color: C.good }}>improved most</p> : null}</td>
+              <td className="hidden sm:table-cell"><div className="flex items-center gap-2"><div className="h-2 flex-1 rounded-full bg-line"><div className="h-2 rounded-full" style={{ width: `${(Math.abs(x.value) / (bd.sums && bd.total ? bd.total : max)) * 100}%`, background: col ?? 'var(--accent)' }} /></div>{bd.sums && bd.total ? <span className="mono w-10 text-right text-[12px] text-faint">{Math.round((x.value / bd.total) * 100)}%</span> : null}</div></td>
+              <td className="num mono">{fmtK(k, x.value)}</td>
+              <td className="num mono" style={{ color: x.change ? (bad ? C.bad : C.good) : undefined }}>{x.change === null ? '—' : `${x.change > 0 ? '+' : ''}${x.change}`}</td>
+              <td className="hidden md:table-cell"><Spark data={x.series} w={90} h={24} color={col ?? 'var(--accent)'} /></td>
+            </tr>
+          )
+        })}
+      </tbody></table></div>
+      {bd.sums && bd.total !== null && Math.abs(bd.total - +k.actual) > 0.05 * Math.abs(+k.actual || 1) && <p className="border-t border-line px-5 py-2.5 text-[12px]" style={{ color: C.warn }}>The parts add up to {fmtK(k, bd.total)}, not the {fmtK(k, +k.actual)} on the scorecard. A part may be missing.</p>}
+    </Panel>
   )
 }
 

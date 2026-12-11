@@ -199,6 +199,7 @@ const kpis: Entity = {
     f.sel('direction', 'Better when', ['Higher', 'Lower'], { hideInTable: true }), f.ref('owner', 'Owner', 'employees'), f.sel('frequency', 'Review', ['Daily', 'Weekly', 'Monthly'], { hideInTable: true }),
     f.num('greenAt', 'On track at (% of goal)', { hideInTable: true, hint: 'Leave blank for 95' }), f.num('amberAt', 'At risk from (% of goal)', { hideInTable: true, hint: 'Leave blank for 80. Below this the metric is off track.' }),
     f.text('formula', 'Formula', { hideInTable: true, hint: 'Optional. Build it from other metrics, e.g. [Monthly revenue] * [Gross margin] / 100' }),
+    f.text('breakdownBy', 'Split by', { hideInTable: true, hint: 'Optional. What this metric is split by, e.g. Region, Product line or Branch' }),
     f.calc('attainment', 'Attainment', 'percent'), f.calc('status', 'Status', 'select', { options: ['On Track', 'At Risk', 'Off Track'], filter: true }), f.hidden('onTrackPct', 'On-track flag'),
     f.calc('kind', 'Source', 'select', { options: ['Entered', 'Calculated'], filter: true, hideInTable: true }),
   ],
@@ -228,7 +229,7 @@ const kpis: Entity = {
     return K.map(([name, category, unit, target, actual, previous, low, formula], i) => ({
       name, category, unit, target, direction: low ? 'Lower' : 'Higher', owner: `employees-${(i % N.employees) + 1}`, frequency: FREQ[name] ?? r.pick(['Daily', 'Weekly', 'Monthly']),
       actual: formula ? evalFormula(formula, vals(4)) ?? 0 : actual, previous: formula ? evalFormula(formula, vals(5)) ?? 0 : previous,
-      formula, greenAt: STRICT[name]?.[0], amberAt: STRICT[name]?.[1],
+      formula, greenAt: STRICT[name]?.[0], amberAt: STRICT[name]?.[1], breakdownBy: SPLITS[name]?.by,
     }))
   },
 }
@@ -305,6 +306,87 @@ const alerts: Entity = {
     message: k.status === 'Off Track' ? `${k.name} is at ${k.actual} ${k.unit} against a goal of ${k.target} ${k.unit}`.replace(/ +/g, ' ') : `${k.name} is drifting towards a miss`, kpi: k.id, severity: k.status === 'Off Track' ? r.pick(['Critical', 'High']) : r.pick(['Medium', 'Low', 'Medium']),
     raisedOn: r.day(-r.int(0, 20)), assignedTo: k.owner, status: i < 5 ? 'Open' : r.pick(['Acknowledged', 'Resolved', 'Resolved']),
   })),
+}
+
+/* ───────────── Breakdowns: one metric split by region, product line or branch ───────────── */
+
+// For money metrics the parts add up to the total (shares drift a little each month); for rates each part sits around the total.
+const SPLITS: Record<string, { by: string; parts: [string, number, number][] }> = {
+  'Monthly revenue': { by: 'Region', parts: [['North', 0.33, 0.01], ['West', 0.26, 0.02], ['South', 0.24, 0.01], ['East', 0.17, -0.04]] },
+  'Machine downtime': { by: 'Machine line', parts: [['Line 1', 0.8, 0], ['Line 2', 1.45, 0.1], ['Line 3', 0.75, -0.05]] },
+}
+const r1 = (n: number) => Math.round(n * 10) / 10
+
+/** The latest month's parts with last month's beside them, the part that moved the metric most each way, and each part's history. */
+export function breakdownOf(k: Row, sp: Row[]) {
+  const mine = sp.filter((x) => x.kpi === k.id)
+  if (!mine.length) return null
+  const months = [...new Set(mine.map((x) => String(x.date).slice(0, 7)))].sort()
+  const cur = months[months.length - 1], prev = months.length > 1 ? months[months.length - 2] : undefined
+  const at = (seg: string, m?: string) => { if (!m) return null; const rs = mine.filter((x) => x.segment === seg && String(x.date).startsWith(m)).sort((a, b) => String(a.date).localeCompare(String(b.date))); return rs.length ? +rs[rs.length - 1].value : null }
+  const rows = [...new Set(mine.map((x) => String(x.segment)))].map((seg) => {
+    const value = at(seg, cur), before = at(seg, prev)
+    return { segment: seg, value, before, change: value !== null && before !== null ? r1(value - before) : null, series: months.map((m) => at(seg, m)).filter((v): v is number => v !== null) }
+  }).filter((x) => x.value !== null).sort((a, b) => (b.value ?? 0) - (a.value ?? 0)) as { segment: string; value: number; before: number | null; change: number | null; series: number[] }[]
+  const sums = addsUp(k.unit), total = sums ? r1(rows.reduce((a, x) => a + x.value, 0)) : null
+  const good = (c: number) => (k.direction === 'Lower' ? -c : c)
+  const moved = rows.filter((x) => x.change !== null && x.change !== 0).sort((a, b) => good(a.change!) - good(b.change!))
+  const worst = moved.length && good(moved[0].change!) < 0 ? moved[0] : null
+  const best = moved.length && good(moved[moved.length - 1].change!) > 0 ? moved[moved.length - 1] : null
+  return { by: String(k.breakdownBy || 'Part'), month: cur, prevMonth: prev, rows, total, sums, worst, best }
+}
+
+const splitsImport: Importer = {
+  label: 'Import spreadsheet', accept: '.csv,.tsv,.txt,text/csv,text/plain',
+  hint: 'Save the sheet as CSV with columns KPI, Part (the region, line or branch), Date and Value. Use the metric\'s name or its code (KPI-001).',
+  parse: (text) => {
+    const rows = csvRows(text); if (!rows.length) return { rows: [], error: 'The file is empty.' }
+    const head = rows[0].map((h) => h.toLowerCase())
+    const col = (...names: string[]) => head.findIndex((h) => names.some((n) => h.includes(n)))
+    const ki = col('kpi', 'metric'), si = col('part', 'segment', 'region', 'branch', 'line', 'product'), di = col('date', 'month'), vi = col('value', 'actual', 'number'), ni = col('note', 'comment')
+    if (ki < 0 || si < 0 || di < 0 || vi < 0) return { rows: [], error: 'Could not find the KPI, Part, Date and Value columns. Put those words in the first row.' }
+    const ks = getRows('kpis'), find = (x: string) => { const t = x.trim().toLowerCase(); return ks.find((k) => String(k.code).toLowerCase() === t || String(k.name).toLowerCase() === t) }
+    const out: Partial<Row>[] = [], skipped: string[] = []
+    rows.slice(1).forEach((r, i) => {
+      const k = find(r[ki] ?? ''), d = isoDate(r[di] ?? ''), v = Number(String(r[vi] ?? '').replace(/[₹,%\s]/g, '')), seg = String(r[si] ?? '').trim()
+      if (!k) { skipped.push(`row ${i + 2}: no metric called "${r[ki] ?? ''}"`); return }
+      if (!seg) { skipped.push(`row ${i + 2}: no part given`); return }
+      if (!d) { skipped.push(`row ${i + 2}: date "${r[di] ?? ''}" not understood`); return }
+      if (r[vi] === undefined || r[vi] === '' || isNaN(v)) { skipped.push(`row ${i + 2}: value "${r[vi] ?? ''}" is not a number`); return }
+      out.push({ kpi: k.id, segment: seg, date: d, value: v, note: ni >= 0 ? r[ni] || undefined : undefined })
+    })
+    const bits = [`${out.length} split number${out.length === 1 ? '' : 's'}.`]
+    if (skipped.length) bits.push(`Skipped ${skipped.length}: ${skipped.slice(0, 3).join('; ')}${skipped.length > 3 ? '…' : ''}.`)
+    return { rows: out, note: bits.join(' '), error: out.length ? undefined : 'No split numbers could be read from this file.' }
+  },
+}
+
+const splits: Entity = {
+  key: 'kpiSplits', label: 'Split number', plural: 'Breakdowns', icon: 'chart', description: 'A metric split by region, product line or branch, so you can see which part moved it.',
+  titleField: 'label', subtitleField: 'segment', defaultSort: { key: 'date', dir: 'desc' },
+  fields: [
+    f.text('label', 'Label', { hideInForm: true }), f.ref('kpi', 'KPI', 'kpis', { required: true }), f.text('segment', 'Part', { required: true, filter: true, hint: 'e.g. North, or Line 2' }),
+    f.date('date', 'Date', { required: true }), f.num('value', 'Value', { required: true }), f.text('note', 'Note'),
+  ],
+  importer: splitsImport,
+  compute: (x) => { const k = getRows('kpis').find((q) => q.id === x.kpi); return { label: `${k?.name ?? 'KPI'} · ${x.segment ?? ''} · ${x.date ?? ''}` } },
+  seedAfter: ['employees'],
+  seed: (r, get) => {
+    const out: Partial<Row>[] = []
+    for (const k of get('kpis')) {
+      const sp = SPLITS[k.name]; if (!sp) continue
+      const rs = get('kpiReadings').filter((x) => x.kpi === k.id).sort((a, b) => String(a.date).localeCompare(String(b.date)))
+      rs.forEach((x, m) => {
+        const t = m / Math.max(1, rs.length - 1)
+        if (addsUp(k.unit)) {
+          const w = sp.parts.map(([, base, drift]) => base + drift * t), sum = w.reduce((a, b) => a + b, 0)
+          let left = +x.value
+          sp.parts.forEach(([seg], i) => { const v = i === sp.parts.length - 1 ? r1(left) : r1((+x.value * w[i]) / sum); left -= v; out.push({ kpi: k.id, segment: seg, date: x.date, value: v }) })
+        } else sp.parts.forEach(([seg, f0, drift]) => out.push({ kpi: k.id, segment: seg, date: x.date, value: r1(+x.value * (f0 + drift * t) * (1 + (r.next() - 0.5) * 0.08)) }))
+      })
+    }
+    return out
+  },
 }
 
 /* ───────────── Goals that cascade: company → team → person ───────────── */
@@ -407,8 +489,8 @@ export const kpi: ModuleDef = {
   id: 'kpi', name: 'KPI Metrics & Tracker', short: 'KPI Tracker', icon: 'gauge', accent: "#0E7C7B", homeLabel: "Scorecard", quote: "I only find out a number slipped when the month-end report arrives.", proof: [{ big: "2 weeks", label: "earlier problem detection" }, { big: "20–30%", label: "metric improvement in 3 months" }],
   tagline: 'Clear visibility into business health. Catch problems two weeks earlier with KPI dashboards and alerts.',
   problem: 'No clear view of business health until month-end', results: 'Identify issues 2 weeks earlier | 20–30% metric improvement in 3 months',
-  features: ['Every miss shown in rupees', 'Company goals shared out to teams and people', 'Goals planned month by month, scored red, amber and green', 'A dashboard each person arranges for themselves', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'Team league table, TV mode and a printable monthly report', 'Monday summary for owners, previewed before it goes'],
-  entities: [kpis, readings, alerts, goals, targets, employees],
+  features: ['Every miss shown in rupees', 'Company goals shared out to teams and people', 'Goals planned month by month, scored red, amber and green', 'A dashboard each person arranges for themselves', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'Split any metric by region, product line or branch', 'Team league table, TV mode and a printable monthly report', 'Monday summary for owners, previewed before it goes'],
+  entities: [kpis, readings, alerts, goals, targets, splits, employees],
   alerts: kpiAlerts,
   dashboard: [
     { type: 'kpi', label: 'KPIs on track', entity: 'kpis', agg: 'avg', field: 'onTrackPct', format: 'percent', icon: 'check', tone: 'green', hint: 'Share meeting their on-track threshold' },
