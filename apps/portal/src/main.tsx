@@ -6,6 +6,7 @@ import { themeStyle, Logo } from '@tb/core/src/Login'
 import '@tb/core/src/styles.css'
 import fallback from './demos.json'
 import pricing from './pricing.json'
+import { Store } from './store/Store'
 
 const env = import.meta.env
 // A demo button is live only when the module is marked ready in demos.json AND it has a URL
@@ -74,6 +75,7 @@ function App() {
           <a href="#crm" className="hidden text-mute hover:text-ink sm:inline">360° CRM</a>
           <a href="#live" className="hidden text-mute hover:text-ink md:inline">Going live</a>
           <a href="#pricing" className="hidden text-mute hover:text-ink sm:inline">Pricing</a>
+          <a href="/store" className="text-mute hover:text-ink">Buy now</a>
           <a href={CONSULT} target="_blank" rel="noreferrer" className="btn btn-primary">Book a free consult</a>
         </nav>
       </header>
@@ -120,7 +122,7 @@ function App() {
                     {m.proof.map((p) => <div key={p.label}><p className="display text-[34px] font-semibold leading-none" style={{ color: m.accent }}>{p.big}</p><p className="mt-1.5 text-[12.5px] leading-snug text-mute">{p.label}</p></div>)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-faint">Typical results our clients target — not a guarantee.</p>
-                  <div className="mt-5 flex flex-wrap items-center gap-3"><Demo id={id} label={`Try the ${m.homeLabel}`} />{MOD_PRICE[m.id] && <a href="#pricing" className="text-[13.5px] text-mute hover:text-ink"><b className="mono text-ink">{inr(MOD_PRICE[m.id])}</b> one-time</a>}</div>
+                  <div className="mt-5 flex flex-wrap items-center gap-3"><Demo id={id} label={`Try the ${m.homeLabel}`} />{MOD_PRICE[m.id] && <a href={`/store?add=${m.id}`} className="text-[13.5px] text-mute hover:text-ink">Buy for <b className="mono text-ink">{inr(MOD_PRICE[m.id])}</b> one-time</a>}</div>
                   <p className="mt-3 text-[12px] leading-snug text-faint">The demo opens for anyone, with no sign-up, and runs on sample data in your browser. Reminder and quote buttons show you the exact message, but nothing is actually sent.</p>
                 </div>
               </div>
@@ -199,7 +201,9 @@ function App() {
                 </ul>
               )}
               <ul className="mt-5 flex-1 space-y-1.5 text-[14px]">{p.includes.map((x) => <li key={x} className="flex gap-2"><span className="text-faint">—</span>{x}</li>)}</ul>
-              <a href={CONSULT} target="_blank" rel="noreferrer" className={`btn ${p.featured ? 'btn-primary' : 'btn-ghost'} mt-6 justify-center !py-2.5`}>Get a quote<ArrowUpRight size={15} /></a>
+              {p.setup != null
+                ? <a href={p.featured ? '/store?add=crm' : '/store'} className={`btn ${p.featured ? 'btn-primary' : 'btn-ghost'} mt-6 justify-center !py-2.5`}>Buy now<ArrowRight size={15} /></a>
+                : <a href={CONSULT} target="_blank" rel="noreferrer" className="btn btn-ghost mt-6 justify-center !py-2.5">Get a quote<ArrowUpRight size={15} /></a>}
             </div>
           ))}
         </div>
@@ -218,4 +222,7 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
+// /store is the buy page; every other path shows the showcase.
+const isStore = location.pathname.replace(/\/+$/, '') === '/store'
+if (isStore) document.title = 'Buy · TransformBiz'
+createRoot(document.getElementById('root')!).render(<StrictMode>{isStore ? <Store /> : <App />}</StrictMode>)

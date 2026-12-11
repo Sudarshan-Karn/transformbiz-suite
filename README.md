@@ -4,7 +4,7 @@ Sales-demo web apps for [TransformBiz](https://www.transformbiz.co.in) — built
 
 | App | Folder | What it demos |
 |---|---|---|
-| **Showcase portal** | `apps/portal` | Landing page linking every demo |
+| **Showcase portal** | `apps/portal` | Landing page linking every demo, plus the buy page at `/store` (UPI checkout, see `apps/portal/STORE.md`) |
 | **360° CRM** | `apps/crm-360` | All 8 modules in one connected platform |
 | Delegation System | `apps/delegation` | Task delegation, multi-level approvals, audit trail |
 | KPI Metrics & Tracker | `apps/kpi-tracker` | KPI scorecards, trends, automated alerts |
