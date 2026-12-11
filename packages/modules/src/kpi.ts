@@ -307,12 +307,108 @@ const alerts: Entity = {
   })),
 }
 
+/* ───────────── Goals that cascade: company → team → person ───────────── */
+
+export const LEVELS = ['Company', 'Team', 'Person']
+/** Money goals add up (two teams' revenue make the company's); rates and scores don't. */
+export const addsUp = (unit?: string) => String(unit ?? '').startsWith('₹')
+const statusOf = (k: Record<string, any> | undefined, a: number) => (a >= greenAt(k ?? {}) ? 'On Track' : a >= amberAt(k ?? {}) ? 'At Risk' : 'Off Track')
+/** Where a goal stands: a company goal reads its number from the metric, team and personal goals from what was entered. */
+export function goalProgress(g: Record<string, any>, ks: Row[]) {
+  const k = ks.find((x) => x.id === g.kpi)
+  const actual = g.level === 'Company' && k ? +k.actual : +g.actual || 0
+  const attainment = attain(+g.target, actual, k?.direction === 'Lower')
+  return { k, actual, attainment, status: statusOf(k, attainment) }
+}
+
+const goalUpdate = {
+  label: 'Update progress', icon: 'trend', tone: 'blue' as const, when: (r: Row) => r.level !== 'Company',
+  form: { title: (r: Row) => `Update ${r.name}`, fields: [{ key: 'value', label: 'So far', type: 'number', required: true }] as any, defaults: (r: Row) => ({ value: r.actual }), submit: 'Save progress', validate: (i: Row) => (i.value === '' || i.value === undefined || isNaN(+i.value) ? 'Enter a number' : null) },
+  run: (r: Row, ctx: { save: Save }, input: Row) => ctx.save('kpiGoals', { ...r, actual: +input.value }), toast: 'Progress saved',
+}
+
+// [name, level, parent index (1-based) or 0, metric index (1-based), owner index, team, target, actual]
+const GOALS: [string, string, number, number, number, string, number, number][] = [
+  ['Reach ₹120 Lakh revenue a month', 'Company', 0, 1, 1, '', 120, 0],
+  ['North & West sales', 'Team', 1, 1, 2, 'North & West sales', 70, 66],
+  ['South & East sales', 'Team', 1, 1, 8, 'South & East sales', 45, 46],
+  ['Key accounts', 'Person', 2, 1, 2, 'North & West sales', 40, 41],
+  ['New dealers in Tamil Nadu', 'Person', 3, 1, 8, 'South & East sales', 30, 24],
+  ['Collect 92% of what we bill', 'Company', 0, 5, 3, '', 92, 0],
+  ['Accounts team collections', 'Team', 6, 5, 3, 'Accounts', 92, 81],
+  ['Distributor follow-ups', 'Person', 7, 5, 9, 'Accounts', 95, 78],
+  ['Deliver 95% of orders on time', 'Company', 0, 7, 1, '', 95, 0],
+  ['Warehouse dispatch', 'Team', 9, 7, 6, 'Warehouse', 95, 96],
+  ['Same-day packing', 'Person', 10, 7, 12, 'Warehouse', 97, 93],
+  ['Transport partners', 'Team', 9, 7, 7, 'Operations', 95, 92],
+]
+
+const goals: Entity = {
+  key: 'kpiGoals', label: 'Goal', plural: 'Goal Cascade', icon: 'target', description: 'Company goals split into team and personal goals, so everyone sees their share.',
+  titleField: 'name', subtitleField: 'level', autoCode: { field: 'code', prefix: 'GOAL-', pad: 3 }, defaultSort: { key: 'code', dir: 'asc' },
+  fields: [
+    f.code('code', 'ID'), f.text('name', 'Goal', { required: true }), f.sel('level', 'Level', LEVELS, { tabs: true, required: true }),
+    f.ref('parent', 'Part of', 'kpiGoals', { hint: 'The bigger goal this one feeds. Leave blank for a company goal.' }),
+    f.ref('kpi', 'Measured by', 'kpis', { required: true }), f.ref('owner', 'Owner', 'employees'), f.text('team', 'Team', { hint: 'e.g. North & West sales' }),
+    f.num('target', 'Goal', { required: true }), f.num('actual', 'So far', { hint: 'A company goal reads its number from the metric itself.' }),
+    f.calc('attainment', 'Attainment', 'percent'), f.calc('status', 'Status', 'select', { options: ['On Track', 'At Risk', 'Off Track'], filter: true }),
+  ],
+  actions: [goalUpdate as any],
+  compute: (g) => { const ks = getRows('kpis'); if (!ks.length) return {}; const { actual, attainment, status } = goalProgress(g, ks); return { actual, attainment, status } },
+  seedAfter: ['employees'],
+  seed: (_r, get) => {
+    const ks = get('kpis')
+    return GOALS.map(([name, level, parent, m, o, team, target, actual]) => {
+      const k = ks[m - 1], a = level === 'Company' ? +k?.actual : actual, att = attain(target, a, k?.direction === 'Lower')
+      return { name, level, parent: parent ? `kpiGoals-${parent}` : undefined, kpi: k?.id, owner: `employees-${o}`, team: team || undefined, target, actual: a, attainment: att, status: statusOf(k, att) }
+    })
+  },
+}
+
+/* ───────────── Goals by month ───────────── */
+
+export const ym = (iso = todayISO()) => iso.slice(0, 7)
+export function addMonths(m: string, n: number) { const [y, mo] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 + n, 1)); return d.toISOString().slice(0, 7) }
+/** The goal for a month: this month's is always the metric's own goal; other months use a planned goal if one is set. */
+export function targetFor(k: Row, month: string, ts: Row[]) {
+  if (month === ym()) return +k.target
+  const t = ts.find((x) => x.kpi === k.id && x.month === month)
+  return t ? +t.target : +k.target
+}
+export const hasPlan = (k: Row, month: string, ts: Row[]) => month === ym() || ts.some((x) => x.kpi === k.id && x.month === month)
+/** The month's number: the last reading taken in it. */
+export function monthActual(k: Row, month: string, rd: Row[]) { const rs = rd.filter((x) => x.kpi === k.id && String(x.date).startsWith(month)).sort((a, b) => String(a.date).localeCompare(String(b.date))); return rs.length ? +rs[rs.length - 1].value : null }
+export function monthStatus(k: Row, actual: number, target: number) { return statusOf(k, attain(target, actual, k.direction === 'Lower')) }
+
+const targets: Entity = {
+  key: 'kpiTargets', label: 'Monthly goal', plural: 'Goals by Month', icon: 'calendar', description: 'A goal for each metric for each month, so seasonal targets and step-ups are planned ahead.',
+  titleField: 'label', subtitleField: 'month', defaultSort: { key: 'month', dir: 'desc' },
+  fields: [f.text('label', 'Label', { hideInForm: true }), f.ref('kpi', 'KPI', 'kpis', { required: true }), f.text('month', 'Month', { required: true, hint: 'As 2026-12' }), f.num('target', 'Goal', { required: true })],
+  compute: (x) => { const k = getRows('kpis').find((q) => q.id === x.kpi); return { label: `${k?.name ?? 'KPI'} · ${x.month ?? ''}` } },
+  // A goal set for the current month becomes the metric's goal.
+  afterWrite: (x) => {
+    if (x.month !== ym() || !getRows('kpiTargets').some((t) => t.id === x.id)) return
+    const k = getRows('kpis').find((q) => q.id === x.kpi); if (!k || +k.target === +x.target) return
+    sys('kpis', { ...k, target: +x.target })
+  },
+  seed: (_r, get) => {
+    const now = ym(), out: Partial<Row>[] = []
+    for (const k of get('kpis')) for (const off of [-3, -2, -1, 1, 2]) {
+      // goals stepped up a little each month (down for lower-is-better metrics); Sales plans only two months ahead
+      const step = k.category === 'Sales' ? 0.025 : 0.01, t = +k.target * (1 + (k.direction === 'Lower' ? -1 : 1) * step * off)
+      if (off === 2 && k.category !== 'Sales') continue
+      out.push({ kpi: k.id, month: addMonths(now, off), target: Math.round(t * 10) / 10 })
+    }
+    return out
+  },
+}
+
 export const kpi: ModuleDef = {
   id: 'kpi', name: 'KPI Metrics & Tracker', short: 'KPI Tracker', icon: 'gauge', accent: "#0E7C7B", homeLabel: "Scorecard", quote: "I only find out a number slipped when the month-end report arrives.", proof: [{ big: "2 weeks", label: "earlier problem detection" }, { big: "20–30%", label: "metric improvement in 3 months" }],
   tagline: 'Clear visibility into business health. Catch problems two weeks earlier with KPI dashboards and alerts.',
   problem: 'No clear view of business health until month-end', results: 'Identify issues 2 weeks earlier | 20–30% metric improvement in 3 months',
-  features: ['Every miss shown in rupees', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'Team league table, TV mode and a printable monthly report', 'Monday summary for owners, previewed before it goes'],
-  entities: [kpis, readings, alerts, employees],
+  features: ['Every miss shown in rupees', 'Company goals shared out to teams and people', 'Goals planned month by month, scored red, amber and green', 'A dashboard each person arranges for themselves', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'Team league table, TV mode and a printable monthly report', 'Monday summary for owners, previewed before it goes'],
+  entities: [kpis, readings, alerts, goals, targets, employees],
   alerts: kpiAlerts,
   dashboard: [
     { type: 'kpi', label: 'KPIs on track', entity: 'kpis', agg: 'avg', field: 'onTrackPct', format: 'percent', icon: 'check', tone: 'green', hint: 'Share meeting their on-track threshold' },

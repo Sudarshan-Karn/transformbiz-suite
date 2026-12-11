@@ -17,7 +17,7 @@ const monthName = (iso: string) => new Date(iso.slice(0, 10) + 'T12:00:00').toLo
 
 /* ───────────── Chart: readings, goal line, forecast ───────────── */
 
-function TrendChart({ k, rs, odd, next }: { k: R; rs: R[]; odd: Set<string>; next: number[] }) {
+export function TrendChart({ k, rs, odd, next }: { k: R; rs: R[]; odd: Set<string>; next: number[] }) {
   const W = 720, H = 260, P = { l: 52, r: 18, t: 16, b: 34 }
   if (rs.length < 2) return <Nothing>Two readings are needed to draw a trend.</Nothing>
   const t0 = +new Date(rs[0].date), last = +new Date(rs[rs.length - 1].date)

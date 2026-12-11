@@ -5,11 +5,16 @@ import {
   moneyCompact, fmtDate, todayISO, WorkArea, useDataVersion, type TimelineItem, type Tone,
 } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, by, plural, type R } from './desk'
-import { impactOf, recordReading, attain, readingsOf, trendOf, dueOf, unusual, kpiAlerts } from './kpi'
+import { impactOf, recordReading, attain, readingsOf, trendOf, dueOf, unusual, kpiAlerts, goalProgress } from './kpi'
 import { ExplorePage, TeamPage, TvPage, ReportPage, fmtK, colOf, explore } from './kpi-pages'
+import { CascadePage, TargetsPage } from './kpi-plan'
+import { BoardPage } from './kpi-board'
 
 export const KPI_PAGES = [
+  { path: 'board', label: 'My dashboard', icon: 'dashboard', element: <BoardPage /> },
   { path: 'explore', label: 'Metric deep dive', icon: 'radar', element: <ExplorePage /> },
+  { path: 'cascade', label: 'Goal cascade', icon: 'target', element: <CascadePage /> },
+  { path: 'targets', label: 'Goals by month', icon: 'calendar', element: <TargetsPage /> },
   { path: 'team', label: 'Team league table', icon: 'users', element: <TeamPage /> },
   { path: 'report', label: 'Monthly report', icon: 'file', element: <ReportPage /> },
   { path: 'tv', label: 'TV mode', icon: 'activity', element: <TvPage /> },
@@ -24,7 +29,7 @@ function useEntry() {
 }
 
 export function KpiHome() {
-  const allKs = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts')
+  const allKs = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts'), gls = useRows('kpiGoals')
   const { can, put, say, toast, user } = useDesk()
   useDataVersion()
   const [params, setParams] = useSearchParams()
@@ -84,8 +89,11 @@ export function KpiHome() {
     ...by(rd, (x) => -+new Date(x.date)).slice(0, 14).map((x) => { const k = allKs.find((q) => q.id === x.kpi); return { id: `r-${x.id}`, at: String(x.date), title: <>{k?.name ?? 'Metric'} recorded at {k ? fmtK(k, +x.value) : x.value}</>, detail: x.note, who: x.by ? String(x.by).split(' ')[0] : undefined, tone: 'blue' as Tone, to: k ? explore(k.id) : undefined } }),
   ].filter((x) => x.at)
 
+  const goalsTop = gls.filter((g) => !g.parent).map((g) => ({ g, p: goalProgress(g, allKs) }))
+
   return (
     <Page title="Scorecard" kicker="KPI Metrics & Tracker" toast={toast} actions={<>
+      <Link to="/m/kpi/p/board" className={btn}>My dashboard</Link>
       <Link to="/m/kpi/p/tv" className={btn}>TV mode</Link>
       <Link to="/m/kpi/p/report" className={btn}>Monthly report</Link>
       {canEnter && <Button variant="primary" onClick={() => setSheet({})}>Enter numbers{dues.length ? ` (${dues.length} due)` : ''}</Button>}
@@ -156,6 +164,13 @@ export function KpiHome() {
             <p className="text-[13px] text-mute">A one-minute note with the score, the misses in rupees, late numbers and who owns each one, on WhatsApp or email.</p>
             <div className="mt-3"><Button onClick={openDigest}>Preview this week's note</Button></div>
           </Panel>
+          {goalsTop.length > 0 && (
+            <Panel title="Company goals" kicker="Shared out to teams and people" action={more('/m/kpi/p/cascade', 'Cascade →')}>
+              <ul className="space-y-2.5">{goalsTop.map(({ g, p }) => (
+                <li key={g.id} className="text-[13px]"><div className="flex justify-between gap-3"><Link to="/m/kpi/p/cascade" className="truncate hover:text-accent-ink">{g.name}</Link><span className="mono" style={{ color: colOf(p.status) }}>{p.attainment}%</span></div>
+                  <Bullet value={Math.min(150, p.attainment)} max={120} target={100} color={colOf(p.status)} /></li>))}</ul>
+            </Panel>
+          )}
           {owners.length > 0 && (
             <Panel title="Who owns the misses" kicker="Metrics off or drifting" action={more('/m/kpi/p/team', 'League table →')}>
               <BarRows rows={owners.slice(0, 6).map((x) => ({ label: refLabel('employees', x.o), value: x.bad, color: C.warn, right: <>{x.bad} of {x.n}</> }))} />
