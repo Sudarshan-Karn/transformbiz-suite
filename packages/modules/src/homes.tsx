@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import {
   useRows, getEntity, refLabel, save, useAuth, permsFor, Link, Badge, Avatar, PageHeader,
-  Panel, Brief, Hl, Figure, Spark, Bullet, SegBar, Dumbbell, Stepper, Heat, BarRows, Dot, C,
+  Panel, Brief, Hl, Figure, Spark, Bullet, SegBar, Stepper, Heat, BarRows, Dot, C,
   money, moneyCompact, fmtDate, daysBetween, todayISO, lastMonths, Modal, Button,
   MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
@@ -471,111 +471,6 @@ export function PaymentsHome() {
   )
 }
 
-/* ───────────── Inventory ───────────── */
-export function InventoryHome() {
-  const ps = useRows('products'), sl = useRows('stockLevels'), mv = useRows('stockMovements')
-  const need = by(ps.filter((p) => p.status !== 'In Stock'), (p) => (+p.stock || 0) / (+p.reorderLevel || 1))
-  const out = ps.filter((p) => p.status === 'Out of Stock')
-  const expiring = by(sl.filter((s) => s.expiryStatus === 'Expiring' || s.expiryStatus === 'Expired'), (s) => +new Date(s.expiry))
-  const cover = (p: R) => {
-    const outq = sum(mv.filter((m) => m.product === p.id && m.type === 'Outbound'), 'qty')
-    const per = outq / 60
-    return per > 0 ? Math.round(p.stock / per) : null
-  }
-  const locs = ['Mumbai WH', 'Delhi WH', 'Pune Plant'].map((l) => ({ label: l, value: sum(ps.filter((p) => p.location === l), 'stockValue') }))
-  return (
-    <Page title="Stock room" kicker="Inventory Management System">
-      <Brief kicker="On the shelves">
-        <Hl tone={need.length ? 'warn' : 'good'}>{plural(need.length, 'item')}</Hl> {need.length === 1 ? 'is' : 'are'} at or below reorder level{out.length ? <>, <Hl tone="bad">{out.length} out of stock</Hl></> : null}.{' '}
-        <Hl>{moneyCompact(sum(ps, 'stockValue'))}</Hl> is held in stock{expiring.length ? <>, and <Hl tone="bad">{plural(expiring.length, 'batch', 'batches')}</Hl> {expiring.length === 1 ? 'is' : 'are'} near expiry.</> : '.'}
-      </Brief>
-      <Grid>
-        <Stack>
-          <Panel title="Reorder now" kicker="Stock against reorder level" action={more('/m/inventory/e/products', 'All items →')} pad={false}>
-            {need.length === 0 ? <Nothing>Everything is above its reorder level.</Nothing> : (
-              <ul className="px-5">
-                {need.slice(0, 7).map((p, i, a) => { const c = cover(p); return (
-                  <Row key={p.id} last={i === a.length - 1}>
-                    <div className="w-[38%] min-w-0"><p className="truncate text-[14px] font-medium">{p.name}</p><p className="text-[12px] text-faint">{p.sku} · {p.location}</p></div>
-                    <div className="flex-1"><Bullet value={+p.stock} max={(+p.reorderLevel || 1) * 2.5} target={+p.reorderLevel} color={p.status === 'Out of Stock' ? C.bad : C.warn} /></div>
-                    <div className="w-[96px] text-right"><p className="mono text-[13px]">{p.stock} <span className="text-faint">/ {p.reorderLevel}</span></p><p className="text-[11.5px] text-faint">{c === null ? 'no recent sales' : c === 0 ? 'no cover' : `~${c}d cover`}</p></div>
-                  </Row>
-                ) })}
-              </ul>
-            )}
-          </Panel>
-          <Panel title="Batches to watch" kicker="Expiry" action={more('/m/inventory/e/stockLevels', 'All batches →')} pad={false}>
-            {expiring.length === 0 ? <Nothing>No batches near expiry.</Nothing> : (
-              <ul className="px-5">
-                {expiring.slice(0, 5).map((s, i, a) => (
-                  <Row key={s.id} last={i === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{refLabel('products', s.product)}</p><p className="text-[12px] text-faint">{s.batch} · {s.location} · {s.qty} units</p></div>
-                    <div className="text-right"><p className="mono text-[12.5px]">{fmtDate(s.expiry)}</p><Badge value={s.expiryStatus} /></div>
-                  </Row>
-                ))}
-              </ul>
-            )}
-          </Panel>
-        </Stack>
-        <Stack>
-          <Panel title="Value by location" kicker="Where the stock is"><BarRows format={moneyCompact} rows={locs} /></Panel>
-          <Panel title="Recent movements" kicker="Last in and out" pad={false}>
-            <ul className="px-5">
-              {by(mv, (m) => -new Date(m.date)).slice(0, 6).map((m, i, a) => (
-                <Row key={m.id} last={i === a.length - 1}>
-                  <i className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px]" style={{ background: m.type === 'Inbound' ? '#dcf3e4' : m.type === 'Outbound' ? '#fbe3dc' : '#e6e9f0' }}>{m.type === 'Inbound' ? '↓' : m.type === 'Outbound' ? '↑' : '⇄'}</i>
-                  <p className="min-w-0 flex-1 truncate text-[13px]">{refLabel('products', m.product)}</p><span className="mono text-[12.5px]">{m.qty}</span>
-                </Row>
-              ))}
-            </ul>
-          </Panel>
-        </Stack>
-      </Grid>
-    </Page>
-  )
-}
-
-/* ───────────── Procurement ───────────── */
-export function ProcurementHome() {
-  const bm = useRows('priceBenchmarks'), po = useRows('purchaseOrders'), vs = useRows('vendors')
-  const over = by(bm.filter((b) => b.verdict === 'Overpaying'), (b) => -b.potentialSaving)
-  const stages = ['Draft', 'Approved', 'Ordered', 'Received', 'Invoiced', 'Paid']
-  const live = po.filter((p) => !['Paid', 'Cancelled'].includes(p.status))
-  const tier = (t: string) => t === 'Preferred' ? C.good : t === 'Watchlist' ? C.bad : C.warn
-  return (
-    <Page title="Buying desk" kicker="Purchase & Supplier Management">
-      <Brief kicker="This month">
-        You are overpaying on <Hl tone="bad">{plural(over.length, 'item')}</Hl> — <Hl>{moneyCompact(sum(over, 'potentialSaving'))}</Hl> a month is on the table.{' '}
-        <Hl>{plural(live.length, 'order')}</Hl> worth {moneyCompact(sum(live, 'amount'))} {live.length === 1 ? 'is' : 'are'} in flight.
-      </Brief>
-      <Grid>
-        <Stack>
-          <Panel title="What you pay vs the market" kicker="Biggest gaps" action={more('/m/procurement/e/priceBenchmarks', 'All price checks →')}>
-            {over.length === 0 ? <Nothing>You are at or below market on every tracked item.</Nothing> : <Dumbbell aLabel="Our price" bLabel="Market price" rows={over.slice(0, 6).map((b) => ({ label: b.item, sub: refLabel('vendors', b.supplier), a: +b.ourPrice, b: +b.marketPrice }))} />}
-          </Panel>
-          <Panel title="Orders in motion" kicker="Purchase orders" action={more('/m/procurement/e/purchaseOrders', 'Order board →')}>
-            <div className="grid grid-cols-3 gap-px bg-line sm:grid-cols-6">
-              {stages.map((s) => { const g = po.filter((p) => p.status === s); return (
-                <div key={s} className="bg-surface p-3"><p className="kicker">{s}</p><p className="display mt-1 text-[28px] font-semibold leading-none">{g.length}</p><p className="mono mt-1 text-[11.5px] text-faint">{moneyCompact(sum(g, 'amount'))}</p></div>
-              ) })}
-            </div>
-          </Panel>
-        </Stack>
-        <Panel title="Supplier scorecard" kicker="On-time and quality" action={more('/m/procurement/e/vendors', 'All →')} pad={false}>
-          <ul className="px-5">
-            {by(vs, (v) => -v.score).slice(0, 8).map((v, i, a) => (
-              <Row key={v.id} last={i === a.length - 1}>
-                <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{v.name}</p><p className="text-[12px] text-faint">{v.category} · {v.onTime}% on time</p></div>
-                <div className="w-14"><Bullet value={+v.score} max={100} color={tier(v.tier)} h={6} /></div><span className="mono w-8 text-right text-[12.5px]">{Math.round(v.score)}</span>
-              </Row>
-            ))}
-          </ul>
-        </Panel>
-      </Grid>
-    </Page>
-  )
-}
-
 /* ───────────── Payroll ───────────── */
 export function PayrollHome() {
   const { can, toast, user, flash, run } = useAct()
@@ -705,49 +600,6 @@ export function PayrollHome() {
             legend={[{ label: 'Present', color: '#5f9a6c' }, { label: 'WFH', color: '#7aa5a0' }, { label: 'Half day', color: '#d1a24a' }, { label: 'Leave', color: '#7a8fbf' }, { label: 'Absent', color: '#c0564a' }]} />
         </Panel>
       </WorkArea>
-    </Page>
-  )
-}
-
-/* ───────────── Workflow ───────────── */
-export function WorkflowHome() {
-  const wf = useRows('workflows'), rn = useRows('runs'), ig = useRows('integrations'), { can, run, toast } = useAct()
-  const active = wf.filter((w) => w.status === 'Active')
-  const recent = by(rn, (r) => -new Date(r.startedAt))
-  const failed = recent.filter((r) => r.status === 'Failed')
-  return (
-    <Page title="Automation room" kicker="Custom Workflow Automation" toast={toast}>
-      <Brief kicker="Running now">
-        <Hl>{plural(active.length, 'automation')}</Hl> {active.length === 1 ? 'is' : 'are'} live, giving your team back <Hl tone="good">{sum(active, 'hoursSaved')} hours</Hl> a month.{' '}
-        {failed.length ? <><Hl tone="bad">{plural(failed.length, 'run')}</Hl> failed recently and {failed.length === 1 ? 'needs' : 'need'} a look.</> : 'No recent failures.'}
-      </Brief>
-      <Grid>
-        <Stack>
-          <Panel title="Your automations" kicker="Library" action={<span className="flex gap-4">{more('/m/workflow/p/builder', 'Open builder →')}{more('/m/workflow/e/workflows', 'Manage →')}</span>} pad={false}>
-            <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Automation</th><th className="hidden 2xl:table-cell">When this happens</th><th className="w-[24%]">Success</th><th className="text-right">Saves</th><th>Status</th></tr></thead><tbody>
-              {by(wf, (w) => -w.hoursSaved).map((w) => (
-                <tr key={w.id}><td><p className="font-medium">{w.name}</p><p className="text-[11.5px] text-faint 2xl:hidden">{w.trigger}</p></td><td className="hidden text-mute 2xl:table-cell">{w.trigger}</td>
-                  <td><div className="flex items-center gap-2"><div className="flex-1"><Bullet value={+w.successRate} max={100} color={+w.successRate >= 95 ? C.good : C.warn} h={6} /></div><span className="mono text-[12px]">{w.successRate}%</span></div></td>
-                  <td className="num">{w.hoursSaved} hrs</td><td><Badge value={w.status} /></td></tr>
-              ))}
-            </tbody></table></div>
-          </Panel>
-          <Panel title="Connected apps" kicker="Integrations" action={more('/m/workflow/e/integrations', 'Manage →')}>
-            <div className="flex flex-wrap gap-2">{ig.map((g) => <span key={g.id} className="flex items-center gap-2 rounded-md border border-line2 bg-surface px-3 py-1.5 text-[13px]"><Dot color={g.status === 'Connected' ? C.good : C.mute} />{g.name}<span className="text-faint">· {g.category}</span></span>)}</div>
-          </Panel>
-        </Stack>
-        <Panel title="Recent runs" kicker="Latest first" action={more('/m/workflow/e/runs', 'History →')} pad={false}>
-          <ul className="px-5">
-            {recent.slice(0, 8).map((r, i, a) => (
-              <Row key={r.id} last={i === a.length - 1}>
-                <Dot color={r.status === 'Success' ? C.good : r.status === 'Failed' ? C.bad : C.warn} />
-                <div className="min-w-0 flex-1"><p className="truncate text-[13px]">{refLabel('workflows', r.workflow)}</p><p className="truncate text-[11.5px] text-faint">{r.detail || r.status} · {fmtDate(r.startedAt)}</p></div>
-                {r.status === 'Failed' && can('runs', 'create') && <Mini onClick={() => run('runs', { workflow: r.workflow, startedAt: todayISO(), status: 'Success', durationSec: 4, detail: 'Retried manually' }, 'Retried — run succeeded')}>Retry</Mini>}
-              </Row>
-            ))}
-          </ul>
-        </Panel>
-      </Grid>
     </Page>
   )
 }
