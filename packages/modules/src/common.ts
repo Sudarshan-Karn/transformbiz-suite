@@ -49,13 +49,22 @@ export const employees: Entity = {
     f.sel('department', 'Department', ['Operations', 'Sales', 'Accounts', 'HR', 'Production', 'Warehouse'], { filter: true, required: true }),
     f.email('email', 'Email'), f.phone('phone', 'Phone'), f.date('joinDate', 'Date of joining'), f.money('salary', 'Monthly CTC', { required: true }),
     f.text('uan', 'UAN (PF)', { hideInTable: true, hint: '12-digit Universal Account Number' }),
+    f.text('pan', 'PAN', { hideInTable: true }), f.text('esiNo', 'ESI IP number', { hideInTable: true, hint: 'Only for people earning up to ₹21,000 a month' }),
+    f.text('bankName', 'Bank', { hideInTable: true }), f.text('bankAccount', 'Bank account number', { hideInTable: true, hint: 'Salary is paid here' }), f.text('ifsc', 'IFSC', { hideInTable: true, hint: '11 characters, e.g. HDFC0001234' }),
     f.sel('status', 'Status', ['Active', 'On Leave', 'Resigned'], { tabs: true }),
   ],
   seed: (r) => A(N.employees).map((i) => {
     const dept = ['Operations', 'Sales', 'Accounts', 'HR', 'Production', 'Warehouse'][i % 6]
     const des: Record<string, string[]> = { Operations: ['Operations Manager', 'Logistics Executive'], Sales: ['Sales Manager', 'Sales Executive'], Accounts: ['Accountant', 'Accounts Executive'], HR: ['HR Manager', 'HR Executive'], Production: ['Production Supervisor', 'Machine Operator'], Warehouse: ['Warehouse Lead', 'Store Keeper'] }
-    return { name: NAMES[i], designation: des[dept][i < 6 ? 0 : 1], department: dept, email: `${slug(NAMES[i].split(' ')[0])}@demo.transformbiz.in`, phone: phone(r), joinDate: r.day(-r.int(120, 1500)), salary: r.money(18000, 95000, 500), uan: String(100734520000 + i * 7919), status: i === 9 ? 'On Leave' : 'Active' }
+    return payDetails(i, { name: NAMES[i], designation: des[dept][i < 6 ? 0 : 1], department: dept, email: `${slug(NAMES[i].split(' ')[0])}@demo.transformbiz.in`, phone: phone(r), joinDate: r.day(-r.int(120, 1500)), salary: r.money(18000, 95000, 500), uan: String(100734520000 + i * 7919), status: i === 9 ? 'On Leave' : 'Active' })
   }),
+}
+/** PAN, ESI number and salary account for a sample employee, worked out from its position so other sample data stays the same. One person has no bank details yet. */
+function payDetails(i: number, e: { name: string; salary: number; [k: string]: any }) {
+  const banks: [string, string, number][] = [['HDFC Bank', 'HDFC', 14], ['ICICI Bank', 'ICIC', 12], ['State Bank of India', 'SBIN', 11], ['Axis Bank', 'UTIB', 15], ['Kotak Mahindra Bank', 'KKBK', 10]]
+  const [bankName, code, len] = banks[i % 5], digits = String(5010023456789012 + i * 7919331).slice(-len)
+  const pan = `${ALNUM[i % 24]}${ALNUM[(i * 7 + 3) % 24]}${ALNUM[(i * 5 + 11) % 24]}P${e.name.split(' ')[1]?.[0] ?? 'X'}${String(1000 + ((i * 7331) % 9000))}${ALNUM[(i * 3 + 5) % 24]}`
+  return { ...e, pan, esiNo: e.salary <= 21000 ? String(3112345600 + i * 1307) : '', ...(i === 8 ? {} : { bankName, bankAccount: digits, ifsc: `${code}0${String(100000 + i * 4129).slice(-6)}` }) }
 }
 
 export const customers: Entity = {

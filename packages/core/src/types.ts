@@ -96,6 +96,8 @@ export interface Entity {
   hideFrom?: Role[]
   kanban?: string // select field key to use as board columns
   printable?: boolean
+  /** a custom printed copy (e.g. a payslip); the default lists every field */
+  print?: (r: Row) => ReactNode
   actions?: QuickAction[]
   /** downloads built from the whole register for one month, e.g. a GSTR-1 sheet or a PF ECR file */
   exports?: ExportDef[]

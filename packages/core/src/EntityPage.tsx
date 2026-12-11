@@ -117,6 +117,7 @@ function Input({ f, value, onChange, row }: { f: Field; value: any; onChange: (v
 }
 
 function PrintSheet({ e, r }: { e: Entity; r: Row }) {
+  if (e.print) return <div id="print-sheet" className="hidden print:block">{e.print(r)}</div>
   return (
     <div id="print-sheet" className="hidden print:block">
       <div className="p-10 text-black">
