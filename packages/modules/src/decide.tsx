@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useRows, getEntity, refLabel, save, useAuth, permsFor, Link, Stepper, Button, PageHeader, money, fmtDate, waLink, mailLink } from '@tb/core'
-import { approveStep, rejectStep, sendBackStep, chainOf, deciderFor, stepHours, slaOf } from './delegation'
+import { approveStep, rejectStep, sendBackStep, chainOf, deciderFor, stepHours, slaOf, cosignStep, cosignRejectStep, headOf, waitingOn } from './delegation'
 
 type R = Record<string, any>
 
@@ -61,7 +61,9 @@ export function DecidePage() {
           {r.reason ? <p className="mt-2 text-[13.5px]">{r.reason}</p> : null}
           {/^https:\/\//.test(String(r.attachment ?? '')) ? <a href={r.attachment} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[13px] underline">Open the attached bill or quote</a> : null}
           <div className="mt-4"><Stepper steps={chain.map((x) => x.slice(3))} current={lv} /></div>
-          <p className="mt-3 text-[13px]">With <b>{d?.actingName || r.level.slice(3)}</b>{d?.away ? <span className="text-mute">, covering for {d.holderName} until {fmtDate(d.until)}</span> : null}{lv < chain.length - 1 ? <span className="text-mute">. After that it goes to the {chain[lv + 1].slice(3).toLowerCase()}.</span> : <span className="text-mute">. This is the last sign-off.</span>}</p>
+          {r.chainDone !== 'Yes' && <p className="mt-3 text-[13px]">With <b>{d?.actingName || r.level.slice(3)}</b>{d?.away ? <span className="text-mute">, covering for {d.holderName} until {fmtDate(d.until)}</span> : null}{lv < chain.length - 1 ? <span className="text-mute">. After that it goes to the {chain[lv + 1].slice(3).toLowerCase()}.</span> : <span className="text-mute">. This is the last sign-off.</span>}</p>}
+          {r.cosignBy ? <p className="mt-2 text-[13px]"><b>{r.cosignBy}</b> <span className="text-mute">({String(headOf(r.cosignBy)?.name ?? 'department head')}) also agrees, at the same time: </span><span style={{ color: r.cosignStatus === 'Agreed' ? 'var(--good, #067647)' : undefined }}>{r.cosignStatus === 'Agreed' ? 'agreed' : 'not yet'}</span></p> : null}
+          {r.chainDone === 'Yes' ? <p className="mt-2 text-[13px] text-mute">The approval chain has signed off. Waiting on {waitingOn(r)}.</p> : null}
           {r.trail && <details className="mt-3 text-[12.5px] text-mute"><summary className="cursor-pointer">History ({String(r.trail).split('\n').length} steps)</summary><ul className="mt-2 space-y-1">{String(r.trail).split('\n').map((l: string, i: number) => <li key={i}>{l}</li>)}</ul></details>}
 
           {canDecide ? (
@@ -78,11 +80,19 @@ export function DecidePage() {
                 <div className="flex gap-2"><Button variant="danger" className="flex-1 justify-center" onClick={() => act(rejectStep(r, why.trim()), `Rejected: ${r.title}`, 'rejected')}>Reject</Button><Button onClick={() => setMode('')}>Cancel</Button></div>
               </div>
             ) : (
+              r.chainDone === 'Yes' ? (
+              <div className="mt-5 grid grid-cols-3 gap-2">
+                <Button variant="primary" className="col-span-2 justify-center py-3 text-[15px]" onClick={() => act(cosignStep(r), `Approved: ${r.title}`, 'agreed to')}>Agree for {r.cosignBy}</Button>
+                <Button className="justify-center" onClick={() => act(cosignRejectStep(r), `${r.cosignBy} did not agree: ${r.title}`, 'declined')}>Don't agree</Button>
+              </div>
+              ) : (
               <div className="mt-5 grid grid-cols-3 gap-2">
                 <Button variant="primary" className="col-span-3 justify-center py-3 text-[15px]" onClick={() => { const p = approveStep(r); act(p, p.status === 'Approved' ? `Approved: ${r.title}` : `Approved, sent to the ${String(p.level).slice(3).toLowerCase()}`, 'approved') }}>{lv < chain.length - 1 ? `Approve, send to ${chain[lv + 1].slice(3)}` : 'Approve'}</Button>
                 <Button className="col-span-2 justify-center" onClick={() => setMode('back')}>Send back with a question</Button>
                 <Button className="justify-center" onClick={() => setMode('reject')}>Reject</Button>
+                {r.cosignBy && r.cosignStatus !== 'Agreed' ? <Button className="col-span-3 justify-center" onClick={() => act(cosignStep(r), `${r.cosignBy} agreed: ${r.title}`, 'agreed to')}>Agree for {r.cosignBy}</Button> : null}
               </div>
+              )
             )
           ) : <p className="mt-5 text-[13px] text-mute">Your role can see this request but not decide it.</p>}
 

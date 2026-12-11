@@ -5,7 +5,7 @@ import {
   money, moneyCompact, fmtDate, daysBetween, todayISO, Modal, Button,
   MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
-import { nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor, slaOf, ruleFor, deciderFor } from './delegation'
+import { nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor, slaOf, ruleFor, deciderFor, cosignStep } from './delegation'
 import { decideMessage } from './decide'
 
 type R = Record<string, any>
@@ -63,9 +63,9 @@ export function DelegationHome() {
   const today = todayISO()
   const pending = by(ap.filter((r) => r.status === 'Pending'), (r) => +new Date(r.submittedOn))
   const ageOf = (r: R) => daysBetween(r.submittedOn, today)
-  const overSla = pending.filter((r) => stepHours(r) >= slaOf(r))
+  const overSla = pending.filter((r) => r.chainDone !== 'Yes' && stepHours(r) >= slaOf(r))
   const sentBack = ap.filter((r) => r.status === 'Sent back')
-  const routine = pending.filter((r) => (r.finalLevel || routeFor(+r.amount || 0, r.type)) === 'L1 Manager' && ['Expense', 'Leave'].includes(r.type))
+  const routine = pending.filter((r) => (r.finalLevel || routeFor(+r.amount || 0, r.type)) === 'L1 Manager' && ['Expense', 'Leave'].includes(r.type) && !r.cosignBy && r.chainDone !== 'Yes')
   const emps = useRows('employees'), avs = useRows('approvers'), rules = useRows('approvalRules')
   const decided = by(ap.filter((r) => r.hoursTaken), (r) => +new Date(r.submittedOn))
   const avg = decided.length ? sum(decided, 'hoursTaken') / decided.length : 0
@@ -164,9 +164,10 @@ export function DelegationHome() {
                       </div>
                       <div className="shrink-0 text-right">
                         <p className="mono text-[12.5px]" style={{ color: late ? C.bad : age > 0 ? C.warn : undefined }}>{age === 0 ? 'today' : `${age}d waiting`}{late ? ` · past ${slaOf(r)} hrs with ${r.level.slice(3)}` : ''}</p>
-                        <p className="text-[11.5px] text-faint">With {dc?.actingName ? first(dc.actingName) : r.level.slice(3)}{dc?.away && dc.acting ? ` for ${first(dc.holderName)}` : ''}</p>
+                        <p className="text-[11.5px] text-faint">{r.chainDone === 'Yes' ? `Only ${r.cosignBy} left` : <>With {dc?.actingName ? first(dc.actingName) : r.level.slice(3)}{dc?.away && dc.acting ? ` for ${first(dc.holderName)}` : ''}{r.cosignBy ? ` · ${r.cosignBy} ${r.cosignStatus === 'Agreed' ? 'agreed' : 'to agree'}` : ''}</>}</p>
                         {can('approvals', 'edit') && <div className="mt-2 flex flex-wrap justify-end gap-1.5">
-                          <Mini onClick={() => approve(r)}>{lv < chain.length - 1 ? 'Approve, pass on' : 'Approve'}</Mini>
+                          {r.chainDone !== 'Yes' && <Mini onClick={() => approve(r)}>{lv < chain.length - 1 ? 'Approve, pass on' : 'Approve'}</Mini>}
+                          {r.cosignBy && r.cosignStatus !== 'Agreed' && <Mini onClick={() => { const p = cosignStep(r); run('approvals', { ...r, ...p }, p.status === 'Approved' ? `Approved: ${r.title}` : `${r.cosignBy} agreed; ${r.level.slice(3)} still to decide`, 'agreed to') }}>Agree for {r.cosignBy}</Mini>}
                           <Mini tone="no" onClick={() => reject(r)}>Reject</Mini>
                           <a href={share.wa} target="_blank" rel="noreferrer" data-action title={`Opens your WhatsApp with a message to ${share.to} and a link to decide`} className="border border-line2 px-2.5 py-1 text-[12.5px] font-medium text-mute transition hover:border-ink hover:text-ink">Ask on WhatsApp</a>
                           {late && r.level !== 'L3 Owner' && <Mini tone="no" onClick={() => run('approvals', { ...r, ...escalateStep(r) }, `Moved up to ${nextLevel(r.level)}`, 'escalated')}>Escalate</Mini>}

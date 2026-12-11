@@ -87,13 +87,13 @@ export const SLA_HOURS = 48
 export const nextLevel = (lv: string) => LEVEL[Math.min(LEVEL.length - 1, LEVEL.indexOf(lv) + 1)]
 const TYPES = ['Expense', 'Leave', 'Purchase Order', 'Discount', 'Hiring', 'Payment']
 /** Starting limits for each request type. The owner changes them under Approval rules; these are used until then. */
-export const DEFAULT_RULES: Record<string, { minLevel: string; managerUpTo: number; directorUpTo: number; slaHours: number }> = {
+export const DEFAULT_RULES: Record<string, { minLevel: string; managerUpTo: number; directorUpTo: number; slaHours: number; cosign?: string; cosignAbove?: number }> = {
   Expense: { minLevel: 'L1 Manager', managerUpTo: 40000, directorUpTo: 150000, slaHours: 48 },
   Leave: { minLevel: 'L1 Manager', managerUpTo: 40000, directorUpTo: 150000, slaHours: 24 },
-  'Purchase Order': { minLevel: 'L1 Manager', managerUpTo: 40000, directorUpTo: 150000, slaHours: 48 },
+  'Purchase Order': { minLevel: 'L1 Manager', managerUpTo: 40000, directorUpTo: 150000, slaHours: 48, cosign: 'Accounts', cosignAbove: 100000 },
   Discount: { minLevel: 'L1 Manager', managerUpTo: 25000, directorUpTo: 100000, slaHours: 24 },
-  Hiring: { minLevel: 'L2 Director', managerUpTo: 0, directorUpTo: 150000, slaHours: 72 },
-  Payment: { minLevel: 'L1 Manager', managerUpTo: 40000, directorUpTo: 150000, slaHours: 48 },
+  Hiring: { minLevel: 'L2 Director', managerUpTo: 0, directorUpTo: 150000, slaHours: 72, cosign: 'HR', cosignAbove: 0 },
+  Payment: { minLevel: 'L1 Manager', managerUpTo: 40000, directorUpTo: 150000, slaHours: 48, cosign: 'Accounts', cosignAbove: 50000 },
 }
 /** The rule for a request type: the owner's own row if there is one, else the starting limits. */
 export function ruleFor(type?: string) {
@@ -101,7 +101,8 @@ export function ruleFor(type?: string) {
   const d = DEFAULT_RULES[type ?? ''] ?? { minLevel: 'L1 Manager', managerUpTo: ROUTING[0].upTo, directorUpTo: ROUTING[1].upTo, slaHours: SLA_HOURS }
   if (!row) return d
   const n = (v: unknown, fb: number) => (v === '' || v == null || Number.isNaN(+v) ? fb : +v)
-  return { minLevel: row.minLevel || d.minLevel, managerUpTo: n(row.managerUpTo, d.managerUpTo), directorUpTo: n(row.directorUpTo, d.directorUpTo), slaHours: n(row.slaHours, d.slaHours) || SLA_HOURS }
+  const cosign = row.cosign === undefined ? d.cosign ?? '' : row.cosign === 'Nobody' ? '' : String(row.cosign)
+  return { minLevel: row.minLevel || d.minLevel, managerUpTo: n(row.managerUpTo, d.managerUpTo), directorUpTo: n(row.directorUpTo, d.directorUpTo), slaHours: n(row.slaHours, d.slaHours) || SLA_HOURS, cosign, cosignAbove: n(row.cosignAbove, d.cosignAbove ?? 0) }
 }
 /** The last level a request needs, from its amount and type. Smaller amounts stop at the manager. */
 export const routeFor = (amount: number, type?: string) => {
@@ -111,6 +112,10 @@ export const routeFor = (amount: number, type?: string) => {
 }
 /** Hours a request may wait at one level before it moves up. */
 export const slaOf = (r: Record<string, any>) => ruleFor(r.type).slaHours
+/** The department that must also agree, alongside the approval chain, or '' when nobody else is needed. */
+export const cosignFor = (amount: number, type?: string) => { const k = ruleFor(type); return k.cosign && (amount || 0) >= (k.cosignAbove ?? 0) ? k.cosign : '' }
+/** The head of a department: the first person in it, the one the sample data treats as its manager. */
+export const headOf = (dept: string) => getRows('employees').find((e) => e.department === dept)
 
 /** Who holds each approval level, and who covers while they are away. */
 const isAway = (a: Record<string, any>, day = todayISO()) => !!a.awayFrom && a.awayFrom <= day && (!a.awayTo || a.awayTo >= day)
@@ -134,7 +139,20 @@ const addTrail = (r: Record<string, any>, line: string) => [String(r.trail ?? ''
 export function approveStep(r: Record<string, any>) {
   const fin = r.finalLevel || routeFor(+r.amount || 0, r.type)
   if (lvIdx(r.level) < lvIdx(fin)) return { level: nextLevel(r.level), stepSince: todayISO(), trail: addTrail(r, `${r.level} approved${byWhom(r.level)}, sent to ${nextLevel(r.level)}`) }
+  if (r.cosignBy && r.cosignStatus !== 'Agreed') return { chainDone: 'Yes', trail: addTrail(r, `${r.level} approved${byWhom(r.level)}, waiting for ${r.cosignBy} to agree`) }
   return { status: 'Approved', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn), trail: addTrail(r, `${r.level} approved${byWhom(r.level)}, request closed`) }
+}
+/** The other department agrees. If the chain has already signed off, this closes the request. */
+export function cosignStep(r: Record<string, any>) {
+  const who = String(headOf(r.cosignBy)?.name ?? `${r.cosignBy} head`)
+  if (r.chainDone === 'Yes') return { cosignStatus: 'Agreed', status: 'Approved', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn), trail: addTrail(r, `${r.cosignBy} agreed (${who}), request closed`) }
+  return { cosignStatus: 'Agreed', trail: addTrail(r, `${r.cosignBy} agreed (${who}), still needs ${r.level.slice(3)}`) }
+}
+export const cosignRejectStep = (r: Record<string, any>, why = '') => ({ cosignStatus: 'Declined', status: 'Rejected', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn), trail: addTrail(r, `${r.cosignBy} did not agree${why ? `: ${why}` : ''}`) })
+/** Whose move it is on a pending request, in words. */
+export function waitingOn(r: Record<string, any>) {
+  const chain = r.chainDone === 'Yes' ? '' : r.level.slice(3), co = r.cosignBy && r.cosignStatus !== 'Agreed' ? r.cosignBy : ''
+  return [chain, co].filter(Boolean).join(' and ')
 }
 export const rejectStep = (r: Record<string, any>, why = '') => ({ status: 'Rejected', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn), trail: addTrail(r, `${r.level} rejected${byWhom(r.level)}${why ? `: ${why}` : ''}`) })
 export const sendBackStep = (r: Record<string, any>, ask: string) => ({ status: 'Sent back', ask, trail: addTrail(r, `${r.level} sent back${byWhom(r.level)}: ${ask}`) })
@@ -145,13 +163,14 @@ const approvals: Entity = {
   key: 'approvals', label: 'Approval request', plural: 'Approvals', icon: 'shield', description: 'Step-by-step approvals: the amount decides how many levels sign off, and each step is kept in the trail. Staff raise requests; managers decide.',
   titleField: 'title', subtitleField: 'requestedBy', autoCode: { field: 'code', prefix: 'APR-', pad: 3 }, defaultSort: { key: 'submittedOn', dir: 'desc' },
   actions: [
-    { label: (r) => (lvIdx(r.level) < lvIdx(r.finalLevel) ? `Approve, send to ${nextLevel(r.level).slice(3)}` : 'Approve'), icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved and logged in the trail', when: (r) => r.status === 'Pending', patch: (r) => approveStep(r) },
+    { label: (r) => (lvIdx(r.level) < lvIdx(r.finalLevel) ? `Approve, send to ${nextLevel(r.level).slice(3)}` : 'Approve'), icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved and logged in the trail', when: (r) => r.status === 'Pending' && r.chainDone !== 'Yes', patch: (r) => approveStep(r) },
+    { label: (r) => `Agree for ${r.cosignBy}`, icon: 'usercheck', tone: 'green', verb: 'agreed to', toast: 'Agreement recorded in the trail', when: (r) => r.status === 'Pending' && !!r.cosignBy && r.cosignStatus !== 'Agreed', patch: (r) => cosignStep(r) },
     { label: 'Send back', icon: 'history', tone: 'slate', verb: 'sent back', toast: 'Sent back to the requester with your question',
       form: { title: (r) => `Send back: ${r.title}`, fields: [f.text('ask', 'What do you need?', { required: true, hint: 'e.g. "Attach the second quote" or "Split this into two orders".' })], submit: 'Send back', validate: (i) => (!String(i.ask ?? '').trim() ? 'Say what is missing' : null) },
       when: (r) => r.status === 'Pending', patch: (r, i) => sendBackStep(r, String(i.ask ?? '').trim()) },
     { label: 'Resubmit', icon: 'send', tone: 'blue', verb: 'resubmitted', toast: 'Back in the queue at the same level', when: (r) => r.status === 'Sent back', patch: (r) => ({ status: 'Pending', stepSince: todayISO(), trail: addTrail(r, 'Resubmitted with the details asked for') }) },
     { label: 'Reject', icon: 'flag', tone: 'red', verb: 'rejected', toast: 'Rejected and logged in the trail', when: (r) => r.status === 'Pending', patch: (r) => rejectStep(r) },
-    { label: 'Escalate', icon: 'zap', tone: 'slate', verb: 'escalated', toast: 'Moved up one level and logged', when: (r) => r.status === 'Pending' && r.level !== 'L3 Owner' && stepHours(r) >= slaOf(r), patch: (r) => escalateStep(r) },
+    { label: 'Escalate', icon: 'zap', tone: 'slate', verb: 'escalated', toast: 'Moved up one level and logged', when: (r) => r.status === 'Pending' && r.chainDone !== 'Yes' && r.level !== 'L3 Owner' && stepHours(r) >= slaOf(r), patch: (r) => escalateStep(r) },
   ],
   perms: { staff: ['view', 'create'] },
   fields: [
@@ -160,10 +179,11 @@ const approvals: Entity = {
     f.text('attachment', 'Bill or quote link', { hideInTable: true, hint: 'Paste a link to the bill, quote or photo, e.g. from Google Drive.' }), f.area('reason', 'Why it is needed', { hideInTable: true }),
     f.sel('level', 'With', LEVEL, { hideInForm: true }), f.calc('finalLevel', 'Final sign-off', 'select', { options: LEVEL, hideInTable: true }),
     f.date('submittedOn', 'Submitted on', { required: true }), f.date('stepSince', 'At this level since', { hideInForm: true, hideInTable: true }), f.date('decidedOn', 'Decided on', { hideInTable: true }), f.hidden('hoursTaken', 'Hours to decide'),
+    f.calc('cosignBy', 'Also needs', 'text', { hideInTable: true }), f.sel('cosignStatus', 'Their answer', ['Waiting', 'Agreed', 'Declined'], { hideInForm: true, hideInTable: true }), f.hidden('chainDone', 'Chain signed off'),
     f.text('ask', 'Question from approver', { hideInForm: true, hideInTable: true }), f.area('trail', 'Approval trail', { hideInForm: true }),
     f.sel('status', 'Decision', ['Pending', 'Sent back', 'Approved', 'Rejected'], { tabs: true, hideInForm: true }),
   ],
-  compute: (r) => ({ finalLevel: routeFor(+r.amount || 0, r.type), level: r.level || 'L1 Manager', status: r.status || 'Pending', stepSince: r.stepSince || r.submittedOn }),
+  compute: (r) => ({ finalLevel: routeFor(+r.amount || 0, r.type), cosignBy: r.status === 'Pending' || r.status === 'Sent back' || !r.status ? cosignFor(+r.amount || 0, r.type) : r.cosignBy || '', cosignStatus: r.cosignStatus || (cosignFor(+r.amount || 0, r.type) ? 'Waiting' : ''), level: r.level || 'L1 Manager', status: r.status || 'Pending', stepSince: r.stepSince || r.submittedOn }),
   seed: (r) => {
     const names: [string, string, number][] = [['Travel advance – Delhi trade fair', 'Expense', 28000], ['Casual leave – 3 days', 'Leave', 0], ['Purchase of 2 forklift batteries', 'Purchase Order', 184000], ['15% discount for Balaji Exports', 'Discount', 62000], ['Hire 2 machine operators', 'Hiring', 0], ['Courier vendor settlement', 'Payment', 47500], ['CNC tooling order', 'Purchase Order', 312000], ['Diwali bonus payout', 'Payment', 240000], ['Site visit expenses', 'Expense', 9400], ['Annual maintenance contract', 'Payment', 96000], ['Extra shift overtime', 'Expense', 36000], ['Sales commission – Q3', 'Payment', 128000], ['Sick leave – 2 days', 'Leave', 0], ['New ERP subscription', 'Purchase Order', 84000], ['Price override – Apex Metals', 'Discount', 24000], ['Warehouse racking', 'Purchase Order', 156000], ['Intern stipend', 'Payment', 18000], ['Customer gift hampers', 'Expense', 22000], ['Hire accountant', 'Hiring', 0], ['Packaging machine repair', 'Expense', 41000], ['Legal consultation fee', 'Payment', 35000], ['Earned leave – 5 days', 'Leave', 0]]
     return names.map(([title, type, amount], i) => {
@@ -178,7 +198,7 @@ const approvals: Entity = {
       const lines = chain.slice(0, at).map((lv, k) => `${day(k)} · ${lv} approved, sent to ${chain[k + 1]}`)
       if (!open) lines.push(`${dec.toISOString().slice(0, 10)} · ${chain[at]} ${status === 'Approved' ? 'approved, request closed' : 'rejected'}`)
       if (status === 'Sent back') lines.push(`${day(at)} · ${chain[at]} sent back: Attach the second quote`)
-      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: chain[at], finalLevel: fin, submittedOn: sub, stepSince: day(at), decidedOn: open ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status, ask: status === 'Sent back' ? 'Attach the second quote' : '', reason: open ? (type === 'Leave' ? 'Family function out of town' : type === 'Hiring' ? 'Second shift starts next month' : r.pick(['Needed before the month-end dispatch', 'Cheaper of the two quotes we got', 'Agreed with the customer last week', 'Old one failed during the night shift'])) : '', trail: [`${sub} · Raised, needs ${chain.join(' → ')}`, ...lines].join('\n') }
+      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: chain[at], finalLevel: fin, submittedOn: sub, stepSince: day(at), decidedOn: open ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status, cosignBy: cosignFor(amount, type), cosignStatus: cosignFor(amount, type) ? (open ? (r.chance(0.4) ? 'Agreed' : 'Waiting') : status === 'Rejected' ? 'Declined' : 'Agreed') : '', ask: status === 'Sent back' ? 'Attach the second quote' : '', reason: open ? (type === 'Leave' ? 'Family function out of town' : type === 'Hiring' ? 'Second shift starts next month' : r.pick(['Needed before the month-end dispatch', 'Cheaper of the two quotes we got', 'Agreed with the customer last week', 'Old one failed during the night shift'])) : '', trail: [`${sub} · Raised, needs ${chain.join(' → ')}`, ...lines].join('\n') }
     })
   },
 }
@@ -190,15 +210,18 @@ const approvalRules: Entity = {
   fields: [
     f.code('code', 'ID'), f.sel('type', 'Request type', TYPES, { required: true }), f.sel('minLevel', 'Always needs at least', LEVEL, { required: true, hint: 'e.g. every hire goes to the director, whatever the amount.' }),
     f.money('managerUpTo', 'Manager decides up to', { required: true }), f.money('directorUpTo', 'Director decides up to', { required: true, hint: 'Anything above this goes to the owner.' }),
-    f.num('slaHours', 'Hours at each level', { required: true, hint: 'Undecided for this long? The request moves up a level.' }), f.calc('summary', 'Who signs off', 'text'),
+    f.num('slaHours', 'Hours at each level', { required: true, hint: 'Undecided for this long? The request moves up a level.' }),
+    f.sel('cosign', 'Also needs agreement from', ['Nobody', ...DEPTS], { hint: 'This department agrees alongside the chain, at the same time, e.g. Accounts on large payments.' }), f.money('cosignAbove', 'From this amount', { hideInTable: true }),
+    f.calc('summary', 'Who signs off', 'text'),
   ],
   compute: (x) => {
     const r = (n: number) => (n >= 1e5 ? `₹${(n / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 1 })} lakh` : `₹${Number(n || 0).toLocaleString('en-IN')}`)
     const from = lvIdx(x.minLevel || 'L1 Manager')
     const parts = [from === 0 && +x.managerUpTo > 0 ? `Manager up to ${r(+x.managerUpTo)}` : '', from <= 1 ? `Director up to ${r(+x.directorUpTo)}` : '', 'Owner above'].filter(Boolean)
-    return { summary: from === 2 ? 'Always the owner' : parts.join(', ') }
+    const co = x.cosign && x.cosign !== 'Nobody' ? `; ${x.cosign} also agrees${+x.cosignAbove ? ` from ${r(+x.cosignAbove)}` : ''}` : ''
+    return { summary: (from === 2 ? 'Always the owner' : parts.join(', ')) + co }
   },
-  seed: () => TYPES.map((type) => ({ type, ...DEFAULT_RULES[type] })),
+  seed: () => TYPES.map((type) => ({ type, ...DEFAULT_RULES[type], cosign: DEFAULT_RULES[type].cosign || 'Nobody', cosignAbove: DEFAULT_RULES[type].cosignAbove ?? 0 })),
 }
 
 /** Who holds each approval level and who covers for them while they are away. */
@@ -231,7 +254,7 @@ export const delegation: ModuleDef = {
   id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', accent: "#3B3FA0", homeLabel: "Decision desk", quote: "Approvals sit on someone's desk for days and nobody knows whose turn it is.", proof: [{ big: "24 hrs", label: "approvals, down from 3–5 days" }, { big: "15–20 hrs", label: "saved every month" }],
   tagline: 'Stop approval bottlenecks. Delegate tasks, route multi-level approvals and keep a complete audit trail.',
   problem: 'Approval bottlenecks blocking business operations', results: 'Reduce approval time from 3–5 days → 24 hours | Save 15–20 hrs/month',
-  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
+  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Two sign-offs at once: Accounts agrees while the chain decides', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
   entities: [delegations, checklists, approvals, approvalRules, approvers, employees],
   alerts: delegationAlerts,
   dashboard: [
@@ -251,7 +274,7 @@ export const delegation: ModuleDef = {
 export function delegationAlerts(): Alert[] {
   const today = todayISO(), name = (id: string) => String(getRows('employees').find((e) => e.id === id)?.name ?? 'Someone')
   const out: Alert[] = []
-  getRows('approvals').filter((r) => r.status === 'Pending').forEach((r) => {
+  getRows('approvals').filter((r) => r.status === 'Pending' && r.chainDone !== 'Yes').forEach((r) => {
     const hrs = stepHours(r)
     if (hrs >= slaOf(r)) out.push({ id: `apr-sla-${r.id}-${r.level}`, level: 'critical', title: `Decision overdue: ${r.title}`, detail: `with ${r.level.slice(3)} for ${hrs >= 48 ? `${Math.round(hrs / 24)} days` : `${hrs} hours`}, limit ${slaOf(r)} hours`, due: r.submittedOn, to: '/m/delegation/e/approvals', module: 'Delegation' })
     else if (+r.amount >= 100000) out.push({ id: `apr-big-${r.id}`, level: 'warn', title: `Large request waiting: ${r.title}`, detail: `₹${Number(r.amount).toLocaleString('en-IN')}`, due: r.submittedOn, to: '/m/delegation/e/approvals', module: 'Delegation' })
@@ -265,6 +288,7 @@ export function delegationAlerts(): Alert[] {
     if (!a.backup) { if (waiting) out.push({ id: `cover-none-${a.id}-${today}`, level: 'critical', title: `Nobody can decide ${waiting} ${waiting === 1 ? 'request' : 'requests'}`, detail: `${name(a.person)} (${a.level.slice(3)}) is away until ${fmtDate(a.awayTo)} with no backup`, to: '/m/delegation/e/approvers', module: 'Delegation' }) }
     else out.push({ id: `cover-${a.id}-${a.awayTo}`, level: 'info', title: `${name(a.backup)} is deciding for ${name(a.person)}`, detail: `${a.level.slice(3)} requests until ${fmtDate(a.awayTo)}${waiting ? `, ${waiting} waiting now` : ''}`, to: '/m/delegation/e/approvers', module: 'Delegation' })
   })
+  getRows('approvals').filter((r) => r.status === 'Pending' && r.chainDone === 'Yes' && r.cosignStatus !== 'Agreed').forEach((r) => out.push({ id: `cosign-${r.id}`, level: 'warn', title: `Only ${r.cosignBy} left: ${r.title}`, detail: 'The approval chain has signed off', due: r.submittedOn, to: '/m/delegation/p/decide?r=' + r.id, module: 'Delegation' }))
   const back = getRows('approvals').filter((r) => r.status === 'Sent back')
   if (back.length) out.push({ id: `apr-back-${back.length}-${today}`, level: 'info', title: `${back.length} ${back.length === 1 ? 'request is' : 'requests are'} waiting for the requester's answer`, to: '/m/delegation/e/approvals', module: 'Delegation' })
   const due = getRows('checklists').filter((c) => checklistState(c) === 'Due')
