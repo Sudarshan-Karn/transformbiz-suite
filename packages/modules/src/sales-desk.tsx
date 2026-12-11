@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import {
   useRows, getEntity, refLabel, save, useAuth, permsFor, Link, PageHeader, Panel, Brief, Hl, BarRows, C,
-  MetricRow, WorkArea, AlertList, Timeline, money, moneyCompact, fmtDate, daysBetween, todayISO,
+  MetricRow, WorkArea, AlertList, Timeline, money, moneyCompact, daysBetween, todayISO,
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
 import { salesAlerts } from './alerts'
+import { DealDrawer, StepModal } from './sales-ui'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -17,8 +18,9 @@ function useAct() {
   const [msg, setMsg] = useState('')
   const can = (key: string, a: 'create' | 'edit') => { const e = getEntity(key); return !!e && !!user && permsFor(e, user.role).includes(a) }
   const run = (key: string, row: R, toast: string) => { save(getEntity(key)!, row, user!.name); setMsg(toast); setTimeout(() => setMsg(''), 2200) }
+  const say = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 3200) }
   const toast = msg ? <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{msg}</div> : null
-  return { can, run, toast }
+  return { can, run, toast, say }
 }
 const Item = ({ children, last }: { children: ReactNode; last?: boolean }) => <li className={`flex items-center gap-3 py-3 ${last ? '' : 'border-b border-line'}`}>{children}</li>
 const Mini = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => (
@@ -29,7 +31,8 @@ const more = (to: string, label: string) => <Link to={to} className="text-accent
 
 /** Sales home: what will close and when, which deals have no next step, and what to do about it. */
 export function SalesDesk() {
-  const ls = useRows('leads'), fu = useRows('followUps'), qs = useRows('quotations'), acts = useRows('activities'), { can, run, toast } = useAct()
+  const ls = useRows('leads'), fu = useRows('followUps'), qs = useRows('quotations'), acts = useRows('activities'), targets = useRows('salesTargets'), { can, run, toast, say } = useAct()
+  const [deal, setDeal] = useState<string | null>(null), [plan, setPlan] = useState<R | null>(null)
   const today = todayISO(), thisM = today.slice(0, 7)
   const nm = new Date(); nm.setDate(1); nm.setMonth(nm.getMonth() + 1); const nextM = nm.toISOString().slice(0, 7)
   const open = ls.filter(OPEN)
@@ -45,8 +48,10 @@ export function SalesDesk() {
   const due = fu.filter((f) => f.status !== 'Done' && f.dueDate <= today).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))
   const waiting = qs.filter((q) => q.status === 'Sent' && daysBetween(q.date, today) >= 5).sort((a, b) => b.total - a.total)
   const STAGES = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Won']
-  const in2 = () => { const d = new Date(); d.setDate(d.getDate() + 2); return d.toISOString().slice(0, 10) }
   const c360 = (id: string) => `/m/sales/p/customer-360?c=${id}`
+  const wonM = ls.filter((l) => l.stage === 'Won' && String(l.closedOn ?? '').startsWith(thisM)), wonV = sum(wonM, 'value')
+  const target = sum(targets.filter((t) => t.month === thisM), 'target')
+  const dNow = new Date(), dim = new Date(dNow.getFullYear(), dNow.getMonth() + 1, 0).getDate(), pace = target * dNow.getDate() / dim
   const alerts = salesAlerts()
   const events: TimelineItem[] = [
     ...ls.filter((l) => l.lastActivity && l.lastActivity <= today).map((l) => ({ id: `l-${l.id}`, at: l.lastActivity, title: <>{l.name} {l.stage === 'Won' ? 'won' : l.stage === 'Lost' ? 'lost' : `moved to ${l.stage}`}</>, detail: moneyCompact(+l.value), tone: l.stage === 'Won' ? 'green' as const : l.stage === 'Lost' ? 'red' as const : undefined, to: l.customer ? c360(l.customer) : undefined })),
@@ -56,7 +61,11 @@ export function SalesDesk() {
 
   return (
     <div>
-      <PageHeader kicker="Sales Workflow Automation" title="Pipeline" />
+      <PageHeader kicker="Sales Workflow Automation" title="Pipeline" actions={<>
+        <Link to="/m/sales/p/activities" className="btn btn-ghost">Activities</Link>
+        <Link to="/m/sales/p/insights" className="btn btn-ghost">Insights & goals</Link>
+        <Link to="/m/sales/p/board" className="btn btn-primary">Open deal board</Link>
+      </>} />
       {toast}
       <Brief kicker="This month">
         <Hl>{moneyCompact(fcThis)}</Hl> is likely to close by month end, out of {moneyCompact(sum(open, 'value'))} open.{' '}
@@ -67,7 +76,7 @@ export function SalesDesk() {
       <MetricRow className="mb-5" metrics={[
         { label: 'Open pipeline', value: moneyCompact(sum(open, 'value')), sub: `${plural(open.length, 'deal')} · ${moneyCompact(open.reduce((a, l) => a + w(l), 0))} weighted`, icon: 'target', to: '/m/sales/e/leads' },
         { label: 'Forecast this month', value: moneyCompact(fcThis), sub: `Weighted by stage · next month ${moneyCompact(fcNext)}`, icon: 'trend', tone: 'green' },
-        { label: 'Win rate', value: `${rate}%`, sub: `${won.length} won, ${lost.length} lost`, icon: 'check', tone: rate >= 40 ? 'green' : 'amber' },
+        { label: 'Won this month', value: moneyCompact(wonV), sub: target ? `${Math.round((wonV / target) * 100)}% of ${moneyCompact(target)} team target${wonV < pace ? ` · ${moneyCompact(pace - wonV)} behind pace` : ' · on track'}` : `${won.length} won, ${lost.length} lost · win rate ${rate}%`, icon: 'check', tone: !target || wonV >= pace ? 'green' : 'amber', to: '/m/sales/p/insights' },
         { label: 'Close date passed', value: slipped.length, sub: slipped.length ? `${moneyCompact(sum(slipped, 'value'))} needs a new date` : 'All close dates are ahead', icon: 'clock', tone: slipped.length ? 'red' : undefined, to: '/m/sales/e/leads' },
       ]} />
 
@@ -79,7 +88,7 @@ export function SalesDesk() {
                 {due.slice(0, 6).map((f, i, a) => { const late = daysBetween(f.dueDate, today); return (
                   <Item key={f.id} last={i === a.length - 1}>
                     <div className="min-w-0 flex-1"><p className="truncate text-[13.5px]">{f.title}</p><p className="text-[12px] text-mute">{f.type} · <span style={{ color: late > 0 ? C.bad : undefined }}>{late > 0 ? `${late}d late` : 'today'}</span></p></div>
-                    {can('followUps', 'edit') && <Mini onClick={() => run('followUps', { ...f, status: 'Done' }, 'Marked done')}>Done</Mini>}
+                    {can('followUps', 'edit') && <Mini onClick={() => run('followUps', { ...f, status: 'Done', doneOn: today }, 'Marked done')}>Done</Mini>}
                   </Item>) })}
               </ul>
             )}
@@ -103,9 +112,9 @@ export function SalesDesk() {
               <ul className="px-5">
                 {noStep.slice(0, 5).map((l, i, a) => (
                   <Item key={l.id} last={i === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{l.customer ? <Link to={c360(l.customer)} className="hover:underline">{l.name}</Link> : l.name}</p><p className="text-[12.5px] text-mute">{l.stage} · {refLabel('employees', l.owner)} · last touch {l.lastActivity ? `${daysBetween(l.lastActivity, today)}d ago` : '—'}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium"><button onClick={() => setDeal(l.id)} className="text-left hover:underline">{l.name}</button></p><p className="text-[12.5px] text-mute">{l.stage} · {refLabel('employees', l.owner)} · last touch {l.lastActivity ? `${daysBetween(l.lastActivity, today)}d ago` : '—'}</p></div>
                     <span className="mono text-[13px]">{moneyCompact(l.value)}</span>
-                    {can('followUps', 'create') && <Mini onClick={() => run('followUps', { title: `Next step with ${l.name}`, lead: l.id, type: 'Call', dueDate: in2(), assignee: l.owner, status: 'Open' }, `Call booked with ${l.name} for ${fmtDate(in2())}`)}>Book a call</Mini>}
+                    {can('followUps', 'create') && <Mini onClick={() => setPlan(l)}>Plan next step</Mini>}
                   </Item>
                 ))}
               </ul>
@@ -119,7 +128,7 @@ export function SalesDesk() {
               <ul className="px-5">
                 {cold.slice(0, 5).map((l, i, a) => (
                   <Item key={l.id} last={i === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{l.name}</p><p className="text-[12.5px] text-mute">{l.stage} · quiet for {daysBetween(l.lastActivity, today)}d</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium"><button onClick={() => setDeal(l.id)} className="text-left hover:underline">{l.name}</button></p><p className="text-[12.5px] text-mute">{l.stage} · quiet for {daysBetween(l.lastActivity, today)}d</p></div>
                     <span className="mono text-[13px]">{moneyCompact(l.value)}</span>
                     {can('followUps', 'create') && <Mini onClick={() => run('followUps', { title: `Re-engage ${l.name}`, lead: l.id, type: 'Call', dueDate: today, assignee: l.owner, status: 'Open' }, `Follow-up created for ${l.name}`)}>Nudge</Mini>}
                   </Item>
@@ -133,6 +142,8 @@ export function SalesDesk() {
             <p className="mt-1 text-[12.5px] text-mute">Deals, quotes, invoices, payments, calls and a health score, with the next best step.</p>
           </Link>
       </WorkArea>
+      <DealDrawer id={deal} onClose={() => setDeal(null)} />
+      {plan && <StepModal lead={plan} onClose={() => setPlan(null)} onDone={say} />}
     </div>
   )
 }

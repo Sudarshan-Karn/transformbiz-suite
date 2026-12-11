@@ -23,6 +23,12 @@ export function salesAlerts(): Alert[] {
     out.push({ id: `sales-quote-exp-${q.id}`, level: 'warn', title: `Quote ${q.number} to ${refLabel('customers', q.customer)} expires without an answer`, due: q.validUntil, detail: moneyCompact(+q.total), to: `/m/sales/p/customer-360?c=${q.customer}` })
   const late = fu.filter((f) => f.status === 'Overdue')
   if (late.length) out.push({ id: `sales-fu-late-${today}`, level: 'warn', title: `${plural(late.length, 'follow-up')} overdue`, to: '/m/sales/e/followUps' })
+  const month = today.slice(0, 7), target = sum((getRows('salesTargets') as R[]).filter((t) => t.month === month), 'target')
+  if (target) {
+    const d = new Date(), pace = (target * d.getDate()) / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+    const wonM = sum(ls.filter((l) => l.stage === 'Won' && String(l.closedOn ?? '').startsWith(month)), 'value')
+    if (wonM < pace * 0.9) out.push({ id: `sales-pace-${today}`, level: 'warn', title: `Sales are ${moneyCompact(pace - wonM)} behind this month's target pace`, detail: `${moneyCompact(wonM)} won of ${moneyCompact(target)}`, to: '/m/sales/p/insights' })
+  }
   const cold = open.filter((l) => l.risk === 'High')
   if (cold.length) out.push({ id: `sales-cold-${today}`, level: 'info', title: `${moneyCompact(sum(cold, 'value'))} in ${plural(cold.length, 'deal')} has had no contact for 14+ days`, to: '/m/sales' })
   return out
