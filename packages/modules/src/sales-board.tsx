@@ -2,25 +2,28 @@
 // has been quiet. Drag a card to move it; drop on Won or Lost to close it.
 import { useState, type DragEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useRows, refLabel, PageHeader, Button, Modal, C, moneyCompact, fmtDate, daysBetween, todayISO } from '@tb/core'
-import { OPEN_STAGES, PROB, SALES_REPS, isOpen, weighted, addDays } from './sales-playbook'
+import { useRows, refLabel, Link, PageHeader, Button, Modal, C, moneyCompact, fmtDate, daysBetween, todayISO } from '@tb/core'
+import { PROB, SALES_REPS, isOpen, weighted, addDays, pipeStages } from './sales-playbook'
 import { useSales, DealDrawer, LostModal, StepModal, stepsOf, dueLabel, dueTone, typeMark, firstName, sum, plural, Avatar, type R } from './sales-ui'
 
 const SOURCES = ['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer']
 
 export function DealBoard() {
-  const ls = useRows('leads'), fu = useRows('followUps')
+  const ls = useRows('leads'), fu = useRows('followUps'), pipes = useRows('salesPipelines')
   const { can, put, say, move, toast } = useSales()
   const [params, setParams] = useSearchParams()
   const [owner, setOwner] = useState(''), [q, setQ] = useState('')
   const [drag, setDrag] = useState<string | null>(null), [over, setOver] = useState<string | null>(null)
   const [lost, setLost] = useState<R | null>(null), [plan, setPlan] = useState<R | null>(null), [adding, setAdding] = useState(false)
   const today = todayISO(), openId = params.get('deal')
-  const open = ls.filter(isOpen).filter((l) => (!owner || l.owner === owner) && (!q || `${l.name} ${l.contact ?? ''}`.toLowerCase().includes(q.toLowerCase())))
+  const pipe = pipes.find((p) => p.id === params.get('pipe'))?.id ?? pipes[0]?.id, stages = pipeStages(pipe)
+  const inPipe = (l: R) => (l.pipeline ?? pipes[0]?.id) === pipe
+  const open = ls.filter(isOpen).filter(inPipe).filter((l) => (!owner || l.owner === owner) && (!q || `${l.name} ${l.contact ?? ''}`.toLowerCase().includes(q.toLowerCase())))
   const noStep = open.filter((l) => stepsOf(l.id, fu).length === 0)
   const rotting = open.filter((l) => l.risk === 'High')
   const canMove = can('leads')
   const owners = Array.from(new Set([...SALES_REPS, ...ls.filter(isOpen).map((l) => l.owner)].filter(Boolean)))
+  const pick = (id: string) => { const p = new URLSearchParams(params); p.set('pipe', id); p.delete('deal'); setParams(p, { replace: true }) }
   const show = (id: string | null) => { const p = new URLSearchParams(params); if (id) p.set('deal', id); else p.delete('deal'); setParams(p, { replace: true }) }
   const dropOn = (stage: string) => {
     const l = ls.find((x) => x.id === drag); setDrag(null); setOver(null)
@@ -37,7 +40,7 @@ export function DealBoard() {
   return (
     <div className="fade-in">
       <PageHeader kicker="Sales Workflow Automation" title="Deal board"
-        subtitle={`${plural(open.length, 'open deal')} worth ${moneyCompact(sum(open, 'value'))}, ${moneyCompact(open.reduce((a, l) => a + weighted(l), 0))} weighted. Drag a card to move it; every move books the next step for the owner.`}
+        subtitle={`${refLabel('salesPipelines', pipe)}: ${plural(open.length, 'open deal')} worth ${moneyCompact(sum(open, 'value'))}, ${moneyCompact(open.reduce((a, l) => a + weighted(l), 0))} weighted. Drag a card to move it; every move books the next step for the owner.`}
         actions={<>
           <input className="input !w-44" placeholder="Find a deal…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a deal" />
           <select className="input !w-auto" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Owner">
@@ -45,6 +48,19 @@ export function DealBoard() {
           </select>
           {can('leads', 'create') && <Button variant="primary" icon="target" onClick={() => setAdding(true)}>New deal</Button>}
         </>} />
+
+      <div className="mb-4 flex flex-wrap items-center gap-2" role="tablist" aria-label="Pipelines">
+        {pipes.map((p) => {
+          const ds = ls.filter(isOpen).filter((l) => (l.pipeline ?? pipes[0]?.id) === p.id)
+          return (
+            <button key={p.id} role="tab" aria-selected={p.id === pipe} onClick={() => pick(p.id)}
+              className={`rounded-md border px-3 py-1.5 text-left transition ${p.id === pipe ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line2 bg-surface hover:border-accent'}`}>
+              <span className="text-[13.5px] font-semibold">{p.name}</span> <span className="mono text-[12px] text-mute">{ds.length} · {moneyCompact(sum(ds, 'value'))}</span>
+            </button>
+          )
+        })}
+        {can('salesPipelines') && <Link to="/m/sales/e/salesPipelines" className="ml-1 text-[12.5px] text-mute underline hover:text-accent-ink">Add or change pipelines</Link>}
+      </div>
 
       {(noStep.length > 0 || rotting.length > 0) && (
         <div className="mb-4 flex flex-wrap gap-2 text-[13px]">
@@ -54,7 +70,7 @@ export function DealBoard() {
       )}
 
       <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-3">
-        {OPEN_STAGES.map((stage) => {
+        {stages.map((stage) => {
           const col = open.filter((l) => l.stage === stage).sort((a, b) => (+b.value || 0) - (+a.value || 0))
           return (
             <section key={stage} {...zone(stage)} aria-label={stage}
@@ -109,14 +125,15 @@ export function DealBoard() {
       <DealDrawer id={openId} onClose={() => show(null)} />
       {lost && <LostModal lead={lost} onClose={() => setLost(null)} onDone={say} />}
       {plan && <StepModal lead={plan} onClose={() => setPlan(null)} onDone={say} />}
-      {adding && <NewDeal onClose={() => setAdding(false)} onSave={(row) => { const r = put('leads', row); setAdding(false); if (r) say(`${r.name} added at ${r.stage}. First step booked for ${firstName(r.owner)}.`) }} />}
+      {adding && <NewDeal pipeline={pipe} onClose={() => setAdding(false)} onSave={(row) => { const r = put('leads', row); setAdding(false); if (r) say(`${r.name} added at ${r.stage}. First step booked for ${firstName(r.owner)}.`) }} />}
       {toast}
     </div>
   )
 }
 
-function NewDeal({ onClose, onSave }: { onClose: () => void; onSave: (row: R) => void }) {
-  const [v, setV] = useState<R>({ name: '', contact: '', phone: '', value: '', stage: 'New', owner: SALES_REPS[0], source: 'Website', expectedClose: addDays(30) })
+function NewDeal({ pipeline, onClose, onSave }: { pipeline?: string; onClose: () => void; onSave: (row: R) => void }) {
+  const pipes = useRows('salesPipelines')
+  const [v, setV] = useState<R>({ name: '', contact: '', phone: '', value: '', pipeline, stage: pipeStages(pipeline)[0], owner: SALES_REPS[0], source: 'Website', expectedClose: addDays(30) })
   const [err, setErr] = useState('')
   const go = () => {
     if (!String(v.name).trim()) return setErr('Add the company name')
@@ -132,9 +149,10 @@ function NewDeal({ onClose, onSave }: { onClose: () => void; onSave: (row: R) =>
         <label className="block"><span className="kicker">Phone</span><input className="input mt-1" value={v.phone} onChange={set('phone')} inputMode="tel" aria-label="Phone" /></label>
         <label className="block"><span className="kicker">Value (₹)</span><input className="input mt-1" value={v.value} onChange={set('value')} inputMode="numeric" aria-label="Value" /></label>
         <label className="block"><span className="kicker">Expected close</span><input type="date" className="input mt-1" value={v.expectedClose} onChange={set('expectedClose')} aria-label="Expected close" /></label>
-        <label className="block"><span className="kicker">Stage</span><select className="input mt-1" value={v.stage} onChange={set('stage')} aria-label="Stage">{OPEN_STAGES.map((s) => <option key={s}>{s}</option>)}</select></label>
+        <label className="block"><span className="kicker">Pipeline</span><select className="input mt-1" value={v.pipeline ?? ''} onChange={(e) => setV({ ...v, pipeline: e.target.value, stage: pipeStages(e.target.value)[0] })} aria-label="Pipeline">{pipes.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className="block"><span className="kicker">Stage</span><select className="input mt-1" value={v.stage} onChange={set('stage')} aria-label="Stage">{pipeStages(v.pipeline).map((s) => <option key={s}>{s}</option>)}</select></label>
         <label className="block"><span className="kicker">Source</span><select className="input mt-1" value={v.source} onChange={set('source')} aria-label="Source">{SOURCES.map((s) => <option key={s}>{s}</option>)}</select></label>
-        <label className="col-span-2 block"><span className="kicker">Owner</span><select className="input mt-1" value={v.owner} onChange={set('owner')} aria-label="Owner">{SALES_REPS.map((o) => <option key={o} value={o}>{refLabel('employees', o)}</option>)}</select></label>
+        <label className="block"><span className="kicker">Owner</span><select className="input mt-1" value={v.owner} onChange={set('owner')} aria-label="Owner">{SALES_REPS.map((o) => <option key={o} value={o}>{refLabel('employees', o)}</option>)}</select></label>
       </div>
       {err && <p className="mt-3 text-[13px]" style={{ color: C.bad }}>{err}</p>}
     </Modal>

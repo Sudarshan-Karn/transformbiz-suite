@@ -2,17 +2,16 @@
 // funnel, why they are lost, and which lead sources actually close.
 import { useState } from 'react'
 import { useRows, refLabel, PageHeader, Panel, Brief, Hl, MetricRow, WorkArea, BarRows, Bullet, Avatar, C, Link, lastMonths, money, moneyCompact, daysBetween, todayISO } from '@tb/core'
-import { OPEN_STAGES, SALES_REPS, LOST_REASONS, isOpen, weighted, addDays } from './sales-playbook'
-import { useSales, Mini, Nothing, Item, sum, plural, type R } from './sales-ui'
+import { SALES_REPS, LOST_REASONS, isOpen, weighted, addDays, pipeStages } from './sales-playbook'
+import { useSales, Mini, Nothing, Item, sum, plural, dealLines, type R } from './sales-ui'
 
-const STEP = [...OPEN_STAGES, 'Won']
-/** How far a deal got: Won counts as past Negotiation; a lost deal counts as far as the stage it was lost at. */
-const reach = (l: R) => (l.stage === 'Won' ? 5 : l.stage === 'Lost' ? Math.max(0, OPEN_STAGES.indexOf(l.lostAt ?? 'New')) : OPEN_STAGES.indexOf(l.stage))
+/** How far a deal got in its pipeline: Won counts as past the last stage; a lost deal counts as far as the stage it was lost at. */
+const reach = (l: R, st: string[]) => (l.stage === 'Won' ? st.length : l.stage === 'Lost' ? Math.max(0, st.indexOf(l.lostAt ?? st[0])) : st.indexOf(l.stage))
 
 export function SalesInsights() {
-  const ls = useRows('leads'), targets = useRows('salesTargets')
+  const ls = useRows('leads'), targets = useRows('salesTargets'), pipes = useRows('salesPipelines')
   const { can, put, say, toast } = useSales()
-  const [edit, setEdit] = useState<string | null>(null), [val, setVal] = useState('')
+  const [edit, setEdit] = useState<string | null>(null), [val, setVal] = useState(''), [fp, setFp] = useState('')
   const today = todayISO(), month = today.slice(0, 7), since = addDays(-90)
   const d = new Date(), dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), dom = d.getDate()
   const monthName = d.toLocaleDateString('en-IN', { month: 'long' })
@@ -36,8 +35,10 @@ export function SalesInsights() {
   const teamT = sum(team, 't'), teamW = sum(wonM, 'value'), teamPace = teamT * dom / dim, teamLikely = sum(team, 'likely')
   const behind = team.filter((x) => x.t && x.w < x.pace)
 
-  // Funnel: of the deals that reached a stage, how many went on to the next one.
-  const reached = STEP.map((_, i) => ls.filter((l) => reach(l) >= i).length)
+  // Funnel, per pipeline: of the deals that reached a stage, how many went on to the next one.
+  const fpipe = pipes.find((p) => p.id === fp)?.id ?? pipes[0]?.id, STEP = [...pipeStages(fpipe), 'Won']
+  const inF = ls.filter((l) => (l.pipeline ?? pipes[0]?.id) === fpipe)
+  const reached = STEP.map((_, i) => inF.filter((l) => reach(l, STEP.slice(0, -1)) >= i).length)
   const conv = STEP.slice(0, -1).map((s, i) => ({ from: s, to: STEP[i + 1], pct: reached[i] ? Math.round((reached[i + 1] / reached[i]) * 100) : 0, n: reached[i] }))
   const leak = [...conv].filter((c) => c.n >= 3).sort((a, b) => a.pct - b.pct)[0]
   const reasons = LOST_REASONS.map((r) => { const g = lost.filter((l) => l.lostReason === r); return { r, n: g.length, v: sum(g, 'value') } }).filter((x) => x.n).sort((a, b) => b.v - a.v)
@@ -46,6 +47,11 @@ export function SalesInsights() {
     const w = won.filter((l) => l.source === s).length, c = w + lost.filter((l) => l.source === s).length
     return { s, w, c, pct: c ? Math.round((w / c) * 100) : 0, v: sum(won.filter((l) => l.source === s), 'value') }
   }).filter((x) => x.c > 0).sort((a, b) => b.pct - a.pct || b.v - a.v)
+  // What sells: products on open deals and on deals won in the last 90 days.
+  const prodMap = new Map<string, { open: number; won: number }>()
+  const addP = (l: R, k: 'open' | 'won') => dealLines(l).forEach((x) => { const m = prodMap.get(x.item) ?? { open: 0, won: 0 }; m[k] += (+x.qty || 0) * (+x.rate || 0); prodMap.set(x.item, m) })
+  open.forEach((l) => addP(l, 'open')); won90.forEach((l) => addP(l, 'won'))
+  const prods = Array.from(prodMap, ([item, m]) => ({ item, ...m })).sort((a, b) => b.won + b.open - (a.won + a.open)).slice(0, 6)
   const months = lastMonths(6).map((m) => ({ ...m, v: sum(won.filter((l) => String(l.closedOn ?? '').startsWith(m.key)), 'value') }))
 
   const saveTarget = (o: string) => {
@@ -63,7 +69,7 @@ export function SalesInsights() {
         The team has won <Hl tone={teamW >= teamPace ? 'good' : 'warn'}>{moneyCompact(teamW)}</Hl>{teamT ? <> of its {moneyCompact(teamT)} target</> : null}
         {teamT ? (teamW >= teamPace ? ', ahead of pace.' : <>, <Hl tone="warn">{moneyCompact(teamPace - teamW)}</Hl> behind where it should be today.</>) : '.'}{' '}
         {teamLikely > 0 && <>Deals due to close this month add about {moneyCompact(teamLikely)} more.</>}
-        {leak ? <> The biggest leak is <Hl tone="bad">{leak.from} → {leak.to}</Hl>, where only {leak.pct}% move on.</> : null}
+        {leak ? <> The biggest leak{pipes.length > 1 ? ` in ${refLabel('salesPipelines', fpipe)}` : ''} is <Hl tone="bad">{leak.from} → {leak.to}</Hl>, where only {leak.pct}% move on.</> : null}
       </Brief>
 
       <MetricRow className="mb-5" metrics={[
@@ -75,6 +81,10 @@ export function SalesInsights() {
       ]} />
 
       <WorkArea aside={<>
+        <Panel title="What sells" kicker="Products on deals">
+          {prods.length === 0 ? <Nothing>Add products to deals to see which ones sell.</Nothing> : <BarRows format={moneyCompact} rows={prods.map((x) => ({ label: x.item, value: x.won + x.open, right: <>{moneyCompact(x.won)} won <span className="text-faint">· {moneyCompact(x.open)} open</span></> }))} />}
+          <p className="mt-3 text-[12px] text-mute">Won covers the last 90 days; open is the value still in play.</p>
+        </Panel>
         <Panel title="Win rate by lead source" kicker="All closed deals">
           {sources.length === 0 ? <Nothing>No closed deals yet.</Nothing> : <BarRows format={(n) => `${n}%`} rows={sources.map((x) => ({ label: x.s, value: x.pct, color: x.pct >= 50 ? C.good : undefined, right: <>{x.pct}% <span className="text-faint">· {x.w}/{x.c}</span></> }))} />}
         </Panel>
@@ -118,7 +128,8 @@ export function SalesInsights() {
           {behind.length > 0 && <p className="border-t border-line px-5 py-3 text-[12.5px] text-mute">The black tick on each bar is where they should be by today.</p>}
         </Panel>
 
-        <Panel title="Where deals drop out" kicker="Share that moves to the next stage">
+        <Panel title="Where deals drop out" kicker="Share that moves to the next stage"
+          action={pipes.length > 1 ? <select className="input !h-8 !w-auto !py-0 text-[13px]" value={fpipe ?? ''} onChange={(e) => setFp(e.target.value)} aria-label="Pipeline">{pipes.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select> : undefined}>
           <BarRows format={(n) => `${n}%`} rows={conv.map((c) => ({ label: `${c.from} → ${c.to}`, value: c.pct, color: leak && c.from === leak.from ? C.bad : undefined, right: <>{c.pct}% <span className="text-faint">· of {c.n}</span></> }))} />
         </Panel>
 

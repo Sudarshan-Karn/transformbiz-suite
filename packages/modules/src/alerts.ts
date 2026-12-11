@@ -26,6 +26,8 @@ export function salesAlerts(): Alert[] {
   if (slipped.length) out.push({ id: `sales-slipped-${today}`, level: 'critical', title: `${plural(slipped.length, 'deal')} passed the close date and still open`, detail: `${moneyCompact(sum(slipped, 'value'))} needs a new date`, to: '/m/sales/e/leads' })
   for (const q of qs.filter((q) => q.status === 'Sent' && q.validUntil && q.validUntil >= today && q.validUntil <= addDays(3)))
     out.push({ id: `sales-quote-exp-${q.id}`, level: 'warn', title: `Quote ${q.number} to ${refLabel('customers', q.customer)} expires without an answer`, due: q.validUntil, detail: moneyCompact(+q.total), to: `/m/sales/p/customer-360?c=${q.customer}` })
+  const web = open.filter((l) => l.form && (l.createdOn ?? '') >= addDays(-1) && !fu.some((f) => f.lead === l.id && f.status === 'Done'))
+  if (web.length) out.push({ id: `sales-web-${today}-${web.length}`, level: 'warn', title: `${web.length} website ${web.length === 1 ? 'enquiry' : 'enquiries'} waiting for a first call`, detail: web.slice(0, 3).map((l) => l.name).join(', '), to: '/m/sales/p/web-forms' })
   const late = fu.filter((f) => f.status === 'Overdue')
   if (late.length) out.push({ id: `sales-fu-late-${today}`, level: 'warn', title: `${plural(late.length, 'follow-up')} overdue`, to: '/m/sales/e/followUps' })
   const month = today.slice(0, 7), target = sum((getRows('salesTargets') as R[]).filter((t) => t.month === month), 'target')

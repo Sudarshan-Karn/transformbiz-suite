@@ -6,7 +6,7 @@ import {
   waLink, money, moneyCompact, fmtDate, daysBetween, todayISO,
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
-import { OPEN_STAGES, LOST_REASONS, ACT_TYPES, PROB, isOpen, weighted, addDays, lastAutoStep } from './sales-playbook'
+import { LOST_REASONS, ACT_TYPES, PROB, isOpen, weighted, addDays, lastAutoStep, ruleFor, stagesOfDeal, reopenStage } from './sales-playbook'
 
 export type R = Record<string, any>
 export const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -51,7 +51,7 @@ export const typeMark = (t?: string) => TYPE_MARK[t ?? ''] ?? '•'
 export const stepsOf = (leadId: string, fu: R[]) => fu.filter((x) => x.lead === leadId && x.status !== 'Done').sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))
 /** What the playbook would suggest next for a deal at its stage. */
 export function suggestStep(l: R) {
-  const rule = getRows('salesRules').find((r) => r.stage === l.stage)
+  const rule = ruleFor(l)
   return rule ? { title: rule.step, type: rule.type, dueDate: addDays(Math.max(1, +rule.days || 0)) } : { title: `Next step with ${l.name}`, type: 'Call', dueDate: addDays(2) }
 }
 
@@ -97,10 +97,11 @@ export function DealDrawer({ id, onClose }: { id: string | null; onClose: () => 
   const { can, put, say, move, toast } = useSales()
   const l = ls.find((x) => x.id === id)
   const [lost, setLost] = useState(false), [plan, setPlan] = useState<null | string>(null)
-  const [notes, setNotes] = useState<string | null>(null)
+  const [notes, setNotes] = useState<string | null>(null), [editP, setEditP] = useState(false), [quote, setQuote] = useState(false)
   if (!l) return toast
   const open = isOpen(l), steps = stepsOf(l.id, fu), today = todayISO()
-  const si = OPEN_STAGES.indexOf(l.stage), next = si >= 0 && si < OPEN_STAGES.length - 1 ? OPEN_STAGES[si + 1] : null
+  const stg = stagesOfDeal(l), si = stg.indexOf(l.stage), next = si >= 0 && si < stg.length - 1 ? stg[si + 1] : null
+  const lines = dealLines(l), canQuote = can('quotations', 'create') && open && lines.length > 0
   const canEdit = can('leads')
   const done = (f: R) => {
     put('followUps', { ...f, status: 'Done', doneOn: today })
@@ -110,29 +111,30 @@ export function DealDrawer({ id, onClose }: { id: string | null; onClose: () => 
   }
   const events: TimelineItem[] = [
     ...fu.filter((x) => x.lead === l.id && x.status === 'Done').map((x) => ({ id: `f-${x.id}`, at: x.doneOn ?? x.dueDate, title: <>{typeMark(x.type)} {x.title}</>, who: refLabel('employees', x.assignee), tone: 'slate' as const })),
-    ...(l.customer ? qs.filter((q) => q.customer === l.customer).map((q) => ({ id: `q-${q.id}`, at: q.date, title: <>Quote {q.number} · {q.status}</>, detail: moneyCompact(+q.total), tone: 'violet' as const })) : []),
+    ...qs.filter((q) => q.deal === l.id || (l.customer && q.customer === l.customer)).map((q) => ({ id: `q-${q.id}`, at: q.date, title: <>Quote {q.number} · {q.status}</>, detail: moneyCompact(+q.total), tone: 'violet' as const })),
     ...(l.customer ? acts.filter((a) => a.customer === l.customer).slice(0, 8).map((a) => ({ id: `a-${a.id}`, at: a.date, title: <>{a.type}: {a.note}</>, who: a.by, tone: 'slate' as const })) : []),
     ...(l.createdOn ? [{ id: 'created', at: l.createdOn, title: <>Deal created from {l.source}</>, tone: 'blue' as const }] : []),
     ...(l.closedOn ? [{ id: 'closed', at: l.closedOn, title: <>Deal {l.stage === 'Won' ? 'won' : `lost${l.lostReason ? `: ${l.lostReason}` : ''}`}</>, tone: l.stage === 'Won' ? 'green' as const : 'red' as const }] : []),
   ].filter((e) => e.at && e.at <= today)
   const facts: [string, ReactNode][] = [
-    ['Value', <span className="mono">{money(+l.value)}</span>], ['Weighted', <span className="mono">{moneyCompact(weighted(l))} <span className="text-faint">({PROB[l.stage] ?? 0}%)</span></span>],
+    ['Value', <span className="mono">{money(+l.value)} <span className="text-faint">· {moneyCompact(weighted(l))} likely ({PROB[l.stage] ?? 0}%)</span></span>],
+    ['Pipeline', canEdit && open ? <select className="input !h-8 !py-0 text-[13.5px]" value={l.pipeline ?? ''} aria-label="Pipeline" onChange={(e) => { put('leads', { ...l, pipeline: e.target.value }); const now = getRows('leads').find((x) => x.id === l.id); say(`Moved to ${refLabel('salesPipelines', e.target.value)} at ${now?.stage ?? ''}`) }}>{getRows('salesPipelines').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select> : refLabel('salesPipelines', l.pipeline)],
     ['Owner', refLabel('employees', l.owner)], ['Expected close', <span style={{ color: open && l.expectedClose && l.expectedClose < today ? C.bad : undefined }}>{fmtDate(l.expectedClose)}</span>],
     ['Contact', <>{l.contact ?? '—'}{l.phone ? <span className="text-mute"> · {l.phone}</span> : null}</>], ['Source', l.source ?? '—'],
     ['In this stage', l.stageSince ? `${daysBetween(l.stageSince, today)} days` : '—'], ['Last touch', l.lastActivity ? `${daysBetween(l.lastActivity, today)} days ago` : '—'],
   ]
   return (
     <>
-      <Drawer open onClose={onClose} wide title={l.name} subtitle={`${l.stage} · ${moneyCompact(+l.value)}`}
+      <Drawer open onClose={onClose} wide title={l.name} subtitle={`${refLabel('salesPipelines', l.pipeline)} · ${l.stage} · ${moneyCompact(+l.value)}`}
         footer={<>
           {l.phone && <a className="btn btn-ghost" href={waLink(l.phone, `Hello ${l.contact ?? ''}, this is ${refLabel('employees', l.owner)} from TransformBiz Demo Pvt. Ltd. `)} target="_blank" rel="noreferrer">WhatsApp</a>}
           {l.customer && <Link className="btn btn-ghost" to={`/m/sales/p/customer-360?c=${l.customer}`}>Customer 360</Link>}
           {canEdit && open && <Button variant="danger" onClick={() => setLost(true)}>Lost</Button>}
           {canEdit && open && next && <Button onClick={() => move(l, next)}>Move to {next}</Button>}
           {canEdit && open && <Button variant="primary" onClick={() => move(l, 'Won')}>Won</Button>}
-          {canEdit && !open && <Button onClick={() => move(l, 'Qualified')}>Reopen</Button>}
+          {canEdit && !open && <Button onClick={() => move(l, reopenStage(l))}>Reopen</Button>}
         </>}>
-        <div className="overflow-x-auto pb-1">{l.stage === 'Lost' ? <p className="text-[13px] font-medium" style={{ color: C.bad }}>Lost at {l.lostAt ?? '—'}{l.lostReason ? ` · ${l.lostReason}` : ''}</p> : <Stepper steps={OPEN_STAGES} current={Math.max(0, si)} done={l.stage === 'Won'} />}</div>
+        <div className="overflow-x-auto pb-1">{l.stage === 'Lost' ? <p className="text-[13px] font-medium" style={{ color: C.bad }}>Lost at {l.lostAt ?? '—'}{l.lostReason ? ` · ${l.lostReason}` : ''}</p> : <Stepper steps={stg} current={Math.max(0, si)} done={l.stage === 'Won'} />}</div>
         <dl className="mt-4 grid grid-cols-2 gap-x-6">
           {facts.map(([k, v]) => <div key={k} className="border-b border-line py-2.5"><dt className="kicker">{k}</dt><dd className="mt-0.5 text-[14px]">{v}</dd></div>)}
         </dl>
@@ -155,6 +157,16 @@ export function DealDrawer({ id, onClose }: { id: string | null; onClose: () => 
         </section>
 
         <section className="mt-6">
+          <div className="flex items-center justify-between"><p className="kicker">Products</p>
+            <div className="flex gap-1.5">{canQuote && <Mini onClick={() => setQuote(true)}>Make quotation</Mini>}{canEdit && open && <Mini onClick={() => setEditP(true)}>{lines.length ? 'Edit products' : '+ Add products'}</Mini>}</div></div>
+          {lines.length === 0 ? <p className="mt-2 text-[13px] text-mute">No products yet. Add them and the deal value is worked out for you, ready to turn into a quotation.</p> : (
+            <ul className="mt-1">
+              {lines.map((x, i) => <Item key={i} last={i === lines.length - 1}><p className="min-w-0 flex-1 truncate text-[13.5px]">{x.item}</p><span className="mono text-[12.5px] text-mute">{x.qty}{x.unit ? ` ${x.unit}` : ''} × {money(+x.rate)}</span><span className="mono w-24 text-right text-[13.5px]">{moneyCompact((+x.qty || 0) * (+x.rate || 0))}</span></Item>)}
+            </ul>
+          )}
+        </section>
+
+        <section className="mt-6">
           <p className="kicker">Notes</p>
           <textarea className="input mt-1.5 min-h-[72px]" value={notes ?? l.notes ?? ''} onChange={(e) => setNotes(e.target.value)} placeholder="Who decides, what they care about, what was promised" aria-label="Notes" disabled={!canEdit} />
           {notes !== null && notes !== (l.notes ?? '') && <div className="mt-1.5 flex justify-end"><Mini tone="go" onClick={() => { put('leads', { ...l, notes }); setNotes(null); say('Notes saved') }}>Save notes</Mini></div>}
@@ -167,8 +179,64 @@ export function DealDrawer({ id, onClose }: { id: string | null; onClose: () => 
       </Drawer>
       {lost && <LostModal lead={l} onClose={() => setLost(false)} onDone={say} />}
       {plan !== null && <StepModal lead={l} note={plan || undefined} onClose={() => setPlan(null)} onDone={say} />}
+      {editP && <ProductsModal lead={l} onClose={() => setEditP(false)} onDone={say} />}
+      {quote && <QuoteModal lead={l} onClose={() => setQuote(false)} onDone={say} />}
       {toast}
     </>
+  )
+}
+
+/** A deal's products that count: a named item with a quantity. */
+export const dealLines = (l: R): R[] => (Array.isArray(l.lines) ? l.lines : []).filter((x: R) => String(x.item ?? '').trim() && +x.qty > 0)
+
+/** Dialog: pick products from the item master for a deal; its value becomes their total before GST. */
+export function ProductsModal({ lead, onClose, onDone }: { lead: R; onClose: () => void; onDone: (msg: string) => void }) {
+  const { put } = useSales()
+  const prods = useRows('products')
+  const [rows, setRows] = useState<R[]>(() => (Array.isArray(lead.lines) && lead.lines.length ? lead.lines.map((x: R) => ({ ...x })) : [{ item: '', hsn: '', qty: 1, rate: 0, gstRate: 18 }]))
+  const set = (i: number, p: R) => setRows(rows.map((x, k) => (k === i ? { ...x, ...p } : x)))
+  const choose = (i: number, id: string) => { const p = prods.find((x) => x.id === id); if (p) set(i, { product: p.id, item: p.name, hsn: p.hsn ?? '', unit: p.unit, rate: +p.price || +p.cost || 0, gstRate: +p.gstRate || 18 }) }
+  const total = rows.reduce((a, x) => a + (+x.qty || 0) * (+x.rate || 0), 0)
+  const go = () => { const ls = rows.filter((x) => String(x.item ?? '').trim() && +x.qty > 0); put('leads', { ...lead, lines: ls }); onDone(ls.length ? `${lead.name}: ${ls.length} ${ls.length === 1 ? 'product' : 'products'}, value now ${moneyCompact(total)}` : `Products removed from ${lead.name}`); onClose() }
+  return (
+    <Modal open onClose={onClose} title={`Products on ${lead.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={go}>Save products</Button></>}>
+      <div className="space-y-2 text-ink">
+        {rows.map((x, i) => (
+          <div key={i} className="grid grid-cols-[minmax(0,1fr)_72px_96px_28px] items-end gap-2">
+            <label className="block"><span className="kicker">Product</span>
+              <select className="input mt-1" value={x.product ?? ''} onChange={(e) => choose(i, e.target.value)} aria-label="Product"><option value="">{x.item || 'Pick a product…'}</option>{prods.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            <label className="block"><span className="kicker">Qty</span><input className="input mt-1" type="number" min={0} value={x.qty} onChange={(e) => set(i, { qty: Number(e.target.value) })} aria-label="Quantity" /></label>
+            <label className="block"><span className="kicker">Rate ₹</span><input className="input mt-1" type="number" min={0} value={x.rate} onChange={(e) => set(i, { rate: Number(e.target.value) })} aria-label="Rate" /></label>
+            <button type="button" aria-label="Remove product" onClick={() => setRows(rows.filter((_, k) => k !== i))} className="mb-2 text-faint hover:text-red-700">✕</button>
+          </div>
+        ))}
+        <div className="flex items-center justify-between pt-1">
+          <button type="button" className="btn btn-ghost" onClick={() => setRows([...rows, { item: '', hsn: '', qty: 1, rate: 0, gstRate: 18 }])}>+ Add a product</button>
+          <p className="mono text-[14px]">Deal value <b>{money(total)}</b> <span className="text-faint">+ GST</span></p>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** Dialog: turn a deal's products into a draft GST quotation for its customer. */
+export function QuoteModal({ lead, onClose, onDone }: { lead: R; onClose: () => void; onDone: (msg: string) => void }) {
+  const { put } = useSales()
+  const cs = useRows('customers')
+  const [cust, setCust] = useState<string>(lead.customer ?? '')
+  const go = () => {
+    if (!cust) return
+    const q = put('quotations', { customer: cust, deal: lead.id, date: todayISO(), validUntil: addDays(15), lines: dealLines(lead).map((x) => ({ ...x })), owner: lead.owner, status: 'Draft' }, 'drafted')
+    put('leads', { ...lead, customer: lead.customer || cust, lastActivity: todayISO() })
+    onDone(`Draft quotation ${q?.number ?? ''} made for ${refLabel('customers', cust)}. Send it from Quotations.`); onClose()
+  }
+  return (
+    <Modal open onClose={onClose} title={`Quotation for ${lead.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={go}>Make draft quotation</Button></>}>
+      <p className="mb-3">A draft with this deal's {dealLines(lead).length === 1 ? 'product' : 'products'} and prices, valid for 15 days. You check it and send it from Quotations.</p>
+      <label className="block text-ink"><span className="kicker">Customer</span>
+        <select className="input mt-1" value={cust} onChange={(e) => setCust(e.target.value)} aria-label="Customer"><option value="">Pick the customer…</option>{cs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <p className="mt-2 text-[12px] text-mute">A new buyer needs adding under <Link to="/m/sales/e/customers" className="underline">Customers</Link> first, so the quotation has their GSTIN and address.</p>
+    </Modal>
   )
 }
 

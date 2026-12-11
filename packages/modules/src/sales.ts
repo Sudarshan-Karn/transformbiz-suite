@@ -3,13 +3,14 @@ import { createElement } from 'react'
 import type { Entity, ModuleDef, Row } from '@tb/core'
 import { daysBetween, todayISO, refLabel, money, fmtDate } from '@tb/core'
 import { f, N, id, A } from './h'
-import { employees, customers, invoices, LINE_FIELDS, lineTotals, sampleLines } from './common'
+import { employees, customers, invoices, products, CATALOG, LINE_FIELDS, lineTotals, sampleLines } from './common'
 import { activities } from './crm-data'
 import { Customer360 } from './crm360'
 import { DealBoard } from './sales-board'
 import { SalesActivities } from './sales-activities'
 import { SalesInsights } from './sales-insights'
-import { salesRules, salesTargets, runPlaybook, STAGES, PROB, LOST_REASONS, ACT_TYPES, SALES_REPS } from './sales-playbook'
+import { salesRules, salesTargets, salesPipelines, runPlaybook, parseStages, reopenStage, isOpen, addDays, STAGES, PROB, PIPE, LOST_REASONS, ACT_TYPES, SALES_REPS } from './sales-playbook'
+import { leadForms, SalesWebForms } from './sales-forms'
 import { COMPANY_A, COMPANY_B } from '@tb/core'
 
 /** The email a customer would receive with the quotation. */
@@ -25,6 +26,19 @@ const lostForm = {
   fields: [{ key: 'lostReason', label: 'Reason', type: 'select' as const, options: LOST_REASONS, required: true }, { key: 'lostNote', label: 'Anything to remember (optional)', type: 'text' as const }],
   defaults: () => ({ lostReason: LOST_REASONS[0] }), validate: (i: Row) => (i.lostReason ? null : 'Pick a reason'),
 }
+/** A deal's products as quotation lines, so a quotation can be made from the deal in one step. */
+const dealLines = (r: Row) => (Array.isArray(r.lines) ? r.lines : []).filter((l: Row) => String(l.item ?? '').trim() && +l.qty > 0)
+/** Two catalogue items that add up to roughly `value` before GST, for sample deals. */
+function seedLines(i: number, value: number) {
+  return [[(i * 3) % CATALOG.length, 0.6], [(i * 7 + 5) % CATALOG.length, 0.4]].map(([k, share]) => {
+    const [item, , unit, cost, hsn, gstRate] = CATALOG[k], rate = Math.round(cost * 1.3)
+    return { item, product: `products-${k + 1}`, hsn, unit, rate, gstRate, qty: Math.max(1, Math.round((value * share) / rate)) }
+  })
+}
+/** Seed deals were written for the five classic stages; place each at the same point of its own pipeline. */
+const BASE = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation']
+const placeIn = (stage: string, st: string[]) => (st.includes(stage) ? stage : st[Math.round((Math.max(0, BASE.indexOf(stage)) * (st.length - 1)) / 4)])
+
 const LEADS = ['Shree Polymers', 'Sai Enterprises', 'Kisan Agro Foods', 'Apex Packaging', 'Royal Textiles', 'Balaji Metals', 'Prime Logistics', 'Navjeevan Chemicals', 'Bharat Plastics', 'Om Engineering', 'Ganga Exports', 'Star Industries', 'Jai Traders', 'Mahalaxmi Foods', 'Rajesh Fabrics', 'Delta Auto Parts', 'Sunrise Ceramics', 'Metro Steel', 'Orient Dyes', 'Zenith Tools']
 
 const leads: Entity = {
@@ -33,31 +47,55 @@ const leads: Entity = {
   actions: [
     { label: 'Mark won', icon: 'check', tone: 'green', toast: 'Deal won 🎉', when: (r) => !['Won', 'Lost'].includes(r.stage), patch: () => ({ stage: 'Won', lastActivity: todayISO() }) },
     { label: 'Mark lost', icon: 'flag', tone: 'red', when: (r) => !['Won', 'Lost'].includes(r.stage), form: lostForm, patch: (_r, i) => ({ stage: 'Lost', lastActivity: todayISO(), lostReason: i.lostReason, notes: i.lostNote ? `${_r.notes ? _r.notes + '\n' : ''}Lost: ${i.lostNote}` : _r.notes }) },
-    { label: 'Reopen', icon: 'target', tone: 'slate', when: (r) => ['Won', 'Lost'].includes(r.stage), patch: () => ({ stage: 'Qualified' }), toast: 'Deal reopened at Qualified' },
+    { label: 'Reopen', icon: 'target', tone: 'slate', when: (r) => ['Won', 'Lost'].includes(r.stage), patch: (r) => ({ stage: reopenStage(r) }), toast: 'Deal reopened' },
+    { label: 'Make quotation', icon: 'file', tone: 'blue', toast: "Draft quotation made from the deal's products. Send it from Quotations.", when: (r) => isOpen(r) && dealLines(r).length > 0,
+      form: { title: (r) => `Quotation for ${r.name}`, submit: 'Make draft quotation', note: "A draft quotation with this deal's products and prices, valid for 15 days.",
+        fields: [{ key: 'customer', label: 'Customer', type: 'ref', ref: 'customers', required: true, hint: 'A new buyer needs adding under Customers first, so the quotation has their GSTIN and address.' }],
+        defaults: (r) => ({ customer: r.customer }), validate: (i) => (i.customer ? null : 'Pick the customer') },
+      run: (r, ctx, i) => ctx.save('quotations', { customer: i.customer, deal: r.id, date: todayISO(), validUntil: addDays(15), lines: dealLines(r).map((l: Row) => ({ ...l })), owner: r.owner, status: 'Draft' }),
+      patch: (r, i) => ({ customer: r.customer || i.customer, lastActivity: todayISO() }) },
   ],
   afterWrite: runPlaybook,
   fields: [
     f.code('code', 'ID'), f.text('name', 'Company', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'),
     f.sel('source', 'Source', SOURCES, { filter: true, required: true }), f.ref('customer', 'Existing customer', 'customers', { hideInTable: true, hint: 'Set for repeat business, so the deal shows on the Customer 360 page' }),
-    f.sel('stage', 'Stage', STAGES, { tabs: true, required: true }), f.money('value', 'Deal value', { required: true }), f.ref('owner', 'Owner', 'employees'),
+    f.ref('pipeline', 'Pipeline', 'salesPipelines', { filter: true, hint: 'Each pipeline has its own stages; a deal moved to another pipeline starts at its first stage' }),
+    f.sel('stage', 'Stage', STAGES, { tabs: true, required: true }), f.money('value', 'Deal value', { hint: 'Worked out from the products when you add them' }),
+    { ...LINE_FIELDS.linesField, label: 'Products', required: false }, f.ref('owner', 'Owner', 'employees'), f.email('email', 'Email'),
     f.date('lastActivity', 'Last activity'), f.date('expectedClose', 'Expected close', { hideInTable: true }),
     f.calc('risk', 'Deal risk', 'select', { options: ['Low', 'Medium', 'High'], filter: true }), f.calc('weighted', 'Weighted value', 'money', { hideInTable: true }), f.hidden('winFlag', 'Win flag'),
     f.sel('lostReason', 'Lost reason', LOST_REASONS, { hideInTable: true, hint: 'Only for lost deals' }), f.area('notes', 'Notes'),
     f.calc('createdOn', 'Created', 'date', { hideInTable: true }), f.calc('closedOn', 'Closed on', 'date', { hideInTable: true }),
-    f.hidden('stageSince', 'In stage since', 'date'), f.hidden('stageSeen', 'Stage seen', 'text'), f.hidden('lostAt', 'Lost at stage', 'text'),
+    f.ref('form', 'Website form', 'leadForms', { hideInTable: true, hideInForm: true }), f.hidden('stageSince', 'In stage since', 'date'), f.hidden('stageSeen', 'Stage seen', 'text'), f.hidden('lostAt', 'Lost at stage', 'text'),
   ],
   compute: (l) => {
+    const ls = dealLines(l), value = ls.length ? lineTotals({ ...l, lines: ls }).amount : l.value
+    l = { ...l, value }
     const open = !['Won', 'Lost'].includes(l.stage); const idle = l.lastActivity ? daysBetween(l.lastActivity, todayISO()) : 0
-    return { risk: !open ? 'Low' : idle > 14 ? 'High' : idle > 7 ? 'Medium' : 'Low', weighted: Math.round(((+l.value || 0) * (PROB[l.stage] ?? 0)) / 100), winFlag: l.stage === 'Won' ? 100 : 0 }
+    return { value, risk: !open ? 'Low' : idle > 14 ? 'High' : idle > 7 ? 'Medium' : 'Low', weighted: Math.round(((+l.value || 0) * (PROB[l.stage] ?? 0)) / 100), winFlag: l.stage === 'Won' ? 100 : 0 }
   },
   stats: [
     { label: 'Open pipeline', agg: 'sum', field: 'value', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' }, { label: 'Weighted forecast', agg: 'sum', field: 'weighted', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' },
     { label: 'Won', agg: 'sum', field: 'value', where: (r) => r.stage === 'Won', format: 'money' }, { label: 'At risk deals', agg: 'count', where: (r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage) },
   ],
   seed: (r, get) => {
-    const cs = get('customers')
+    const cs = get('customers'), pipes = get('salesPipelines'), stagesIn = (pid: string) => parseStages(pipes.find((p) => p.id === pid)?.stages)
+    const pipeFor = (i: number, repeat: boolean) => (repeat ? PIPE.repeat : i % 5 === 2 || i % 7 === 3 ? PIPE.dealers : PIPE.newBiz)
+    let dealerN = 0
+    /** Give a seed deal its pipeline, a stage that pipeline has, products on some, and its web form if it came from the website. */
+    const settle = (row: Row, i: number, withLines: boolean) => {
+      const st = stagesIn(row.pipeline)
+      if (st.length) {
+        // Dealer deals are spread over all five of that pipeline's stages, so every column has something to show.
+        if (!['Won', 'Lost'].includes(row.stage)) row.stage = row.pipeline === PIPE.dealers && i < 20 ? st[dealerN++ % st.length] : placeIn(row.stage, st)
+        if (row.lostAt) row.lostAt = placeIn(row.lostAt, st)
+      }
+      if (withLines) row.lines = seedLines(i, +row.value)
+      if (row.source === 'Website') row.form = row.pipeline === PIPE.dealers ? 'leadForms-2' : 'leadForms-1'
+      return row
+    }
     const live = LEADS.map((name, i) => {
-      const stage = i < 3 ? 'New' : r.pick(STAGES)
+      const stage = i < 3 ? 'New' : r.pick([...BASE, 'Won', 'Lost'])
       // Every fourth deal is repeat business from an existing customer, so Customer 360 shows deals too.
       const cu = i % 4 === 1 && cs.length ? cs[(i * 5) % cs.length] : null
       const row: Row = { id: '', name, contact: ['Mr. Gupta', 'Ms. Reddy', 'Mr. Khan', 'Ms. Joshi', 'Mr. Patel'][i % 5], phone: `+91 98${r.int(100, 999)} ${r.int(10000, 99999)}`, source: r.pick(['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp']), stage, value: r.money(40000, 1200000, 5000), owner: SALES_REPS[i % 3], lastActivity: r.day(-(stage === 'Won' || stage === 'Lost' ? r.int(10, 60) : r.int(0, 24))), expectedClose: r.dayBetween(5, 60) }
@@ -66,12 +104,13 @@ const leads: Entity = {
       if (stage === 'Lost') { row.lostReason = LOST_REASONS[i % LOST_REASONS.length]; row.lostAt = ['Qualified', 'Proposal', 'Negotiation', 'Contacted'][i % 4] }
       row.createdOn = r.day(-(daysBetween(row.closedOn ?? row.lastActivity, todayISO()) + 12 + ((i * 11) % 45)))
       row.stageSince = row.lastActivity
-      return cu ? { ...row, name: cu.name, contact: cu.contact, phone: cu.phone, customer: cu.id, source: 'Existing customer' } : row
+      const out = cu ? { ...row, name: cu.name, contact: cu.contact, phone: cu.phone, customer: cu.id, source: 'Existing customer' } : row
+      return settle({ ...out, pipeline: pipeFor(i, !!cu) }, i, i % 2 === 0)
     })
     // Closed deals from the last four months, so win rates, lost reasons and sales cycle have history.
     const past = A(18).map((i) => {
       const won = i % 5 !== 1 && i % 5 !== 3, back = [2, 6, 5, 9, 9][i] ?? 8 + i * 6, closedOn = r.day(-back), cycle = 14 + ((i * 13) % 50)
-      return { id: '', name: `${COMPANY_A[(i * 4 + 3) % COMPANY_A.length]} ${COMPANY_B[(i * 5 + 2) % COMPANY_B.length]}`, contact: ['Mr. Shah', 'Ms. Menon', 'Mr. Bose', 'Ms. Kulkarni'][i % 4], phone: `+91 97${300 + i * 17} ${40000 + i * 911}`, source: ['Referral', 'IndiaMART', 'Website', 'Trade Show', 'Existing customer', 'Cold Call'][i % 6], stage: won ? 'Won' : 'Lost', value: 60000 + ((i * 97000) % 900000), owner: SALES_REPS[i % 3], lastActivity: closedOn, closedOn, createdOn: r.day(-(back + cycle)), expectedClose: closedOn, stageSince: closedOn, ...(won ? {} : { lostReason: LOST_REASONS[(i * 2) % LOST_REASONS.length], lostAt: ['Proposal', 'Negotiation', 'Qualified'][i % 3] }) }
+      return settle({ id: '', pipeline: pipeFor(i + 1, i % 6 === 4), name: `${COMPANY_A[(i * 4 + 3) % COMPANY_A.length]} ${COMPANY_B[(i * 5 + 2) % COMPANY_B.length]}`, contact: ['Mr. Shah', 'Ms. Menon', 'Mr. Bose', 'Ms. Kulkarni'][i % 4], phone: `+91 97${300 + i * 17} ${40000 + i * 911}`, source: ['Referral', 'IndiaMART', 'Website', 'Trade Show', 'Existing customer', 'Cold Call'][i % 6], stage: won ? 'Won' : 'Lost', value: 60000 + ((i * 97000) % 900000), owner: SALES_REPS[i % 3], lastActivity: closedOn, closedOn, createdOn: r.day(-(back + cycle)), expectedClose: closedOn, stageSince: closedOn, ...(won ? {} : { lostReason: LOST_REASONS[(i * 2) % LOST_REASONS.length], lostAt: ['Proposal', 'Negotiation', 'Qualified'][i % 3] }) }, i + 20, i % 3 === 0)
     })
     return [...live, ...past].map(({ id: _id, ...x }) => ({ ...x, stageSeen: x.stage }))
   },
@@ -91,7 +130,7 @@ const quotations: Entity = {
   ],
   fields: [f.code('number', 'Quote #'), f.ref('customer', 'Customer', 'customers', { required: true }), f.date('date', 'Date', { required: true }), f.date('validUntil', 'Valid until'), LINE_FIELDS.linesField,
     f.calc('amount', 'Taxable value', 'money', { hideInTable: true }), f.calc('cgst', 'CGST', 'money', { hideInTable: true }), f.calc('sgst', 'SGST', 'money', { hideInTable: true }), f.calc('igst', 'IGST', 'money', { hideInTable: true }), f.hidden('gst', 'GST', 'money'), f.calc('total', 'Total', 'money'),
-    f.ref('owner', 'Owner', 'employees'), f.sel('status', 'Status', ['Draft', 'Sent', 'Accepted', 'Invoiced', 'Rejected', 'Expired'], { tabs: true })],
+    f.ref('owner', 'Owner', 'employees'), f.ref('deal', 'Deal', 'leads', { hideInTable: true }), f.sel('status', 'Status', ['Draft', 'Sent', 'Accepted', 'Invoiced', 'Rejected', 'Expired'], { tabs: true })],
   compute: (v) => lineTotals(v),
   seed: (r) => A(18).map(() => ({ customer: id('customers', N.customers, r), date: r.day(-r.int(2, 90)), validUntil: r.dayBetween(-10, 30), lines: sampleLines(r, 30000, 600000), owner: id('employees', N.employees, r), status: r.pick(['Draft', 'Sent', 'Sent', 'Accepted', 'Accepted', 'Rejected', 'Expired']) })),
 }
@@ -120,12 +159,13 @@ export const sales: ModuleDef = {
   id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', accent: "#C2410C", homeLabel: "Pipeline", quote: "Leads go quiet because nobody remembers to follow up.", proof: [{ big: "25–35%", label: "faster deal closure" }, { big: "+15%", label: "win rate" }],
   tagline: 'From lead to invoice on autopilot. Smart follow-ups, funnel analytics and deal-risk alerts close deals faster.',
   problem: 'Deals stuck in pipeline, lost opportunities', results: 'Close deals 25–35% faster | 15% increase in win rate',
-  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'Close-date forecast, weighted by stage'],
-  entities: [leads, quotations, invoices, followUps, salesRules, salesTargets, activities, customers, employees],
+  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Several pipelines, each with its own stages', 'Products on deals, with a quotation made from them in one step', 'Website enquiry forms that drop leads into a pipeline with an owner and a first call booked', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'Close-date forecast, weighted by stage'],
+  entities: [leads, quotations, invoices, followUps, salesPipelines, leadForms, salesRules, salesTargets, products, activities, customers, employees],
   pages: [
     { path: 'board', label: 'Deal board', icon: 'layers', element: createElement(DealBoard) },
     { path: 'activities', label: 'Activities', icon: 'calendar', element: createElement(SalesActivities) },
     { path: 'insights', label: 'Insights & goals', icon: 'chart', element: createElement(SalesInsights) },
+    { path: 'web-forms', label: 'Website forms', icon: 'inbox', element: createElement(SalesWebForms) },
     { path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) },
   ],
   alerts: salesAlerts,

@@ -6,11 +6,11 @@ import {
 import type { TimelineItem } from '@tb/core'
 import { salesAlerts } from './alerts'
 import { DealDrawer, StepModal } from './sales-ui'
+import { PROB, OPEN_STAGES } from './sales-playbook'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : w + 's'}`
-const PROB: Record<string, number> = { New: 10, Contacted: 20, Qualified: 40, Proposal: 60, Negotiation: 80 }
 const OPEN = (l: R) => !['Won', 'Lost'].includes(l.stage)
 
 function useAct() {
@@ -47,7 +47,7 @@ export function SalesDesk() {
   const rate = won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : 0
   const due = fu.filter((f) => f.status !== 'Done' && f.dueDate <= today).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))
   const waiting = qs.filter((q) => q.status === 'Sent' && daysBetween(q.date, today) >= 5).sort((a, b) => b.total - a.total)
-  const STAGES = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Won']
+  const STAGES = [...OPEN_STAGES, 'Won'].filter((s) => ls.some((l) => l.stage === s))
   const c360 = (id: string) => `/m/sales/p/customer-360?c=${id}`
   const wonM = ls.filter((l) => l.stage === 'Won' && String(l.closedOn ?? '').startsWith(thisM)), wonV = sum(wonM, 'value')
   const target = sum(targets.filter((t) => t.month === thisM), 'target')
@@ -64,6 +64,7 @@ export function SalesDesk() {
       <PageHeader kicker="Sales Workflow Automation" title="Pipeline" actions={<>
         <Link to="/m/sales/p/activities" className="btn btn-ghost">Activities</Link>
         <Link to="/m/sales/p/insights" className="btn btn-ghost">Insights & goals</Link>
+        <Link to="/m/sales/p/web-forms" className="btn btn-ghost">Website forms</Link>
         <Link to="/m/sales/p/board" className="btn btn-primary">Open deal board</Link>
       </>} />
       {toast}
