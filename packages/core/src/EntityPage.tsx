@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, FileDown, Uplo
 import type { Entity, Field, Line, QuickAction, Row } from './types'
 import { getRows, removeRow, saveRow, useRows } from './db'
 import { useAuth } from './auth'
-import { cell, getEntity } from './registry'
+import { cell, getEntity, refLabel } from './registry'
 import { aggregate, cn, download, fmtDate, fmtTime, money, moneyCompact, num, toCSV, gstTotals, GST_RATES, SELLER } from './util'
 import { Badge, Button, Drawer, Empty, Modal, PageHeader, SearchBox } from './ui'
 import { icon as iconOf } from './icons'
@@ -276,7 +276,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
           <div className="w-full sm:w-64"><SearchBox value={q} onChange={(v) => { setQ(v); setPage(0) }} placeholder={`Search ${e.plural.toLowerCase()}…`} /></div>
           {filterFields.map((f) => (
             <select key={f.key} aria-label={f.label} className="input !w-auto" value={filters[f.key] ?? ''} onChange={(ev) => { setFilters({ ...filters, [f.key]: ev.target.value }); setPage(0) }}>
-              <option value="">{f.label}: all</option>{f.options!.map((o) => <option key={o}>{o}</option>)}
+              <option value="">{f.label}: all</option>{f.type === 'ref' && f.ref ? getRows(f.ref).map((o) => <option key={o.id} value={o.id}>{refLabel(f.ref!, o.id)}</option>) : (f.options ?? []).map((o) => <option key={o}>{o}</option>)}
             </select>
           ))}
           <div className="ml-auto flex overflow-hidden rounded-md border border-line2">
