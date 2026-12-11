@@ -1,66 +1,102 @@
-import { useRows, refLabel, Panel, Brief, Hl, Bullet, Dumbbell, Dot, Badge, C, money, moneyCompact, daysBetween, todayISO, WorkArea, useDataVersion, type TimelineItem } from '@tb/core'
+import { useState } from 'react'
+import { useRows, refLabel, Panel, Brief, Hl, Bullet, Dumbbell, Dot, Badge, Modal, Button, C, money, moneyCompact, fmtDate, num, daysBetween, todayISO, WorkArea, useDataVersion, waLink, mailLink, type TimelineItem } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, useHashScroll, sum, by, plural, type R } from './desk'
-import { OWNER_LIMIT, matchOf, isHeld, isLate, bestQuote, award, procurementAlerts } from './procurement'
+import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats } from './procurement'
 
 const tierColor = (t: string) => t === 'Preferred' ? C.good : t === 'Watchlist' ? C.bad : C.warn
+const MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash']
+/** "3 days overdue", "due today", "due in 5 days" */
+const dueText = (n: number) => n < 0 ? `${-n} day${n === -1 ? '' : 's'} overdue` : n === 0 ? 'due today' : `due in ${n} day${n === 1 ? '' : 's'}`
+const Ext = ({ href, children }: { href: string; children: string }) => (
+  <a href={href} target="_blank" rel="noreferrer" data-action className="shrink-0 rounded-md border border-line2 bg-surface px-2.5 py-1 text-[12.5px] font-medium transition hover:border-ink">{children}</a>
+)
 
 export function ProcurementHome() {
-  const bm = useRows('priceBenchmarks'), po = useRows('purchaseOrders'), vs = useRows('vendors'), qs = useRows('quotes')
+  const bm = useRows('priceBenchmarks'), po = useRows('purchaseOrders'), vs = useRows('vendors'), qs = useRows('quotes'), rq = useRows('requisitions')
   const { can, put, say, toast, user } = useDesk()
+  const [pay, setPay] = useState<{ p: R; paidOn: string; mode: string; ref: string; err?: string } | null>(null)
+  const [rfqFor, setRfqFor] = useState<string | null>(null)
   const vendor = (id: string) => vs.find((v) => v.id === id)
   const over = by(bm.filter((b) => b.verdict === 'Overpaying'), (b) => -b.potentialSaving)
   const drafts = by(po.filter((p) => p.status === 'Draft'), (p) => -p.amount)
+  const asks = by(rq.filter((q) => q.status === 'Requested'), (q) => +new Date(q.neededBy))
+  const approvedReqs = rq.filter((q) => ['Approved', 'Quotes asked'].includes(q.status))
+  const toSend = po.filter((p) => p.status === 'Approved')
   const held = po.filter(isHeld)
-  const short = po.filter((p) => p.status === 'Received' && matchOf(p) === 'Short delivery')
+  const short = po.filter((p) => ['Received', 'Invoiced', 'Paid'].includes(p.status) && !p.backorder && (+p.receivedValue || 0) < (+p.amount || 0) * 0.98)
   const late = by(po.filter(isLate), (p) => +new Date(p.expected))
+  const payables = by(po.filter(isPayable), (p) => dueIn(p))
+  const overdue = payables.filter((p) => dueIn(p) < 0), fortnight = payables.filter((p) => dueIn(p) <= 14)
   const stages = ['Draft', 'Approved', 'Ordered', 'Received', 'Invoiced', 'Paid']
   const rfqs = [...new Set(qs.filter((q) => q.status === 'Open').map((q) => q.rfq))]
   const heldGap = held.reduce((a, p) => a + Math.max(0, +p.billAmount - Math.min(+p.amount, +p.receivedValue || +p.amount)), 0)
+  const stats = supplierStats(po), top = stats[0]
 
   const mayApprove = (p: R) => can('purchaseOrders', 'edit') && (user?.role === 'owner' || (user?.role === 'manager' && +p.amount < OWNER_LIMIT))
+  const mayReview = can('requisitions', 'edit') && (user?.role === 'owner' || user?.role === 'manager')
   const approve = (p: R) => { put('purchaseOrders', { ...p, status: 'Approved' }, 'approved'); say(`${p.number} approved. Send it to ${refLabel('vendors', p.supplier)} next.`) }
   const reject = (p: R) => { put('purchaseOrders', { ...p, status: 'Cancelled' }, 'rejected'); say(`${p.number} rejected`) }
   const doAward = (q: R) => { award(q, (k, row) => put(k, row)); say(`Awarded to ${refLabel('vendors', q.supplier)}. A draft PO is waiting for approval.`) }
   const revised = (p: R) => { put('purchaseOrders', { ...p, billAmount: Math.min(+p.amount, +p.receivedValue || +p.amount) }, 'recorded a revised bill on'); say(`${p.number}: revised bill matches. It can be paid now.`) }
+  const sent = (p: R) => { put('purchaseOrders', { ...p, status: 'Ordered', orderedOn: todayISO() }, 'sent to the supplier'); say(`${p.number} marked as sent. It now counts as on order.`) }
+  const backorder = (p: R) => { put('purchaseOrders', backorderOf(p), `raised a backorder from ${p.number}`); put('purchaseOrders', { ...p, backorder: true }, 'raised a backorder from'); say(`Backorder raised with ${refLabel('vendors', p.supplier)} for what didn’t arrive on ${p.number}.`) }
+  const review = (q: R, ok: boolean) => { put('requisitions', { ...q, status: ok ? 'Approved' : 'Rejected' }, ok ? 'approved' : 'rejected'); say(ok ? `${q.number} approved. Ask for quotes or raise the PO.` : `${q.number} rejected`) }
+  const asked = (q: R) => { put('requisitions', { ...q, status: 'Quotes asked', quotesAskedOn: todayISO() }, 'asked suppliers to quote on'); setRfqFor(null); say(`${q.number} is out for quotes. Add the prices under Quotes as they come in.`) }
+  const savePay = () => {
+    if (!pay) return
+    if (!pay.paidOn) return setPay({ ...pay, err: 'Pick the date you paid.' })
+    if (pay.mode !== 'Cash' && !pay.ref.trim()) return setPay({ ...pay, err: 'Add the UTR or cheque number.' })
+    put('purchaseOrders', { ...pay.p, status: 'Paid', paidOn: pay.paidOn, payRef: pay.mode === 'Cash' ? 'Cash' : `${pay.mode} ${pay.ref.trim()}` }, 'recorded a payment on')
+    say(`Payment of ${money(pay.p.billTotal)} to ${refLabel('vendors', pay.p.supplier)} recorded.`); setPay(null)
+  }
 
   const spend = sum(po.filter((p) => p.status !== 'Cancelled'), 'amount')
   const open = po.filter((p) => ['Draft', 'Approved', 'Ordered'].includes(p.status))
   const avgScore = vs.length ? Math.round(sum(vs, 'score') / vs.length) : 0
-  const watch = vs.filter((v) => v.tier === 'Watchlist' && open.some((p) => p.supplier === v.id))
-  const soon = qs.filter((q) => q.status === 'Open' && q.dueBy && daysBetween(todayISO(), q.dueBy) <= 7)
+  const waiting = drafts.length + asks.length
+  /** The three best-scoring suppliers to ask for a price. */
+  const rfqSuppliers = by(vs, (v) => -v.score).slice(0, 3)
 
   useDataVersion(); useHashScroll()
   const alerts = procurementAlerts()
 
   const events: TimelineItem[] = [
     ...po.flatMap((p): TimelineItem[] => {
-      const who = refLabel('vendors', p.supplier), out: TimelineItem[] = [{ id: `r-${p.id}`, at: p.date, title: `${p.number} raised: ${p.items}`, detail: `${who} · ${money(p.amount)}`, tone: p.status === 'Cancelled' ? 'slate' : 'blue' }]
+      const who = refLabel('vendors', p.supplier), out: TimelineItem[] = [{ id: `r-${p.id}`, at: p.date, title: `${p.number} raised: ${p.items}`, detail: `${who} · ${money(p.amount)} + GST`, tone: p.status === 'Cancelled' ? 'slate' : 'blue' }]
       if (p.receivedOn) out.push({ id: `g-${p.id}`, at: p.receivedOn, title: `Goods received on ${p.number}`, detail: `${who} · ${money(p.receivedValue)}${matchOf(p) === 'Short delivery' ? ' · short' : ''}`, tone: matchOf(p) === 'Short delivery' ? 'amber' : 'green' })
+      if (p.billDate) out.push({ id: `b-${p.id}`, at: p.billDate, title: `Bill ${p.billNo} entered on ${p.number}`, detail: `${who} · ${money(p.billTotal)}${isHeld(p) ? ' · on hold' : ''}`, tone: isHeld(p) ? 'red' : 'slate' })
+      if (p.paidOn) out.push({ id: `p-${p.id}`, at: p.paidOn, title: `Paid ${who}`, detail: `${p.number} · ${money(p.billTotal)} · ${p.payRef ?? ''}`, tone: 'green' })
       return out
-    }).filter((e) => e.at <= todayISO()),
+    }),
+    ...rq.map((q): TimelineItem => ({ id: `q-${q.id}`, at: q.date, title: `${q.requestedBy} asked for ${q.item}`, detail: `${q.number} · ${num(q.qty)}${q.unit ? ` ${q.unit}` : ''} · ${q.status}`, who: q.requestedBy, tone: q.status === 'Rejected' ? 'slate' : 'violet' })),
     ...late.map((p): TimelineItem => ({ id: `l-${p.id}`, at: p.expected, title: `${p.number} was due and hasn’t arrived`, detail: refLabel('vendors', p.supplier), tone: 'red' })),
-  ]
+  ].filter((e) => e.at && e.at <= todayISO())
+
+  const primary = waiting ? <a href="#approvals" className="btn btn-primary">Review {plural(waiting, 'approval')}</a>
+    : overdue.length ? <a href="#payables" className="btn btn-primary">Pay {plural(overdue.length, 'overdue bill')}</a>
+    : toSend.length ? <a href="#send" className="btn btn-primary">Send {plural(toSend.length, 'order')}</a>
+    : <a href="#quotes" className="btn btn-primary">Compare quotes</a>
 
   return (
-    <Page title="Buying desk" kicker="Purchase & Supplier Management" toast={toast}
-      actions={drafts.length ? <a href="#approvals" className="btn btn-primary">Review {plural(drafts.length, 'approval')}</a> : <a href="#quotes" className="btn btn-primary">Compare quotes</a>}>
+    <Page title="Buying desk" kicker="Purchase & Supplier Management" toast={toast} actions={primary}>
       <Brief kicker="This month">
         You can save <Hl tone="good">{moneyCompact(sum(over, 'potentialSaving'))} a month</Hl> on {plural(over.length, 'item')}.{' '}
-        {drafts.length ? <><Hl>{plural(drafts.length, 'order')}</Hl> {drafts.length === 1 ? 'waits' : 'wait'} for approval</> : 'Nothing waits for approval'}
-        {held.length ? <>, and <Hl tone="bad">{plural(held.length, 'bill')}</Hl> {held.length === 1 ? 'doesn’t' : 'don’t'} match what arrived.</> : '.'}
+        {waiting ? <><Hl>{plural(waiting, 'order or request', 'orders and requests')}</Hl> {waiting === 1 ? 'waits' : 'wait'} for approval</> : 'Nothing waits for approval'}
+        {held.length ? <>, and <Hl tone="bad">{plural(held.length, 'bill')}</Hl> {held.length === 1 ? 'doesn’t' : 'don’t'} match what arrived</> : ''}.{' '}
+        Suppliers are owed <Hl tone={overdue.length ? 'bad' : 'warn'}>{moneyCompact(sum(fortnight, 'billTotal'))}</Hl> in the next 14 days{overdue.length ? <>, of which <Hl tone="bad">{moneyCompact(sum(overdue, 'billTotal'))}</Hl> is already late</> : ''}.
       </Brief>
 
       <KeyNumbers
         hero={{ label: 'Savings on the table', value: <>{moneyCompact(sum(over, 'potentialSaving'))}<span className="text-[16px] font-medium text-mute"> /month</span></>, tone: 'good', sub: <>Where you pay above market. Biggest: {over[0] ? `${over[0].item}, ${money(over[0].potentialSaving)}` : 'none'}</>, to: '/m/procurement/e/priceBenchmarks' }}
         metrics={[
-          { label: 'Waiting approval', value: drafts.length, sub: `${moneyCompact(sum(drafts, 'amount'))} in orders`, tone: drafts.length ? 'amber' : undefined, icon: 'check' },
-          { label: 'Open orders', value: open.length, sub: late.length ? `${late.length} late` : 'none late', tone: late.length ? 'amber' : undefined, icon: 'truck', to: '/m/procurement/e/purchaseOrders' },
-          { label: 'Bills on hold', value: moneyCompact(heldGap), sub: held.length ? `overbilled on ${plural(held.length, 'bill')}` : 'every bill matches', tone: held.length ? 'red' : undefined, icon: 'receipt' },
-          { label: 'Supplier score', value: avgScore, sub: `avg · spend ${moneyCompact(spend)} in 6 months`, icon: 'flag', to: '/m/procurement/e/vendors' },
+          { label: 'Waiting approval', value: waiting, sub: `${plural(drafts.length, 'order')} · ${plural(asks.length, 'request')}`, tone: waiting ? 'amber' : undefined, icon: 'check', to: '/m/procurement#approvals' },
+          { label: 'Open orders', value: open.length, sub: late.length ? `${late.length} late · ${toSend.length} to send` : `none late · ${toSend.length} to send`, tone: late.length ? 'amber' : undefined, icon: 'truck', to: '/m/procurement/e/purchaseOrders' },
+          { label: 'To pay in 14 days', value: moneyCompact(sum(fortnight, 'billTotal')), sub: overdue.length ? `${moneyCompact(sum(overdue, 'billTotal'))} overdue` : 'nothing overdue', tone: overdue.length ? 'red' : undefined, icon: 'cash', to: '/m/procurement#payables' },
+          { label: 'Bills on hold', value: moneyCompact(heldGap), sub: held.length ? `overbilled on ${plural(held.length, 'bill')}` : 'every bill matches', tone: held.length ? 'red' : undefined, icon: 'receipt', to: '/m/procurement#bills' },
         ]} />
 
       <WorkArea aside={<Rail alerts={alerts} timeline={events} title="Buying timeline">
-          <Panel title="Supplier scorecard" kicker="On-time and quality" action={more('/m/procurement/e/vendors', 'All →')} pad={false}>
+          <Panel title="Supplier scorecard" kicker={`On-time and quality · average ${avgScore}`} action={more('/m/procurement/e/vendors', 'All →')} pad={false}>
             <ul className="px-5">
               {by(vs, (v) => -v.score).slice(0, 7).map((v, i, a) => (
                 <Li key={v.id} last={i === a.length - 1}>
@@ -72,21 +108,77 @@ export function ProcurementHome() {
           </Panel>
       </Rail>}>
           <div id="approvals" className="scroll-mt-6"><Panel title="Waiting for your approval" kicker={`Orders of ${moneyCompact(OWNER_LIMIT)} or more need the owner`} action={more('/m/procurement/e/purchaseOrders', 'All orders →')} pad={false}>
-            {drafts.length === 0 ? <Nothing>No orders are waiting. New requests and awarded quotes land here.</Nothing> : (
+            {waiting === 0 ? <Nothing>No orders or requests are waiting. New requests and awarded quotes land here.</Nothing> : (
               <ul className="px-5">
-                {drafts.slice(0, 5).map((p, i, a) => { const v = vendor(p.supplier); const age = daysBetween(p.date, todayISO()); return (
-                  <Li key={p.id} last={i === a.length - 1}>
+                {drafts.slice(0, 4).map((p, i, a) => { const v = vendor(p.supplier); const age = daysBetween(p.date, todayISO()); return (
+                  <Li key={p.id} last={i === a.length - 1 && !asks.length}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[14px] font-medium">{p.items} <span className="font-normal text-faint">· {p.number}</span></p>
                       <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-faint"><span className="flex items-center gap-1.5"><Dot color={tierColor(v?.tier)} />{refLabel('vendors', p.supplier)} · score {v ? Math.round(v.score) : '—'}</span><span>· {p.requestedBy || 'Purchase team'}, {age <= 0 ? 'today' : `${age}d ago`}</span></p>
                     </div>
-                    <div className="text-right"><p className="mono text-[13.5px] font-medium">{money(p.amount)}</p>{+p.amount >= OWNER_LIMIT && <p className="text-[11px] font-semibold uppercase tracking-wide text-accent-ink">Owner</p>}</div>
+                    <div className="text-right"><p className="mono text-[13.5px] font-medium">{money(p.amount)}</p><p className="text-[11px] text-faint">{+p.amount >= OWNER_LIMIT ? <span className="font-semibold uppercase tracking-wide text-accent-ink">Owner</span> : `+ GST ${money(p.gst)}`}</p></div>
                     <div className="flex gap-1.5">
                       <Mini onClick={() => approve(p)} disabled={!mayApprove(p)} title={mayApprove(p) ? undefined : +p.amount >= OWNER_LIMIT ? 'Orders this size need the owner' : 'Your role can’t approve orders'}>Approve</Mini>
                       <Mini tone="no" onClick={() => reject(p)} disabled={!mayApprove(p)}>Reject</Mini>
                     </div>
                   </Li>
                 ) })}
+                {asks.slice(0, 4).map((q, i, a) => { const soon = daysBetween(todayISO(), q.neededBy) <= 7; return (
+                  <Li key={q.id} last={i === a.length - 1}>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[14px] font-medium">{q.item} × {num(q.qty)}{q.unit ? ` ${q.unit}` : ''} <span className="font-normal text-faint">· {q.number} · request</span></p>
+                      <p className="truncate text-[12px] text-faint">{q.requestedBy}, {q.department} · <span style={soon ? { color: C.warn } : undefined}>needed by {fmtDate(q.neededBy)}</span>{q.reason ? ` · ${q.reason}` : ''}</p>
+                    </div>
+                    <p className="mono text-right text-[13.5px] font-medium">~{money(q.estValue)}</p>
+                    <div className="flex gap-1.5">
+                      <Mini onClick={() => review(q, true)} disabled={!mayReview} title={mayReview ? undefined : 'Managers and the owner review requests'}>Approve</Mini>
+                      <Mini tone="no" onClick={() => review(q, false)} disabled={!mayReview}>Reject</Mini>
+                    </div>
+                  </Li>
+                ) })}
+              </ul>
+            )}
+          </Panel></div>
+
+          <div id="send" className="scroll-mt-6"><Panel title="Ready to buy" kicker="Approved orders to send, and approved requests to price" action={more('/m/procurement/e/requisitions', 'All requests →')} pad={false}>
+            {toSend.length + approvedReqs.length === 0 ? <Nothing>Nothing approved is waiting to go out.</Nothing> : (
+              <ul className="px-5">
+                {toSend.map((p, i) => { const v = vendor(p.supplier), m = poMessage(p); return (
+                  <Li key={p.id} last={i === toSend.length - 1 && !approvedReqs.length}>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13.5px] font-medium">{p.number} to {refLabel('vendors', p.supplier)}</p>
+                      <p className="truncate text-[12px] text-faint">{p.items} · {money(p.total)} incl. GST · deliver by {fmtDate(p.expected)}</p>
+                    </div>
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      {v?.phone && <Ext href={waLink(v.phone, m.body)}>WhatsApp</Ext>}
+                      {v?.email && <Ext href={mailLink(v.email, m.subject, m.body)}>Email</Ext>}
+                      {can('purchaseOrders', 'edit') && <Mini tone="go" onClick={() => sent(p)} title="After you have sent it">Mark sent</Mini>}
+                    </div>
+                  </Li>
+                ) })}
+                {approvedReqs.map((q, i) => (
+                  <li key={q.id} className={`py-3 ${i === approvedReqs.length - 1 ? '' : 'border-b border-line'}`}>
+                    <div className="flex items-center gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13.5px] font-medium">{q.item} × {num(q.qty)}{q.unit ? ` ${q.unit}` : ''} <span className="font-normal text-faint">· {q.number}</span></p>
+                        <p className="truncate text-[12px] text-faint">{q.status === 'Quotes asked' ? `Quotes asked ${q.quotesAskedOn ? fmtDate(q.quotesAskedOn) : ''}; add prices under Quotes, or raise the PO` : `Approved · needed by ${fmtDate(q.neededBy)} · ~${money(q.estValue)}`}</p>
+                      </div>
+                      {q.status === 'Approved' && can('requisitions', 'edit') && <Mini onClick={() => setRfqFor(rfqFor === q.id ? null : q.id)}>{rfqFor === q.id ? 'Close' : 'Ask for quotes'}</Mini>}
+                      {more('/m/procurement/e/requisitions', 'Raise PO →')}
+                    </div>
+                    {rfqFor === q.id && (
+                      <div className="mt-2.5 rounded-md border border-line bg-paper/60 p-3">
+                        <p className="mb-2 text-[12.5px] text-mute">Send the request from your own WhatsApp or mail to your three best-scoring suppliers, then mark it as out for quotes.</p>
+                        <ul className="space-y-1.5">
+                          {rfqSuppliers.map((v) => { const m = rfqMessage(q, v.id); return (
+                            <li key={v.id} className="flex items-center gap-2 text-[13px]"><Dot color={tierColor(v.tier)} /><span className="min-w-0 flex-1 truncate">{v.name} <span className="text-faint">· score {Math.round(v.score)}</span></span>{v.phone && <Ext href={waLink(v.phone, m.body)}>WhatsApp</Ext>}{v.email && <Ext href={mailLink(v.email, m.subject, m.body)}>Email</Ext>}</li>
+                          ) })}
+                        </ul>
+                        <div className="mt-2.5 text-right"><Mini tone="go" onClick={() => asked(q)}>Mark as out for quotes</Mini></div>
+                      </div>
+                    )}
+                  </li>
+                ))}
               </ul>
             )}
           </Panel></div>
@@ -95,19 +187,42 @@ export function ProcurementHome() {
             <Panel title="Bills to check before paying" kicker="PO, goods received and bill compared" pad={false}>
               {held.length + short.length === 0 ? <Nothing>Every bill matches. Nothing is on hold.</Nothing> : (
                 <ul className="px-5">
-                  {[...held, ...short].slice(0, 5).map((p, i, a) => { const m = matchOf(p), base = Math.min(+p.amount, +p.receivedValue || +p.amount), gap = +p.billAmount - base; return (
+                  {[...held, ...short.filter((p) => !held.includes(p))].slice(0, 5).map((p, i, a) => { const m = matchOf(p), base = Math.min(+p.amount, +p.receivedValue || +p.amount), gap = +p.billAmount - base, isShort = (+p.receivedValue || 0) < +p.amount * 0.98; return (
                     <Li key={p.id} last={i === a.length - 1}>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13.5px] font-medium">{refLabel('vendors', p.supplier)} <span className="font-normal text-faint">· {p.number}</span></p>
-                        <p className="text-[12px] leading-snug text-mute">{m === 'Short delivery' ? <>Only {money(p.receivedValue)} of {money(p.amount)} arrived. Pay for what came.</> : <>Billed {money(p.billAmount)} for goods worth {money(base)}: <span style={{ color: C.bad }}>{money(gap)} extra</span></>}</p>
+                        <p className="text-[12px] leading-snug text-mute">{isHeld(p) ? <>Billed {money(p.billAmount)} for goods worth {money(base)}: <span style={{ color: C.bad }}>{money(gap)} extra</span></> : <>Only {money(p.receivedValue)} of {money(p.amount)} arrived. Pay for what came{p.status === 'Received' ? '' : '; the bill matches that'}.</>}</p>
                       </div>
-                      {m !== 'Short delivery' && can('purchaseOrders', 'edit') ? <Mini onClick={() => revised(p)} title="The supplier sent a corrected bill">Revised bill in</Mini> : <Badge value={m} />}
+                      <div className="flex gap-1.5">
+                        {isHeld(p) && can('purchaseOrders', 'edit') ? <Mini onClick={() => revised(p)} title="The supplier sent a corrected bill">Revised bill in</Mini> : !isShort ? <Badge value={m} /> : null}
+                        {isShort && can('purchaseOrders', 'create') && <Mini onClick={() => backorder(p)} title="Order what didn’t arrive from the same supplier">Backorder the rest</Mini>}
+                      </div>
                     </Li>
                   ) })}
                 </ul>
               )}
             </Panel>
           </div>
+
+          <div id="payables" className="scroll-mt-6"><Panel title="Bills due to pay" kicker="Checked bills, by due date, including GST" action={more('/m/procurement/e/purchaseOrders', 'All bills →')} pad={false}>
+            {payables.length === 0 ? <Nothing>No checked bills are waiting to be paid.</Nothing> : (
+              <>
+                <ul className="px-5">
+                  {payables.slice(0, 6).map((p, i, a) => { const n = dueIn(p); return (
+                    <Li key={p.id} last={i === a.length - 1}>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13.5px] font-medium">{refLabel('vendors', p.supplier)} <span className="font-normal text-faint">· bill {p.billNo} · {p.number}</span></p>
+                        <p className="text-[12px] text-faint"><span style={{ color: n < 0 ? C.bad : n <= 7 ? C.warn : undefined }}>{dueText(n)}</span> · {fmtDate(p.dueOn)} · {p.terms}</p>
+                      </div>
+                      <p className="mono text-right text-[13.5px] font-medium">{money(p.billTotal)}</p>
+                      {can('purchaseOrders', 'edit') && <Mini onClick={() => setPay({ p, paidOn: todayISO(), mode: 'NEFT', ref: '' })}>Record payment</Mini>}
+                    </Li>
+                  ) })}
+                </ul>
+                <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Pay from your bank as usual, then record it here with the UTR. Bills on hold are left out until they match.</p>
+              </>
+            )}
+          </Panel></div>
 
           <div id="quotes" className="scroll-mt-6"><Panel title="Compare quotes, then award" kicker="Requests for quotation" action={more('/m/procurement/e/quotes', 'All quotes →')} pad={false}>
             {rfqs.length === 0 ? <Nothing>No open requests. Add quotes from two or three suppliers to compare them here.</Nothing> : rfqs.slice(0, 2).map((rfq, k) => {
@@ -127,11 +242,26 @@ export function ProcurementHome() {
                 </div>
               )
             })}
-            {rfqs.length > 0 && <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Best value is the lowest total from a supplier scoring 80 or more on delivery and quality. Awarding raises a draft PO for approval.</p>}
+            {rfqs.length > 0 && <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Best value is the lowest total from a supplier scoring 80 or more on delivery and quality. Awarding raises a draft PO with GST lines for approval.</p>}
           </Panel></div>
 
           <Panel title="What you pay vs the market" kicker="Biggest gaps" action={more('/m/procurement/e/priceBenchmarks', 'All price checks →')}>
             {over.length === 0 ? <Nothing>You are at or below market on every tracked item.</Nothing> : <Dumbbell aLabel="Our price" bLabel="Market price" rows={over.slice(0, 5).map((b) => ({ label: b.item, sub: refLabel('vendors', b.supplier), a: +b.ourPrice, b: +b.marketPrice }))} />}
+          </Panel>
+
+          <Panel title="Where the money goes" kicker={`Spend by supplier · ${moneyCompact(spend)} in 6 months, before GST`} action={more('/m/procurement/e/vendors', 'Suppliers →')} pad={false}>
+            <div className="overflow-x-auto px-2"><table className="tbl w-full"><thead><tr><th>Supplier</th><th>Share of spend</th><th className="num">Spend</th><th className="num">On time</th><th className="num hidden 2xl:table-cell">Avg. lead</th></tr></thead><tbody>
+              {stats.filter((s) => s.spend > 0).slice(0, 6).map((s) => (
+                <tr key={s.v.id}>
+                  <td><p className="font-medium">{s.v.name}</p><p className="text-[11.5px] text-faint">{plural(s.orders, 'order')} · {s.v.category}</p></td>
+                  <td><div className="flex items-center gap-2"><div className="w-24"><Bullet value={s.share * 100} max={100} h={6} /></div><span className="mono text-[12px]">{Math.round(s.share * 100)}%</span></div></td>
+                  <td className="num mono">{moneyCompact(s.spend)}</td>
+                  <td className="num mono" style={{ color: s.onTime == null ? undefined : s.onTime >= 85 ? C.good : s.onTime >= 65 ? C.warn : C.bad }}>{s.onTime == null ? '—' : `${s.onTime}%`}</td>
+                  <td className="num mono hidden 2xl:table-cell">{s.lead == null ? '—' : `${s.lead} days`}</td>
+                </tr>
+              ))}
+            </tbody></table></div>
+            <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">{top && top.share > 0.3 ? <>{top.v.name} takes {Math.round(top.share * 100)}% of your spend. A second approved supplier for its items lowers the risk if it slips.</> : <>No single supplier takes more than 30% of spend. On time is worked out from your own goods receipts against the PO’s expected date.</>}</p>
           </Panel>
 
           <Panel title="Orders in motion" kicker="From request to payment" action={more('/m/procurement/e/purchaseOrders', 'Order board →')} pad={false}>
@@ -142,6 +272,19 @@ export function ProcurementHome() {
             </div>
           </Panel>
       </WorkArea>
+
+      <Modal open={!!pay} onClose={() => setPay(null)} title={pay ? `Pay ${refLabel('vendors', pay.p.supplier)}` : ''}
+        footer={<><Button onClick={() => setPay(null)}>Cancel</Button><Button variant="primary" onClick={savePay}>Record payment</Button></>}>
+        {pay && (
+          <div className="space-y-3">
+            <p className="text-[13px] text-mute">Bill {pay.p.billNo} on {pay.p.number}: <b className="mono text-ink">{money(pay.p.billTotal)}</b> including GST, {dueText(dueIn(pay.p))}. This records a payment you made from your bank; nothing is paid from here.</p>
+            <label className="block text-[12.5px] font-semibold">Paid on<input type="date" className="input mt-1" value={pay.paidOn} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, paidOn: e.target.value })} /></label>
+            <label className="block text-[12.5px] font-semibold">Mode<select className="input mt-1" value={pay.mode} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, mode: e.target.value })}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
+            {pay.mode !== 'Cash' && <label className="block text-[12.5px] font-semibold">UTR / cheque no.<input className="input mt-1" value={pay.ref} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, ref: e.target.value })} /></label>}
+            {pay.err && <p className="text-[12.5px] text-red-700">{pay.err}</p>}
+          </div>
+        )}
+      </Modal>
     </Page>
   )
 }

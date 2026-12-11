@@ -78,16 +78,22 @@ export const vendors: Entity = {
   key: 'vendors', label: 'Supplier', plural: 'Suppliers', icon: 'truck', description: 'Supplier master with live performance scorecards.',
   titleField: 'name', subtitleField: 'city', autoCode: { field: 'code', prefix: 'SUP-', pad: 3 },
   fields: [
-    f.code('code', 'Code'), f.text('name', 'Supplier', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'), f.text('city', 'City', { required: true }),
+    f.code('code', 'Code'), f.text('name', 'Supplier', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'), f.email('email', 'Email'), f.text('city', 'City', { required: true }),
+    f.text('gstin', 'GSTIN', { hideInTable: true, hint: 'Decides CGST + SGST or IGST on purchase orders' }), f.sel('terms', 'Payment terms', ['Advance', '15 days', '30 days', '45 days', '60 days'], { hideInTable: true }),
     f.sel('category', 'Category', ['Raw Material', 'Packaging', 'Logistics', 'Services', 'Machinery'], { filter: true, required: true }),
     f.pct('onTime', 'On-time delivery %'), f.pct('quality', 'Quality %'), f.calc('score', 'Score', 'percent'),
     f.calc('tier', 'Tier', 'select', { options: ['Preferred', 'Approved', 'Watchlist'], tabs: true }),
   ],
   compute: (v) => { const s = Math.round(((+v.onTime || 0) + (+v.quality || 0)) / 2); return { score: s, tier: s >= 90 ? 'Preferred' : s >= 80 ? 'Approved' : 'Watchlist' } },
-  seed: (r) => A(N.vendors).map((i) => ({
-    name: `${COMPANY_A[(i + 7) % 15]} ${COMPANY_B[(i * 5 + 2) % 14]}`, contact: NAMES[(i + 9) % 18], phone: phone(r), city: CITIES[(i + 3) % 12],
-    category: ['Raw Material', 'Packaging', 'Logistics', 'Services', 'Machinery'][i % 5], onTime: r.int(68, 99), quality: r.int(72, 99),
-  })),
+  seed: (r) => A(N.vendors).map((i) => {
+    const name = `${COMPANY_A[(i + 7) % 15]} ${COMPANY_B[(i * 5 + 2) % 14]}`, city = CITIES[(i + 3) % 12]
+    return {
+      name, contact: NAMES[(i + 9) % 18], phone: phone(r), city,
+      category: ['Raw Material', 'Packaging', 'Logistics', 'Services', 'Machinery'][i % 5], onTime: r.int(68, 99), quality: r.int(72, 99),
+      email: `sales@${slug(name)}.in`, gstin: `${STATE[city]}${ALNUM[(i * 7) % 24]}${ALNUM[(i * 3 + 5) % 24]}${ALNUM[(i + 11) % 24]}F${name[0]}${4100 + i * 37}${ALNUM[(i * 5) % 24]}1Z${(i % 9) + 1}`,
+      terms: ['30 days', '45 days', '15 days', '30 days', 'Advance', '60 days', '30 days', '45 days', '30 days'][i % 9],
+    }
+  }),
 }
 
 export const products: Entity = {

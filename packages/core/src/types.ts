@@ -24,7 +24,9 @@ export interface Field {
   filter?: boolean // show as filter dropdown
   hint?: string
   /** for type 'lines': the ref field (and its entity) for the buyer whose GSTIN decides CGST+SGST vs IGST */
-  party?: { field: string; entity: string }
+  party?: { field: string; entity: string; label?: string }
+  /** for type 'lines': the product field that fills a line's rate when a product is picked (default 'price'; purchase orders use 'cost') */
+  rateField?: string
 }
 
 /** One GST line on an invoice or quotation */

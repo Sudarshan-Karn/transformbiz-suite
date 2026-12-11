@@ -44,17 +44,17 @@ export function LinesTable({ f, row, print }: { f: Field; row: Row; print?: bool
           {lines.map((l, i) => <tr key={i} className="border-b border-line"><td className="py-1.5 pr-3">{l.item}</td><td className="mono py-1.5 pr-3">{l.hsn || '—'}</td><td className="mono py-1.5 text-right">{num(l.qty)}{l.unit ? ` ${l.unit}` : ''}</td><td className="mono py-1.5 text-right">{money(l.rate)}</td><td className="mono py-1.5 text-right">{l.gstRate}%</td><td className="mono py-1.5 text-right">{money((+l.qty || 0) * (+l.rate || 0))}</td></tr>)}
         </tbody>
       </table>
-      <TaxSummary t={t} />
+      <TaxSummary t={t} who={f.party?.label} />
     </div>
   )
 }
 
-function TaxSummary({ t }: { t: ReturnType<typeof gstTotals> }) {
+function TaxSummary({ t, who = 'Buyer' }: { t: ReturnType<typeof gstTotals>; who?: string }) {
   const rows: [string, number][] = [['Taxable value', t.taxable], ...(t.interState ? [['IGST', t.igst] as [string, number]] : [['CGST', t.cgst] as [string, number], ['SGST', t.sgst] as [string, number]]), ['Total', t.total]]
   return (
     <dl className="ml-auto mt-2 w-full max-w-[260px] text-[13px]">
       {rows.map(([k, v]) => <div key={k} className={cn('flex justify-between py-0.5', k === 'Total' && 'mt-1 border-t border-line2 pt-1.5 font-semibold')}><dt>{k}</dt><dd className="mono">{money(v)}</dd></div>)}
-      <p className="mt-1 text-[11.5px] text-faint">{t.interState ? 'Buyer is in another state, so IGST applies.' : 'Buyer is in the same state, so CGST + SGST apply.'}</p>
+      <p className="mt-1 text-[11.5px] text-faint">{t.interState ? `${who} is in another state, so IGST applies.` : `${who} is in the same state, so CGST + SGST apply.`}</p>
     </dl>
   )
 }
@@ -73,7 +73,7 @@ function LinesEditor({ f, value, onChange, row }: { f: Field; value: any; onChan
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               {prod.length > 0 && (
-                <select aria-label="Pick a product" className="input mb-2" value={l.product ?? ''} onChange={(e) => { const p = prod.find((x) => x.id === e.target.value); set(i, p ? { product: p.id, item: p.name, hsn: p.hsn ?? '', unit: p.unit, rate: +p.price || 0, gstRate: +p.gstRate || 18 } : { product: '' }) }}>
+                <select aria-label="Pick a product" className="input mb-2" value={l.product ?? ''} onChange={(e) => { const p = prod.find((x) => x.id === e.target.value); set(i, p ? { product: p.id, item: p.name, hsn: p.hsn ?? '', unit: p.unit, rate: +p[f.rateField ?? 'price'] || 0, gstRate: +p.gstRate || 18 } : { product: '' }) }}>
                   <option value="">Pick a product, or type below…</option>{prod.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               )}
@@ -91,7 +91,7 @@ function LinesEditor({ f, value, onChange, row }: { f: Field; value: any; onChan
         </div>
       ))}
       <button type="button" onClick={add} className="btn btn-ghost"><Plus size={15} />Add item</button>
-      <TaxSummary t={t} />
+      <TaxSummary t={t} who={f.party?.label} />
     </div>
   )
 }
@@ -126,7 +126,7 @@ function PrintSheet({ e, r }: { e: Entity; r: Row }) {
         </div>
         <table className="mt-6 w-full text-sm"><tbody>
           {e.fields.filter((f) => !(f.hideInForm && f.hideInTable) && f.type !== 'lines').map((f) => <tr key={f.key} className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">{f.label}</td><td className="py-2 font-semibold">{cell(f, r)}</td></tr>)}
-          {e.fields.filter((f) => f.type === 'lines' && f.party).map((f) => { const g = buyerGstin(f, r); return g ? <tr key="gstin" className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">Buyer GSTIN</td><td className="py-2 font-semibold">{g}</td></tr> : null })}
+          {e.fields.filter((f) => f.type === 'lines' && f.party).map((f) => { const g = buyerGstin(f, r); return g ? <tr key="gstin" className="border-b border-stone-300"><td className="w-1/3 py-2 text-stone-600">{f.party!.label ?? 'Buyer'} GSTIN</td><td className="py-2 font-semibold">{g}</td></tr> : null })}
         </tbody></table>
         {e.fields.filter((f) => f.type === 'lines').map((f) => <div key={f.key} className="mt-6"><LinesTable f={f} row={r} print /></div>)}
         {(() => { const c = e.collect?.(r), vpa = getBusinessUpi(); return c && c.amount > 0 && UPI_RE.test(vpa) ? <div className="mt-6 flex items-center gap-4"><QR text={upiLink({ vpa, amount: c.amount, note: c.note, ref: c.ref })} size={110} /><p className="text-sm">Scan with any UPI app to pay <b>{money(c.amount)}</b><br /><span className="text-stone-600">UPI ID {vpa}</span></p></div> : null })()}
