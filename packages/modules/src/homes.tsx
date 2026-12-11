@@ -6,7 +6,7 @@ import {
   MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
 import { reminderText } from './payments'
-import { ROUTING, SLA_HOURS, nextLevel, delegationAlerts } from './delegation'
+import { ROUTING, SLA_HOURS, nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor } from './delegation'
 import { impactOf, recordReading, attain } from './kpi'
 import { split, lopFrom, LATE_RATE, payrollAlerts } from './payroll'
 
@@ -63,11 +63,13 @@ function MessagePreview({ draft, setDraft, onSend }: { draft: { to: string; body
 const pctTxt = (n: number) => `${Math.round(n)}%`
 
 export function DelegationHome() {
-  const ap = useRows('approvals'), tk = useRows('delegations'), ch = useRows('checklists'), { can, run, toast, user } = useAct()
+  const ap = useRows('approvals'), tk = useRows('delegations'), ch = useRows('checklists'), { can, run, toast, user, flash } = useAct()
   const today = todayISO()
   const pending = by(ap.filter((r) => r.status === 'Pending'), (r) => +new Date(r.submittedOn))
   const ageOf = (r: R) => daysBetween(r.submittedOn, today)
-  const overSla = pending.filter((r) => ageOf(r) * 24 >= SLA_HOURS)
+  const overSla = pending.filter((r) => stepHours(r) >= SLA_HOURS)
+  const sentBack = ap.filter((r) => r.status === 'Sent back')
+  const routine = pending.filter((r) => (r.finalLevel || routeFor(+r.amount || 0)) === 'L1 Manager' && ['Expense', 'Leave'].includes(r.type))
   const decided = by(ap.filter((r) => r.hoursTaken), (r) => +new Date(r.submittedOn))
   const avg = decided.length ? sum(decided, 'hoursTaken') / decided.length : 0
   const held = sum(pending, 'amount')
@@ -86,6 +88,7 @@ export function DelegationHome() {
   })
   ch.forEach((c) => add(c.doer, +c.planned || 0, +c.onTime || 0, +c.late || 0))
   const team = by([...mis.entries()].filter(([, v]) => v.plan > 0).map(([id, v]) => ({ id, ...v, okP: (v.ok / v.plan) * 100, lateP: (v.late / v.plan) * 100, missP: ((v.plan - v.ok - v.late) / v.plan) * 100 })), (x) => x.okP)
+  const moves = new Map<string, number>(); tk.forEach((t) => { if (+t.revisions) moves.set(t.assignedTo, (moves.get(t.assignedTo) ?? 0) + +t.revisions) })
   const tot = team.reduce((a, x) => ({ plan: a.plan + x.plan, ok: a.ok + x.ok }), { plan: 0, ok: 0 })
   const onTimeAll = tot.plan ? (tot.ok / tot.plan) * 100 : 0
 
@@ -95,12 +98,14 @@ export function DelegationHome() {
     setDraft({ t, to: who, body: `Hi ${first(who)}, a reminder about "${t.title}". It was due on ${fmtDate(t.dueDate)} and is now ${plural(late, 'day')} late. Please update the status today, or tell me what is blocking it.\n\n${first(user?.name ?? '')}` })
   }
   const sendNudge = () => { if (!draft) return; run('delegations', { ...draft.t, lastNudged: today }, `Nudge to ${draft.to} marked as sent (demo)`, 'nudged'); setDraft(null) }
-  const decide = (r: R, status: 'Approved' | 'Rejected') => { const age = ageOf(r); run('approvals', { ...r, status, decidedOn: today, hoursTaken: age === 0 ? 2 : age * 24 }, `${status} — ${r.title}`, status.toLowerCase()) }
-  const steps = ['L1 Manager', 'L2 Director', 'L3 Owner']
+  const approve = (r: R) => { const p = approveStep(r); run('approvals', { ...r, ...p }, p.status === 'Approved' ? `Approved: ${r.title}` : `Approved at ${r.level}, sent to ${p.level}`, 'approved') }
+  const reject = (r: R) => run('approvals', { ...r, ...rejectStep(r) }, `Rejected: ${r.title}`, 'rejected')
+  const approveRoutine = () => { const e = getEntity('approvals'); if (!e || !user) return; routine.forEach((r) => save(e, { ...r, ...approveStep(r) }, user.name, 'approved')); flash(`${plural(routine.length, 'routine request')} approved and logged`) }
   const rupees = (n: number) => n >= 1e5 ? `₹${(n / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 1 })} lakh` : money(n)
   const events: Ev[] = [
     ...ap.map((r) => r.status === 'Pending' ? { at: r.submittedOn, text: <>{first(refLabel('employees', r.requestedBy))} asked for approval: {r.title}{+r.amount ? ` (${moneyCompact(+r.amount)})` : ''}</>, tone: 'amber' as Tone } : { at: r.decidedOn, text: <>{r.title} {String(r.status).toLowerCase()}{+r.amount ? ` (${moneyCompact(+r.amount)})` : ''}</>, tone: r.status === 'Approved' ? 'green' as Tone : 'red' as Tone }),
     ...tk.filter((t) => t.doneOn).map((t) => ({ at: t.doneOn, text: <>{first(refLabel('employees', t.assignedTo))} finished {t.title}{t.dueDate && t.doneOn > t.dueDate ? ', late' : ''}</>, tone: t.doneOn > t.dueDate ? 'amber' as Tone : 'green' as Tone })),
+    ...sentBack.map((r) => ({ at: r.stepSince || r.submittedOn, text: <>Sent back: {r.title}. {r.ask}</>, tone: 'slate' as Tone })),
     ...tk.filter((t) => t.lastNudged).map((t) => ({ at: t.lastNudged, text: <>Reminder sent to {first(refLabel('employees', t.assignedTo))} about {t.title}</>, tone: 'blue' as Tone })),
     ...ch.filter((c) => c.lastDone).map((c) => ({ at: c.lastDone, text: <>{first(refLabel('employees', c.doer))} ticked off {c.task}</>, tone: 'slate' as Tone })),
   ]
@@ -124,7 +129,7 @@ export function DelegationHome() {
             <table className="tbl w-full"><thead><tr><th>Person</th><th className="num">On time</th><th className="num">Late</th><th className="num">Not done</th></tr></thead><tbody>
               {team.slice(0, 7).map((x) => (
                 <tr key={x.id}>
-                  <td><p className="truncate text-[13px] font-medium">{refLabel('employees', x.id)}</p><p className="text-[11.5px] text-faint">{plural(x.plan, 'item')}</p></td>
+                  <td><p className="truncate text-[13px] font-medium">{refLabel('employees', x.id)}</p><p className="text-[11.5px] text-faint">{plural(x.plan, 'item')}{moves.get(x.id) ? ` · dates moved ${moves.get(x.id)}×` : ''}</p></td>
                   <td className="num mono" style={{ color: x.okP >= 80 ? C.good : x.okP >= 65 ? C.warn : C.bad }}>{pctTxt(x.okP)}</td>
                   <td className="num mono text-mute">{pctTxt(x.lateP)}</td>
                   <td className="num mono" style={{ color: x.missP > 15 ? C.bad : undefined }}>{pctTxt(x.missP)}</td>
@@ -136,7 +141,7 @@ export function DelegationHome() {
           <Panel title="Who decides what" kicker="Approval routing">
             <ul className="space-y-2.5 text-[13px]">
               {ROUTING.map((x, i) => (
-                <li key={x.level} className="flex items-center justify-between gap-3"><span className="text-mute">{i === 0 ? `Up to ${rupees(x.upTo)}` : x.upTo === Infinity ? `Above ${rupees(ROUTING[i - 1].upTo)}` : `Up to ${rupees(x.upTo)}`}</span><span className="font-medium">{x.level}</span></li>
+                <li key={x.level} className="flex items-center justify-between gap-3"><span className="text-mute">{x.upTo === Infinity ? `Above ${rupees(ROUTING[i - 1].upTo)}` : `Up to ${rupees(x.upTo)}`}</span><span className="text-right font-medium">{ROUTING.slice(0, i + 1).map((y) => y.level.slice(3)).join(' → ')}</span></li>
               ))}
               <li className="flex items-center justify-between gap-3 border-t border-line pt-2.5"><span className="text-mute">Undecided after 48 hrs</span><span className="font-medium">Moves up one level</span></li>
             </ul>
@@ -148,20 +153,20 @@ export function DelegationHome() {
             {pending.length === 0 ? <Nothing>All clear — every request has been decided.</Nothing> : (
               <ul className="px-5">
                 {pending.slice(0, 6).map((r, i, a) => {
-                  const age = ageOf(r), lv = Math.max(0, steps.indexOf(r.level)), late = age * 24 >= SLA_HOURS
+                  const age = ageOf(r), chain = chainOf(r), lv = Math.max(0, chain.indexOf(r.level)), late = stepHours(r) >= SLA_HOURS
                   return (
                     <Row key={r.id} last={i === a.length - 1}>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14px] font-medium">{r.title}</p>
                         <p className="mt-0.5 text-[12.5px] text-mute">{refLabel('employees', r.requestedBy)} · {r.type}{r.amount ? <> · <span className="mono">{money(r.amount)}</span></> : null}</p>
-                        <div className="mt-2"><Stepper steps={steps} current={lv} /></div>
+                        <div className="mt-2"><Stepper steps={chain} current={lv} /></div>
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className="mono text-[12.5px]" style={{ color: late ? C.bad : age > 0 ? C.warn : undefined }}>{age === 0 ? 'today' : `${age}d waiting`}{late ? ' · over 48 hrs' : ''}</p>
+                        <p className="mono text-[12.5px]" style={{ color: late ? C.bad : age > 0 ? C.warn : undefined }}>{age === 0 ? 'today' : `${age}d waiting`}{late ? ` · over 48 hrs with ${r.level.slice(3)}` : ''}</p>
                         {can('approvals', 'edit') && <div className="mt-2 flex flex-wrap justify-end gap-1.5">
-                          <Mini onClick={() => decide(r, 'Approved')}>Approve</Mini>
-                          <Mini tone="no" onClick={() => decide(r, 'Rejected')}>Reject</Mini>
-                          {late && r.level !== 'L3 Owner' && <Mini tone="no" onClick={() => run('approvals', { ...r, level: nextLevel(r.level) }, `Moved up to ${nextLevel(r.level)}`, 'escalated')}>Escalate</Mini>}
+                          <Mini onClick={() => approve(r)}>{lv < chain.length - 1 ? 'Approve, pass on' : 'Approve'}</Mini>
+                          <Mini tone="no" onClick={() => reject(r)}>Reject</Mini>
+                          {late && r.level !== 'L3 Owner' && <Mini tone="no" onClick={() => run('approvals', { ...r, ...escalateStep(r) }, `Moved up to ${nextLevel(r.level)}`, 'escalated')}>Escalate</Mini>}
                         </div>}
                       </div>
                     </Row>
@@ -169,6 +174,12 @@ export function DelegationHome() {
                 })}
               </ul>
             )}
+            {(routine.length > 0 && can('approvals', 'edit')) || sentBack.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-3">
+                {routine.length > 0 && can('approvals', 'edit') && <Button variant="primary" onClick={approveRoutine}>Approve {plural(routine.length, 'routine request')}</Button>}
+                <span className="text-[12.5px] text-mute">{routine.length > 0 ? 'Leave and expenses under ₹40,000 that only need a manager. ' : ''}{sentBack.length ? `${plural(sentBack.length, 'request')} sent back, waiting on the requester.` : ''}</span>
+              </div>
+            ) : null}
           </Panel>
           <Panel title="Past due" kicker="Delegated tasks" action={more('/m/delegation/e/delegations', 'Task board →')} pad={false}>
             {overdue.length === 0 ? <Nothing>Nothing is overdue.</Nothing> : (

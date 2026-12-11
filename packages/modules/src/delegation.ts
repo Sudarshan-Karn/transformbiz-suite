@@ -13,13 +13,22 @@ const delegations: Entity = {
   titleField: 'title', subtitleField: 'assignedTo', autoCode: { field: 'code', prefix: 'DLG-', pad: 3 }, kanban: 'status', defaultSort: { key: 'dueDate', dir: 'asc' },
   actions: [
     { label: 'Start', icon: 'play', tone: 'blue', when: (r) => r.status === 'Pending', patch: () => ({ status: 'In Progress', progress: 10 }) },
-    { label: 'Mark complete', icon: 'check', tone: 'green', when: (r) => ['In Progress', 'Awaiting Approval', 'Approved'].includes(r.status), patch: () => ({ status: 'Completed', progress: 100, doneOn: todayISO() }) },
+    { label: 'Mark complete', icon: 'check', tone: 'green', verb: 'completed', toast: 'Marked complete with your note',
+      form: { title: (r) => `Complete: ${r.title}`, fields: [f.area('doneNote', 'What was done', { required: true, hint: 'One line the owner can read later, e.g. "Paid 4 vendors, ₹3.2 lakh, UTRs in the bank sheet".' })], submit: 'Mark complete', validate: (i) => (String(i.doneNote ?? '').trim().length < 3 ? 'Add a short note on what was done' : null) },
+      when: (r) => ['Pending', 'In Progress', 'Awaiting Approval', 'Approved'].includes(r.status), patch: (_r, i) => ({ status: 'Completed', progress: 100, doneOn: todayISO(), doneNote: String(i.doneNote ?? '').trim() }) },
+    { label: 'Reassign', icon: 'users', tone: 'slate', verb: 'reassigned', toast: 'Reassigned and logged',
+      form: { title: (r) => `Reassign: ${r.title}`, fields: [f.ref('assignedTo', 'New owner', 'employees', { required: true })], defaults: (r) => ({ assignedTo: r.assignedTo }), submit: 'Reassign', validate: (i, r) => (!i.assignedTo ? 'Pick a person' : i.assignedTo === r.assignedTo ? 'Pick someone else' : null) },
+      when: (r) => !['Completed', 'Rejected'].includes(r.status), patch: (_r, i) => ({ assignedTo: i.assignedTo }) },
+    { label: 'Move due date', icon: 'calendar', tone: 'slate', verb: 'moved the due date of', toast: 'Due date moved; the change counts against on-time',
+      form: { title: (r) => `Move due date: ${r.title}`, fields: [f.date('dueDate', 'New due date', { required: true }), f.text('reason', 'Why', { required: true })], defaults: (r) => ({ dueDate: r.dueDate }), note: 'Every move is counted, so the weekly review shows who keeps pushing dates.', submit: 'Move date', validate: (i, r) => (!i.dueDate ? 'Pick a date' : i.dueDate === r.dueDate ? 'Pick a different date' : !String(i.reason ?? '').trim() ? 'Say why' : null) },
+      when: (r) => !['Completed', 'Approved', 'Rejected'].includes(r.status), patch: (r, i) => ({ originalDue: r.originalDue || r.dueDate, dueDate: i.dueDate, revisions: (+r.revisions || 0) + 1, lastReason: String(i.reason ?? '').trim() }) },
   ],
   fields: [
     f.code('code', 'ID'), f.text('title', 'Task', { required: true }), f.ref('assignedTo', 'Assigned to', 'employees', { required: true }), f.ref('assignedBy', 'Assigned by', 'employees', { hideInTable: true }),
     f.sel('department', 'Department', DEPTS, { filter: true }), f.sel('priority', 'Priority', ['Low', 'Medium', 'High', 'Urgent'], { filter: true, required: true }),
     f.date('dueDate', 'Due date', { required: true }), f.sel('level', 'Approval level', LEVEL, { hideInTable: true }), f.pct('progress', 'Progress'),
     f.sel('status', 'Status', STATUS, { tabs: true, required: true }), f.date('doneOn', 'Completed on', { hideInTable: true }), f.calc('timing', 'Timing', 'select', { options: ['On Time', 'Overdue', 'Done'] }),
+    f.area('doneNote', 'Completion note', { hideInForm: true, hideInTable: false }), f.date('originalDue', 'First due date', { hideInForm: true, hideInTable: true }), f.calc('revisions', 'Due date moved', 'number', { hideInTable: true }), f.text('lastReason', 'Last reason for moving', { hideInForm: true, hideInTable: true }),
   ],
   compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time' }),
   seed: (r, get) => TASKS.map((title, i) => {
@@ -29,7 +38,9 @@ const delegations: Entity = {
     // finished work closes a few days either side of its due date, never in the future
     let doneOn = ''
     if (done) { const d = new Date(dueDate + 'T12:00:00'); d.setDate(d.getDate() + r.int(-3, 4)); doneOn = d.toISOString().slice(0, 10); if (doneOn > todayISO()) doneOn = todayISO() }
-    return { title, assignedTo: to, assignedBy: `employees-${(i % 3) + 1}`, department: dept, priority: r.pick(['Low', 'Medium', 'Medium', 'High', 'Urgent']), dueDate, doneOn, level: r.pick(LEVEL), progress: done ? 100 : status === 'Pending' ? 0 : r.int(15, 85), status }
+    const revisions = r.chance(0.3) ? r.int(1, 3) : 0, od = new Date(dueDate + 'T12:00:00'); od.setDate(od.getDate() - revisions * 4)
+    return { title, assignedTo: to, assignedBy: `employees-${(i % 3) + 1}`, department: dept, priority: r.pick(['Low', 'Medium', 'Medium', 'High', 'Urgent']), dueDate, doneOn, level: r.pick(LEVEL), progress: done ? 100 : status === 'Pending' ? 0 : r.int(15, 85), status,
+      revisions, originalDue: revisions ? od.toISOString().slice(0, 10) : '', lastReason: revisions ? r.pick(['Waiting on vendor quote', 'Owner asked to hold', 'Material not in stock', 'Needed CA input']) : '', doneNote: done ? r.pick(['Done and shared on the group', 'Filed; copy in the shared drive', 'Closed with the customer on call', 'Checked and signed off']) : '' }
   }),
 }
 
@@ -73,28 +84,59 @@ const hoursSince = (d: string) => { const n = daysBetween(d, todayISO()); return
 export const ROUTING = [{ upTo: 40000, level: 'L1 Manager' }, { upTo: 150000, level: 'L2 Director' }, { upTo: Infinity, level: 'L3 Owner' }]
 export const SLA_HOURS = 48
 export const nextLevel = (lv: string) => LEVEL[Math.min(LEVEL.length - 1, LEVEL.indexOf(lv) + 1)]
+const lvIdx = (lv: string) => Math.max(0, LEVEL.indexOf(lv))
+/** The last level a request needs, from its amount. Smaller amounts stop at the manager. */
+export const routeFor = (amount: number) => (ROUTING.find((x) => (amount || 0) <= x.upTo) ?? ROUTING[ROUTING.length - 1]).level
+/** Levels this request passes through, manager first. */
+export const chainOf = (r: Record<string, any>) => LEVEL.slice(0, lvIdx(r.finalLevel || routeFor(+r.amount || 0)) + 1)
+const addTrail = (r: Record<string, any>, line: string) => [String(r.trail ?? '').trim(), `${todayISO()} · ${line}`].filter(Boolean).join('\n')
+/** Approve at the current level: either hand on to the next level or close the request. Used by the list and the home page. */
+export function approveStep(r: Record<string, any>) {
+  const fin = r.finalLevel || routeFor(+r.amount || 0)
+  if (lvIdx(r.level) < lvIdx(fin)) return { level: nextLevel(r.level), stepSince: todayISO(), trail: addTrail(r, `${r.level} approved, sent to ${nextLevel(r.level)}`) }
+  return { status: 'Approved', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn), trail: addTrail(r, `${r.level} approved, request closed`) }
+}
+export const rejectStep = (r: Record<string, any>, why = '') => ({ status: 'Rejected', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn), trail: addTrail(r, `${r.level} rejected${why ? `: ${why}` : ''}`) })
+export const escalateStep = (r: Record<string, any>) => ({ level: nextLevel(r.level), stepSince: todayISO(), trail: addTrail(r, `No decision from ${r.level} in 48 hours, moved to ${nextLevel(r.level)}`) })
+/** Hours the request has sat at its current level. */
+export const stepHours = (r: Record<string, any>) => daysBetween(r.stepSince || r.submittedOn, todayISO()) * 24
 const approvals: Entity = {
-  key: 'approvals', label: 'Approval request', plural: 'Approvals', icon: 'shield', description: 'Multi-level approvals with a complete audit trail. Managers approve — staff can only raise requests.',
+  key: 'approvals', label: 'Approval request', plural: 'Approvals', icon: 'shield', description: 'Step-by-step approvals: the amount decides how many levels sign off, and each step is kept in the trail. Staff raise requests; managers decide.',
   titleField: 'title', subtitleField: 'requestedBy', autoCode: { field: 'code', prefix: 'APR-', pad: 3 }, defaultSort: { key: 'submittedOn', dir: 'desc' },
   actions: [
-    { label: 'Approve', icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved and logged in the audit trail', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Approved', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn) }) },
-    { label: 'Reject', icon: 'flag', tone: 'red', verb: 'rejected', toast: 'Rejected and logged in the audit trail', when: (r) => r.status === 'Pending', patch: (r) => ({ status: 'Rejected', decidedOn: todayISO(), hoursTaken: hoursSince(r.submittedOn) }) },
-    { label: 'Escalate', icon: 'zap', tone: 'slate', verb: 'escalated', toast: 'Moved up one level and logged', when: (r) => r.status === 'Pending' && r.level !== 'L3 Owner' && hoursSince(r.submittedOn) >= SLA_HOURS, patch: (r) => ({ level: nextLevel(r.level) }) },
+    { label: (r) => (lvIdx(r.level) < lvIdx(r.finalLevel) ? `Approve, send to ${nextLevel(r.level).slice(3)}` : 'Approve'), icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved and logged in the trail', when: (r) => r.status === 'Pending', patch: (r) => approveStep(r) },
+    { label: 'Send back', icon: 'history', tone: 'slate', verb: 'sent back', toast: 'Sent back to the requester with your question',
+      form: { title: (r) => `Send back: ${r.title}`, fields: [f.text('ask', 'What do you need?', { required: true, hint: 'e.g. "Attach the second quote" or "Split this into two orders".' })], submit: 'Send back', validate: (i) => (!String(i.ask ?? '').trim() ? 'Say what is missing' : null) },
+      when: (r) => r.status === 'Pending', patch: (r, i) => ({ status: 'Sent back', ask: String(i.ask ?? '').trim(), trail: addTrail(r, `${r.level} sent back: ${String(i.ask ?? '').trim()}`) }) },
+    { label: 'Resubmit', icon: 'send', tone: 'blue', verb: 'resubmitted', toast: 'Back in the queue at the same level', when: (r) => r.status === 'Sent back', patch: (r) => ({ status: 'Pending', stepSince: todayISO(), trail: addTrail(r, 'Resubmitted with the details asked for') }) },
+    { label: 'Reject', icon: 'flag', tone: 'red', verb: 'rejected', toast: 'Rejected and logged in the trail', when: (r) => r.status === 'Pending', patch: (r) => rejectStep(r) },
+    { label: 'Escalate', icon: 'zap', tone: 'slate', verb: 'escalated', toast: 'Moved up one level and logged', when: (r) => r.status === 'Pending' && r.level !== 'L3 Owner' && stepHours(r) >= SLA_HOURS, patch: (r) => escalateStep(r) },
   ],
   perms: { staff: ['view', 'create'] },
   fields: [
     f.code('code', 'ID'), f.text('title', 'Request', { required: true }), f.sel('type', 'Type', ['Expense', 'Leave', 'Purchase Order', 'Discount', 'Hiring', 'Payment'], { filter: true, required: true }),
-    f.ref('requestedBy', 'Requested by', 'employees', { required: true }), f.money('amount', 'Amount'), f.sel('level', 'Approval level', LEVEL, { required: true }),
-    f.date('submittedOn', 'Submitted on', { required: true }), f.date('decidedOn', 'Decided on', { hideInTable: true }), f.hidden('hoursTaken', 'Hours to decide'),
-    f.sel('status', 'Decision', ['Pending', 'Approved', 'Rejected'], { tabs: true, required: true }),
+    f.ref('requestedBy', 'Requested by', 'employees', { required: true }), f.money('amount', 'Amount', { hint: 'Up to ₹40,000 the manager decides; up to ₹1.5 lakh it goes on to the director; above that, to the owner.' }),
+    f.sel('level', 'With', LEVEL, { hideInForm: true }), f.calc('finalLevel', 'Final sign-off', 'select', { options: LEVEL, hideInTable: true }),
+    f.date('submittedOn', 'Submitted on', { required: true }), f.date('stepSince', 'At this level since', { hideInForm: true, hideInTable: true }), f.date('decidedOn', 'Decided on', { hideInTable: true }), f.hidden('hoursTaken', 'Hours to decide'),
+    f.text('ask', 'Question from approver', { hideInForm: true, hideInTable: true }), f.area('trail', 'Approval trail', { hideInForm: true }),
+    f.sel('status', 'Decision', ['Pending', 'Sent back', 'Approved', 'Rejected'], { tabs: true, hideInForm: true }),
   ],
+  compute: (r) => ({ finalLevel: routeFor(+r.amount || 0), level: r.level || 'L1 Manager', status: r.status || 'Pending', stepSince: r.stepSince || r.submittedOn }),
   seed: (r) => {
     const names: [string, string, number][] = [['Travel advance – Delhi trade fair', 'Expense', 28000], ['Casual leave – 3 days', 'Leave', 0], ['Purchase of 2 forklift batteries', 'Purchase Order', 184000], ['15% discount for Balaji Exports', 'Discount', 62000], ['Hire 2 machine operators', 'Hiring', 0], ['Courier vendor settlement', 'Payment', 47500], ['CNC tooling order', 'Purchase Order', 312000], ['Diwali bonus payout', 'Payment', 240000], ['Site visit expenses', 'Expense', 9400], ['Annual maintenance contract', 'Payment', 96000], ['Extra shift overtime', 'Expense', 36000], ['Sales commission – Q3', 'Payment', 128000], ['Sick leave – 2 days', 'Leave', 0], ['New ERP subscription', 'Purchase Order', 84000], ['Price override – Apex Metals', 'Discount', 24000], ['Warehouse racking', 'Purchase Order', 156000], ['Intern stipend', 'Payment', 18000], ['Customer gift hampers', 'Expense', 22000], ['Hire accountant', 'Hiring', 0], ['Packaging machine repair', 'Expense', 41000], ['Legal consultation fee', 'Payment', 35000], ['Earned leave – 5 days', 'Leave', 0]]
     return names.map(([title, type, amount], i) => {
-      const status = i < 7 ? 'Pending' : r.pick(['Approved', 'Approved', 'Approved', 'Rejected'])
-      const sub = status === 'Pending' ? r.day(-r.int(0, 4)) : r.day(-r.int(4, 170)), hrs = status === 'Pending' ? undefined : r.int(2, 44)
+      const status = i < 7 ? (i === 6 ? 'Sent back' : 'Pending') : r.pick(['Approved', 'Approved', 'Approved', 'Rejected'])
+      const open = status === 'Pending' || status === 'Sent back'
+      const sub = open ? r.day(-r.int(0, 4)) : r.day(-r.int(4, 170)), hrs = open ? undefined : r.int(2, 44)
       const dec = new Date(sub + 'T12:00:00'); dec.setDate(dec.getDate() + Math.floor((hrs ?? 0) / 24))
-      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: amount > 150000 ? 'L3 Owner' : amount > 40000 ? 'L2 Director' : 'L1 Manager', submittedOn: sub, decidedOn: status === 'Pending' ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status }
+      const fin = routeFor(amount), chain = LEVEL.slice(0, lvIdx(fin) + 1)
+      // open requests may already be part-way up the chain; each earlier level signed off a day apart
+      const at = open ? r.int(0, Math.min(chain.length - 1, Math.max(0, -daysBetween(todayISO(), sub)))) : chain.length - 1
+      const day = (n: number) => { const d = new Date(sub + 'T12:00:00'); d.setDate(d.getDate() + n); const x = d.toISOString().slice(0, 10); return x > todayISO() ? todayISO() : x }
+      const lines = chain.slice(0, at).map((lv, k) => `${day(k)} · ${lv} approved, sent to ${chain[k + 1]}`)
+      if (!open) lines.push(`${dec.toISOString().slice(0, 10)} · ${chain[at]} ${status === 'Approved' ? 'approved, request closed' : 'rejected'}`)
+      if (status === 'Sent back') lines.push(`${day(at)} · ${chain[at]} sent back: Attach the second quote`)
+      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: chain[at], finalLevel: fin, submittedOn: sub, stepSince: day(at), decidedOn: open ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status, ask: status === 'Sent back' ? 'Attach the second quote' : '', trail: [`${sub} · Raised, needs ${chain.join(' → ')}`, ...lines].join('\n') }
     })
   },
 }
@@ -103,7 +145,7 @@ export const delegation: ModuleDef = {
   id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', accent: "#3B3FA0", homeLabel: "Decision desk", quote: "Approvals sit on someone's desk for days and nobody knows whose turn it is.", proof: [{ big: "24 hrs", label: "approvals, down from 3–5 days" }, { big: "15–20 hrs", label: "saved every month" }],
   tagline: 'Stop approval bottlenecks. Delegate tasks, route multi-level approvals and keep a complete audit trail.',
   problem: 'Approval bottlenecks blocking business operations', results: 'Reduce approval time from 3–5 days → 24 hours | Save 15–20 hrs/month',
-  features: ['Amount-based approval routing with a 48-hour escalation', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
+  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Undecided for 48 hours? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
   entities: [delegations, checklists, approvals, employees],
   alerts: delegationAlerts,
   dashboard: [
@@ -123,14 +165,16 @@ export function delegationAlerts(): Alert[] {
   const today = todayISO(), name = (id: string) => String(getRows('employees').find((e) => e.id === id)?.name ?? 'Someone')
   const out: Alert[] = []
   getRows('approvals').filter((r) => r.status === 'Pending').forEach((r) => {
-    const hrs = daysBetween(r.submittedOn, today) * 24
-    if (hrs >= SLA_HOURS) out.push({ id: `apr-sla-${r.id}`, level: 'critical', title: `Decision overdue: ${r.title}`, detail: `${name(r.requestedBy)} has waited ${Math.round(hrs / 24)} days`, due: r.submittedOn, to: '/m/delegation/e/approvals', module: 'Delegation' })
+    const hrs = stepHours(r)
+    if (hrs >= SLA_HOURS) out.push({ id: `apr-sla-${r.id}-${r.level}`, level: 'critical', title: `Decision overdue: ${r.title}`, detail: `with ${r.level} for ${Math.round(hrs / 24)} days`, due: r.submittedOn, to: '/m/delegation/e/approvals', module: 'Delegation' })
     else if (+r.amount >= 100000) out.push({ id: `apr-big-${r.id}`, level: 'warn', title: `Large request waiting: ${r.title}`, detail: `₹${Number(r.amount).toLocaleString('en-IN')}`, due: r.submittedOn, to: '/m/delegation/e/approvals', module: 'Delegation' })
   })
   getRows('delegations').filter((t) => !['Completed', 'Approved', 'Rejected'].includes(t.status) && t.dueDate && t.dueDate < today).forEach((t) => {
     const late = daysBetween(t.dueDate, today)
     out.push({ id: `task-late-${t.id}`, level: late > 7 ? 'critical' : 'warn', title: `${t.title} is ${late} days late`, detail: name(t.assignedTo), due: t.dueDate, to: '/m/delegation/e/delegations', module: 'Delegation' })
   })
+  const back = getRows('approvals').filter((r) => r.status === 'Sent back')
+  if (back.length) out.push({ id: `apr-back-${back.length}-${today}`, level: 'info', title: `${back.length} ${back.length === 1 ? 'request is' : 'requests are'} waiting for the requester's answer`, to: '/m/delegation/e/approvals', module: 'Delegation' })
   const due = getRows('checklists').filter((c) => checklistState(c) === 'Due')
   if (due.length) out.push({ id: `chk-due-${today}`, level: 'info', title: `${due.length} checklist ${due.length === 1 ? 'item is' : 'items are'} due today`, to: '/m/delegation/e/checklists', module: 'Delegation' })
   return out
