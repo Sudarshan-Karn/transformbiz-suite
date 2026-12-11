@@ -37,3 +37,8 @@ npm run typecheck
 
 ## Deploy (Vercel)
 Each folder in `apps/` is its own Vercel project: set **Root Directory** to `apps/<name>`; the app's `vercel.json` handles the build and SPA rewrites.
+
+## Branches and deploys
+
+- Work on `dev`. Pushes to `dev` (or any branch other than `main`) do not deploy, because every `vercel.json` sets `git.deploymentEnabled` to `main` only.
+- Merge `dev` into `main` only when the sites should be redeployed, in one push. Each push to `main` rebuilds all 10 Vercel projects, and the Vercel plan allows about 100 builds a day.
