@@ -7,26 +7,60 @@ export type StepType = 'condition' | 'action' | 'delay' | 'approval'
 /** One box in a workflow. A condition can carry an "if no" path that runs when the answer is no. */
 export type Step = { id: string; type: StepType; label: string; detail: string; otherwise?: Step[] }
 
-/** What starts a workflow: something happening in an app, a clock, or another system calling in. */
+/** The apps a workflow can talk to: what each can start, what each can do, and how it connects. Statuses live in the integrations register. */
+export type AppDef = { name: string; cat: string; mark: string; color: string; how: string; triggers: string[]; actions: { label: string; detail: string }[] }
+export const APPS: AppDef[] = [
+  { name: 'WhatsApp Business', cat: 'Messaging', mark: 'WA', color: '#1f9d55', how: 'Your WhatsApp Business API number through Meta. Messages use templates Meta has approved.', triggers: ['WhatsApp Reply Received'],
+    actions: [{ label: 'Send WhatsApp message', detail: 'Hello {party}, {name} for {amount} is due. You can pay by UPI or reply here.' }, { label: 'Send WhatsApp document', detail: 'Invoice PDF for {name} to {party}' }, { label: 'Send me a summary', detail: 'WhatsApp to the owner' }] },
+  { name: 'Tally Prime', cat: 'Accounting', mark: 'TP', color: '#1d4ed8', how: 'A small connector on the office PC talks to Tally over its local port (9000). Tally must be open.', triggers: ['Tally Voucher Saved'],
+    actions: [{ label: 'Push to Tally', detail: 'Receipt voucher' }, { label: 'Create sales voucher in Tally', detail: 'Sales voucher for {name}' }, { label: 'Create party ledger in Tally', detail: 'Ledger for {party} under Sundry Debtors' }] },
+  { name: 'Zoho Books', cat: 'Accounting', mark: 'ZB', color: '#c2410c', how: 'Sign in with your Zoho account (.in data centre). We only read and write what your workflows use.', triggers: ['Zoho Books Invoice Created', 'Zoho Books Payment Recorded'],
+    actions: [{ label: 'Create invoice in Zoho Books', detail: 'Invoice for {party}, {amount}' }, { label: 'Record payment in Zoho Books', detail: '{amount} against {name}' }, { label: 'Create contact in Zoho Books', detail: 'Customer {party}' }] },
+  { name: 'Google Sheets', cat: 'Spreadsheet', mark: 'GS', color: '#15803d', how: 'Sign in with Google and pick the sheets workflows may use.', triggers: ['Google Sheet Row Added'],
+    actions: [{ label: 'Add row to Google Sheet', detail: 'Sheet: Daily log' }, { label: 'Update row in Google Sheet', detail: 'Sheet: Orders, find {name}' }, { label: 'Look up row in Google Sheet', detail: 'Sheet: Price list, find {name}' }] },
+  { name: 'Gmail', cat: 'Email', mark: 'GM', color: '#b91c1c', how: 'Sign in with Google. Emails go from your own address, so replies come back to you.', triggers: ['Email Received (Gmail)'],
+    actions: [{ label: 'Send email', detail: 'To: accounts team' }, { label: 'Send email with attachment', detail: 'Invoice PDF for {name} to {party}' }] },
+  { name: 'Shopify', cat: 'E-commerce', mark: 'SH', color: '#4d7c0f', how: 'Install the TransformBiz app from your Shopify admin.', triggers: ['Shopify Order Placed', 'Shopify Order Cancelled'],
+    actions: [{ label: 'Mark Shopify order fulfilled', detail: 'With the tracking number' }, { label: 'Add tag to Shopify order', detail: 'Tag: COD confirmed' }] },
+  { name: 'Razorpay', cat: 'Payments', mark: 'RP', color: '#1e40af', how: 'Paste your Razorpay API key; payments come in by webhook.', triggers: ['Payment Received (Razorpay)'], actions: [{ label: 'Create Razorpay payment link', detail: '{amount} for {name}' }] },
+  { name: 'IndiaMART', cat: 'Leads', mark: 'IM', color: '#7c2d12', how: 'Paste your IndiaMART CRM key from the seller panel. New enquiries arrive within minutes.', triggers: ['IndiaMART Lead Received'], actions: [] },
+  { name: 'JustDial', cat: 'Leads', mark: 'JD', color: '#ea580c', how: 'Forward JustDial lead emails to your TransformBiz address.', triggers: ['JustDial Lead Received'], actions: [] },
+  { name: 'Shiprocket', cat: 'Shipping', mark: 'SR', color: '#6d28d9', how: 'Paste your Shiprocket API user. Courier status comes back automatically.', triggers: ['Shipment Delivered (Shiprocket)'], actions: [{ label: 'Create Shiprocket shipment', detail: 'Ship {name} to {party}' }] },
+  { name: 'Cashfree', cat: 'Payments', mark: 'CF', color: '#0f766e', how: 'Paste your Cashfree app ID and secret.', triggers: ['Payment Received (Cashfree)'], actions: [{ label: 'Create Cashfree payment link', detail: '{amount} for {name}' }] },
+  { name: 'Exotel', cat: 'Calls', mark: 'EX', color: '#0369a1', how: 'Paste your Exotel SID and token; calls go out from your ExoPhone.', triggers: ['Missed Call (Exotel)'], actions: [{ label: 'Call customer (Exotel)', detail: 'Connect {party} to the sales desk' }] },
+  { name: 'Google Calendar', cat: 'Calendar', mark: 'GC', color: '#2563eb', how: 'Sign in with Google.', triggers: [], actions: [{ label: 'Add calendar event', detail: 'Follow-up call with {party} tomorrow 11 AM' }] },
+  { name: 'Google Drive', cat: 'Storage', mark: 'GD', color: '#ca8a04', how: 'Sign in with Google.', triggers: [], actions: [{ label: 'Save file to Google Drive', detail: 'Folder: Invoices / {name}.pdf' }] },
+  { name: 'Microsoft Outlook', cat: 'Email', mark: 'OL', color: '#0e7490', how: 'Sign in with Microsoft 365.', triggers: [], actions: [{ label: 'Send Outlook email', detail: 'To: {party}' }] },
+  { name: 'Slack', cat: 'Messaging', mark: 'SL', color: '#7e22ce', how: 'Add the TransformBiz app to your Slack workspace.', triggers: [], actions: [{ label: 'Post to Slack', detail: 'Channel: #sales' }] },
+  { name: 'Busy Accounting', cat: 'Accounting', mark: 'BU', color: '#9f1239', how: 'Runs through the connector on the PC where Busy is installed.', triggers: [], actions: [{ label: 'Create voucher in Busy', detail: 'Sales voucher for {name}' }] },
+  { name: 'Webhooks (any system)', cat: 'Developer', mark: '{}', color: '#334155', how: 'Any software that can send or receive an HTTP request: your website, ERP or a custom app.', triggers: ['Webhook Received'], actions: [{ label: 'Call webhook', detail: 'POST https://your-erp.example/hooks/transformbiz' }] },
+]
+/** Built-in steps that need no outside app. */
+const CORE_ACTIONS = [{ label: 'Create task', detail: 'Assign to Sales Manager' }, { label: 'Update record', detail: 'Set status = In Review' }]
+export const appOfAction = (label: string) => APPS.find((a) => a.actions.some((x) => x.label === label))?.name
+export const appOfTrigger = (t: string) => APPS.find((a) => a.triggers.includes(t))?.name
+/** Workflows (rows) that use an app, by trigger or by any step, "if no" paths included. */
+export const usesApp = (w: Record<string, any>, app: string) => appOfTrigger(w.trigger ?? '') === app || flat(parseSteps(w.stepsJson)).some((s) => appOfAction(s.label) === app)
+const flat = (l: Step[]): Step[] => l.flatMap((s) => [s, ...flat(s.otherwise ?? [])])
+
+/** What starts a workflow: something happening in TransformBiz or another app, a clock, or another system calling in. */
 export const TRIGGER_GROUPS: { kind: 'app' | 'schedule' | 'webhook'; name: string; items: string[] }[] = [
-  { kind: 'app', name: 'When something happens', items: ['New Lead Created', 'IndiaMART Lead Received', 'Invoice Overdue', 'Payment Received (Razorpay)', 'Stock Below Reorder', 'Leave Requested', 'PO Created', 'Approval Pending', 'Form Submitted'] },
+  { kind: 'app', name: 'In TransformBiz', items: ['New Lead Created', 'Invoice Overdue', 'Stock Below Reorder', 'Leave Requested', 'PO Created', 'Approval Pending', 'Form Submitted'] },
+  { kind: 'app', name: 'In your apps', items: APPS.flatMap((a) => a.triggers).filter((t) => t !== 'Webhook Received') },
   { kind: 'schedule', name: 'On a schedule', items: ['Every Day at 9 AM', 'Every Monday at 10 AM', 'Month End'] },
   { kind: 'webhook', name: 'From another system', items: ['Webhook Received'] },
 ]
 export const TRIGGERS = TRIGGER_GROUPS.flatMap((g) => g.items)
 export const triggerKind = (t: string) => TRIGGER_GROUPS.find((g) => g.items.includes(t))?.kind ?? 'app'
+/** Action choices for the step picker, grouped by app. */
+export const ACTION_GROUPS: { app: string; items: { label: string; detail: string }[] }[] = [{ app: 'TransformBiz', items: CORE_ACTIONS }, ...APPS.filter((a) => a.actions.length).map((a) => ({ app: a.name, items: a.actions }))]
 
 export const PRESET: Record<StepType, { label: string; detail: string }[]> = {
   condition: [
     { label: 'If amount is above', detail: '₹50,000' }, { label: 'If customer type is', detail: 'Distributor' }, { label: 'If days overdue exceed', detail: '15 days' },
-    { label: 'Only during business hours', detail: '9 AM to 8 PM' }, { label: 'If phone number is on file', detail: 'Customer mobile' },
+    { label: 'Only during business hours', detail: '9 AM to 8 PM' }, { label: 'If phone number is on file', detail: 'Customer mobile' }, { label: 'If payment mode is', detail: 'COD' },
   ],
-  action: [
-    { label: 'Send WhatsApp message', detail: 'Hello {party}, {name} for {amount} is due. You can pay by UPI or reply here.' }, { label: 'Create task', detail: 'Assign to Sales Manager' },
-    { label: 'Send email', detail: 'To: accounts team' }, { label: 'Update record', detail: 'Set status = In Review' }, { label: 'Push to Tally', detail: 'Voucher sync' },
-    { label: 'Add row to Google Sheet', detail: 'Sheet: Daily log' }, { label: 'Call webhook', detail: 'POST https://your-erp.example/hooks/transformbiz' },
-    { label: 'Send me a summary', detail: 'WhatsApp to the owner' },
-  ],
+  action: [APPS[0].actions[0], ...CORE_ACTIONS, ...APPS.slice(1).flatMap((a) => a.actions), APPS[0].actions[1], APPS[0].actions[2]].filter((x, i, arr) => arr.findIndex((y) => y.label === x.label) === i),
   delay: [{ label: 'Wait', detail: '24 hours' }, { label: 'Wait', detail: '3 days' }, { label: 'Wait until', detail: '9 AM next working day' }],
   approval: [{ label: 'Request approval', detail: 'L2 Director' }, { label: 'Request approval', detail: 'L1 Manager' }],
 }
@@ -77,13 +111,35 @@ export const RECIPES: Recipe[] = [
     steps: [S('s1', 'delay', 'Wait', '24 hours'), S('s2', 'action', 'Send WhatsApp message', 'Reminder: {name} ({amount}) is waiting for your approval.'), S('s3', 'approval', 'Request approval', 'L2 Director')] },
   { name: 'Customer onboarding form → CRM', trigger: 'Form Submitted', area: 'Sales', saves: 8, apps: ['Gmail'], why: 'A new customer form becomes a CRM record and a welcome pack, with no retyping.',
     steps: [S('s1', 'action', 'Update record', 'Create customer in CRM'), S('s2', 'action', 'Send email', 'Welcome pack to {party}')] },
+  { name: 'Confirm COD orders on WhatsApp before dispatch', trigger: 'Shopify Order Placed', area: 'E-commerce', saves: 11, apps: ['Shopify', 'WhatsApp Business', 'Shiprocket'], why: 'Cash-on-delivery buyers confirm on WhatsApp before you ship, which cuts returned parcels. Prepaid orders ship straight away.',
+    steps: [S('s1', 'condition', 'If payment mode is', 'COD', [S('s1n', 'action', 'Create Shiprocket shipment', 'Ship {name} to {party}')]), S('s2', 'action', 'Send WhatsApp message', 'Hi {party}, please reply 1 to confirm your cash-on-delivery order {name} for {amount}.'), S('s3', 'delay', 'Wait', '24 hours'), S('s4', 'action', 'Add tag to Shopify order', 'Tag: COD confirmed'), S('s5', 'action', 'Create Shiprocket shipment', 'Ship {name} to {party}')] },
+  { name: 'Send Zoho Books invoices on WhatsApp', trigger: 'Zoho Books Invoice Created', area: 'Collections', saves: 9, apps: ['Zoho Books', 'WhatsApp Business', 'Gmail', 'Google Drive'], why: 'The invoice PDF reaches the customer on WhatsApp the minute it is made, and a copy is filed in Drive. No phone? It goes by email.',
+    steps: [S('s1', 'condition', 'If phone number is on file', 'Customer mobile', [S('s1n', 'action', 'Send email with attachment', 'Invoice PDF for {name} to {party}')]), S('s2', 'action', 'Send WhatsApp document', 'Invoice PDF for {name} to {party}'), S('s3', 'action', 'Save file to Google Drive', 'Folder: Invoices / {name}.pdf')] },
+  { name: 'Zoho Books payments into Tally', trigger: 'Zoho Books Payment Recorded', area: 'Accounts', saves: 8, apps: ['Zoho Books', 'Tally Prime', 'WhatsApp Business'], why: 'Billing in Zoho Books but books in Tally? Each payment becomes a Tally receipt and the customer gets a thank-you.',
+    steps: [S('s1', 'action', 'Push to Tally', 'Receipt voucher'), S('s2', 'action', 'Send WhatsApp message', 'Thank you {party}, we have received {amount} against {name}.')] },
+  { name: 'Tally sales bills to customers on WhatsApp', trigger: 'Tally Voucher Saved', area: 'Collections', saves: 7, apps: ['Tally Prime', 'WhatsApp Business'], why: 'Save a sales voucher in Tally and the bill goes to the customer on WhatsApp, with a reminder task if it is large.',
+    steps: [S('s1', 'action', 'Send WhatsApp document', 'Bill {name} for {amount} to {party}'), S('s2', 'condition', 'If amount is above', '₹50,000'), S('s3', 'action', 'Create task', 'Accounts: confirm {party} received {name}')] },
+  { name: 'Field visit sheet → CRM and Zoho Books', trigger: 'Google Sheet Row Added', area: 'Sales', saves: 6, apps: ['Google Sheets', 'Zoho Books'], why: 'Your team keeps logging visits in the Google Sheet they know; each row becomes a CRM lead, a Zoho Books contact and a follow-up.',
+    steps: [S('s1', 'action', 'Update record', 'Create lead in CRM'), S('s2', 'action', 'Create contact in Zoho Books', 'Customer {party}'), S('s3', 'action', 'Create task', 'Follow up with {party} in 3 days')] },
+  { name: 'Purchase orders by email → sales team', trigger: 'Email Received (Gmail)', area: 'Sales', saves: 9, apps: ['Gmail', 'Google Drive'], why: 'A customer PO in your inbox is filed in Drive, acknowledged and handed to sales as a task, so none sits unread.',
+    steps: [S('s1', 'action', 'Save file to Google Drive', 'Folder: Customer POs / {name}.pdf'), S('s2', 'action', 'Send email', 'Thank {party} and confirm we received {name}'), S('s3', 'action', 'Create task', 'Sales: enter order {name} from {party}')] },
+  { name: 'Route WhatsApp replies to the right person', trigger: 'WhatsApp Reply Received', area: 'Collections', saves: 6, apps: ['WhatsApp Business'], why: 'When a customer answers a reminder, accounts gets a task with the reply and you get a heads-up for big amounts.',
+    steps: [S('s1', 'action', 'Create task', 'Accounts: {party} replied about {name}'), S('s2', 'condition', 'If amount is above', '₹25,000'), S('s3', 'action', 'Send me a summary', '{party} replied about {name} ({amount}).')] },
+  { name: 'Call back every missed call', trigger: 'Missed Call (Exotel)', area: 'Sales', saves: 8, apps: ['Exotel', 'WhatsApp Business'], why: 'In working hours the caller is rung back through your sales desk; after hours they get a WhatsApp saying when you’ll call.',
+    steps: [S('s1', 'condition', 'Only during business hours', '9 AM to 8 PM', [S('s1n', 'action', 'Send WhatsApp message', 'Sorry we missed your call, {party}. We will call you back after 9 AM.')]), S('s2', 'action', 'Call customer (Exotel)', 'Connect {party} to the sales desk'), S('s3', 'action', 'Update record', 'Create lead in CRM')] },
+  { name: 'Ask for a review after delivery', trigger: 'Shipment Delivered (Shiprocket)', area: 'E-commerce', saves: 4, apps: ['Shiprocket', 'WhatsApp Business'], why: 'Two days after the courier delivers, the buyer gets a short WhatsApp asking how it went.',
+    steps: [S('s1', 'delay', 'Wait', '2 days'), S('s2', 'action', 'Send WhatsApp message', 'Hi {party}, your order {name} was delivered. How was it? Reply with a rating from 1 to 5.')] },
+  { name: 'JustDial enquiries into the CRM', trigger: 'JustDial Lead Received', area: 'Sales', saves: 7, apps: ['JustDial', 'WhatsApp Business'], why: 'JustDial leads land in the CRM with an owner and a WhatsApp hello, instead of sitting in an email.',
+    steps: [S('s1', 'action', 'Update record', 'Create lead in CRM'), S('s2', 'action', 'Send WhatsApp message', 'Namaste {party}, thanks for finding us on JustDial. We will call you shortly.'), S('s3', 'action', 'Create task', 'Call {party} within 2 hours')] },
+  { name: 'Cancelled Shopify orders off the dispatch sheet', trigger: 'Shopify Order Cancelled', area: 'E-commerce', saves: 3, apps: ['Shopify', 'Google Sheets'], why: 'A cancelled order is struck off the dispatch sheet and the packer is told, so it never ships by mistake.',
+    steps: [S('s1', 'action', 'Update row in Google Sheet', 'Sheet: Orders, find {name}'), S('s2', 'action', 'Create task', 'Dispatch: do not pack {name}')] },
 ]
 /** The live workflows in the demo, in a fixed order so seeded run history points at the right ones. */
-const SEEDED: Recipe[] = [...RECIPES.slice(0, 6), RECIPES[12], RECIPES[13]]
+const SEEDED: Recipe[] = [...RECIPES.slice(0, 6), RECIPES[12], RECIPES[13], RECIPES[14], RECIPES[15]]
 export const AREAS = [...new Set(RECIPES.map((r) => r.area))]
 
 /** Sample records for a test run. Some pass every step, some stop at a condition, one fails, so the test shows what would really happen. */
-export type Sample = { label: string; name: string; party: string; amount: number; daysOverdue?: number; customerType?: string; phone?: string; email?: string; hour?: number }
+export type Sample = { label: string; name: string; party: string; amount: number; daysOverdue?: number; customerType?: string; phone?: string; email?: string; hour?: number; paymentMode?: string }
 const SAMPLES: Record<string, Sample[]> = {
   'Invoice Overdue': [
     { label: 'INV-0042 · Balaji Traders · 12 days late', name: 'INV-0042', party: 'Balaji Traders', amount: 48500, daysOverdue: 12, customerType: 'Distributor', phone: '+91 98201 44120', email: 'accounts@balajitraders.example' },
@@ -108,6 +164,21 @@ const SAMPLES: Record<string, Sample[]> = {
     { label: 'Balaji Traders paid ₹48,500 on Razorpay', name: 'INV-0042', party: 'Balaji Traders', amount: 48500, phone: '+91 98201 44120', email: 'accounts@balajitraders.example' },
     { label: 'Mahalaxmi Exports paid ₹2,10,000', name: 'INV-0055', party: 'Mahalaxmi Exports', amount: 210000, phone: '+91 99870 41233', email: 'ap@mahalaxmi.example' },
   ],
+  'Shopify Order Placed': [
+    { label: '#1187 · Prepaid ₹2,340 · Pune', name: '#1187', party: 'Ritika Sharma', amount: 2340, paymentMode: 'Prepaid', phone: '+91 98220 11870', email: 'ritika@example.com' },
+    { label: '#1188 · COD ₹1,890 · Lucknow', name: '#1188', party: 'Aman Verma', amount: 1890, paymentMode: 'COD', phone: '+91 94150 31188', email: 'aman.v@example.com' },
+  ],
+  'Shopify Order Cancelled': [{ label: '#1179 cancelled · ₹3,120', name: '#1179', party: 'Kavya Iyer', amount: 3120, phone: '+91 99620 11790', email: 'kavya@example.com' }],
+  'Zoho Books Invoice Created': [{ label: 'INV-00918 · Star Metals · ₹86,400', name: 'INV-00918', party: 'Star Metals', amount: 86400, phone: '+91 97690 33110', email: 'accounts@starmetals.example' }],
+  'Zoho Books Payment Recorded': [{ label: 'Prime Packaging paid ₹1,48,000 in Zoho Books', name: 'INV-00902', party: 'Prime Packaging', amount: 148000, phone: '+91 98111 20456', email: 'sales@primepack.example' }],
+  'Google Sheet Row Added': [{ label: 'Row 42 in “Field visits” · Shree Agro', name: 'Visit row 42', party: 'Shree Agro', amount: 0, phone: '+91 98500 42420', email: 'shree@shreeagro.example' }],
+  'Email Received (Gmail)': [{ label: 'PO email from Om Textiles with a PDF', name: 'PO OT/221', party: 'Om Textiles', amount: 126000, phone: '+91 99300 21877', email: 'om@omtextiles.example' }],
+  'WhatsApp Reply Received': [{ label: 'Balaji Traders replied “1”', name: 'Reply: 1', party: 'Balaji Traders', amount: 48500, phone: '+91 98201 44120', email: 'accounts@balajitraders.example' }],
+  'Tally Voucher Saved': [{ label: 'Sales voucher 3341 · Jai Foods · ₹54,000', name: 'Voucher 3341', party: 'Jai Foods', amount: 54000, phone: '+91 98670 55102', email: 'jai@jaifoods.example' }],
+  'JustDial Lead Received': [{ label: 'Navjeevan Clinic · AMC enquiry', name: 'JD-5521', party: 'Navjeevan Clinic', amount: 45000, phone: '+91 98111 55210', email: 'admin@navjeevan.example' }],
+  'Shipment Delivered (Shiprocket)': [{ label: '#1187 delivered · Pune', name: '#1187', party: 'Ritika Sharma', amount: 2340, phone: '+91 98220 11870', email: 'ritika@example.com' }],
+  'Payment Received (Cashfree)': [{ label: 'Sai Polymers paid ₹73,250 on Cashfree', name: 'INV-0038', party: 'Sai Polymers', amount: 73250, phone: '+91 98330 73250', email: 'billing@saipolymers.example' }],
+  'Missed Call (Exotel)': [{ label: 'Missed call from +91 90040 88123', name: 'Missed call', party: 'Ganga Agro', amount: 0, phone: '+91 90040 88123', email: 'info@gangaagro.example' }],
   'Every Day at 9 AM': [{ label: 'Today’s run · 6 invoices due', name: '6 invoices', party: 'Sudarshan Karn', amount: 340000, phone: '+91 98765 00001', email: 'owner@demo.transformbiz.in' }],
   'Every Monday at 10 AM': [{ label: 'This Monday · 14 open deals', name: '14 open deals', party: 'Sales team', amount: 1860000, email: 'sales@demo.transformbiz.in' }],
   'Month End': [{ label: 'December close · 182 invoices', name: 'December 2026', party: 'Your CA', amount: 4120000, email: 'ca@demo.example' }],
@@ -130,6 +201,7 @@ function condition(st: Step, s: Sample): { pass: boolean; val: string; wait?: bo
   if (/phone number/i.test(st.label)) return { pass: !!s.phone, val: s.phone ? `${s.party} has a phone number` : `${s.party} has no phone number` }
   if (/amount/i.test(st.label)) return { pass: s.amount > n, val: money(s.amount) }
   if (/overdue/i.test(st.label)) return { pass: (s.daysOverdue ?? 0) > n, val: `${s.daysOverdue ?? 0} days overdue` }
+  if (/payment mode/i.test(st.label)) return { pass: (s.paymentMode ?? 'Prepaid').toLowerCase() === st.detail.trim().toLowerCase(), val: s.paymentMode ?? 'Prepaid' }
   if (/type/i.test(st.label)) return { pass: (s.customerType ?? '').toLowerCase() === st.detail.trim().toLowerCase(), val: s.customerType ?? 'no type' }
   return { pass: true, val: 'no rule to check' }
 }
@@ -139,18 +211,26 @@ function act(st: Step, s: Sample): Outcome {
   const msg = /^template:/i.test(st.detail) ? `Hello ${s.party}, ${s.name} for ${money(s.amount)}${s.daysOverdue ? ` is ${s.daysOverdue} days overdue` : ''}. You can pay by UPI or bank transfer, or reply here to talk to us.` : fill(st.detail, s)
   if (st.type === 'delay') return { state: 'ok', text: /until/i.test(st.label) ? `Waits until ${st.detail}. Skipped in a test so you see the rest now.` : `Waits ${st.detail}. Skipped in a test so you see the rest now.` }
   if (st.type === 'approval') return { state: 'ok', text: `${st.detail} is asked to approve ${s.name}${s.amount ? ` (${money(s.amount)})` : ''}. Later steps wait for a yes; a no ends the run.` }
-  if (/whatsapp|summary/i.test(st.label)) {
-    if (!appOn('WhatsApp Business')) return { state: 'fail', text: 'WhatsApp Business is not connected.', fix: 'Connect WhatsApp Business under Integrations, then test again.' }
-    const to = /summary/i.test(st.label) ? 'you' : s.party
-    if (!/summary/i.test(st.label) && !s.phone) return { state: 'fail', text: `Can’t send: ${s.party} has no phone number.`, fix: `Add a mobile number to ${s.party}, or put “If phone number is on file” before this step and give it an “if no” path that emails instead.` }
-    return { state: 'ok', text: `WhatsApp to ${to}${s.phone && to !== 'you' ? ` (${s.phone})` : ''}: “${msg}”` }
+  const app = appOfAction(st.label)
+  if (app && !appOn(app)) return { state: 'fail', text: `${app} is not connected.`, fix: `Connect ${app} on the Apps page, then test again.` }
+  const d = fill(st.detail, s), L = st.label
+  if (/whatsapp|summary/i.test(L)) {
+    if (/summary/i.test(L)) return { state: 'ok', text: `WhatsApp to you: “${msg}”` }
+    if (!s.phone) return { state: 'fail', text: `Can’t send: ${s.party} has no phone number.`, fix: `Add a mobile number to ${s.party}, or put “If phone number is on file” before this step and give it an “if no” path that emails instead.` }
+    return /document/i.test(L) ? { state: 'ok', text: `WhatsApp to ${s.party} (${s.phone}): ${d}, sent as a PDF.` } : { state: 'ok', text: `WhatsApp to ${s.party} (${s.phone}): “${msg}”` }
   }
-  if (/email/i.test(st.label)) return s.email ? { state: 'ok', text: `Email to ${s.email}: ${fill(st.detail, s)}.` } : { state: 'fail', text: `Can’t send: no email address for ${s.party}.`, fix: 'Add an email address to the record.' }
-  if (/tally/i.test(st.label)) return tallyOn() ? { state: 'ok', text: `${st.detail} for ${money(s.amount)} goes to Tally Prime.` } : { state: 'fail', text: 'Tally Prime is not connected.', fix: 'Connect Tally Prime under Integrations, then test again.' }
-  if (/sheet/i.test(st.label)) return appOn('Google Sheets') ? { state: 'ok', text: `New row in ${st.detail.replace(/^sheet:\s*/i, '')}: ${s.name} · ${s.party} · ${money(s.amount)}.` } : { state: 'fail', text: 'Google Sheets is not connected.', fix: 'Connect Google Sheets under Integrations.' }
-  if (/webhook/i.test(st.label)) return { state: 'ok', text: `${st.detail} with {"record":"${s.name}","party":"${s.party}","amount":${s.amount}}` }
-  if (/task/i.test(st.label)) return { state: 'ok', text: `Task “${fill(st.detail, s)}” for ${s.name}.` }
-  return { state: 'ok', text: `${fill(st.detail, s)} on ${s.name}.` }
+  if (/call customer/i.test(L)) return s.phone ? { state: 'ok', text: `Exotel rings ${s.phone}, then: ${d}.` } : { state: 'fail', text: `Can’t call: ${s.party} has no phone number.`, fix: 'Add a mobile number to the record.' }
+  if (/email/i.test(L)) return s.email ? { state: 'ok', text: `Email to ${s.email}: ${d}${/attachment/i.test(L) ? ', PDF attached' : ''}.` } : { state: 'fail', text: `Can’t send: no email address for ${s.party}.`, fix: 'Add an email address to the record.' }
+  if (app === 'Tally Prime') return { state: 'ok', text: `${d} for ${money(s.amount)} goes to Tally Prime.` }
+  if (app === 'Zoho Books') return { state: 'ok', text: `Zoho Books: ${d}.` }
+  if (app === 'Google Sheets') return { state: 'ok', text: /add row/i.test(L) ? `New row in ${st.detail.replace(/^sheet:\s*/i, '')}: ${s.name} · ${s.party} · ${money(s.amount)}.` : /look up/i.test(L) ? `Looks up ${d}; the row’s values can be used in later steps.` : `Updates ${d}.` }
+  if (app === 'Shopify') return { state: 'ok', text: `Shopify order ${s.name}: ${/tag/i.test(L) ? `tag added (${st.detail.replace(/^tag:\s*/i, '')})` : 'marked fulfilled, customer gets Shopify’s shipping email'}.` }
+  if (/payment link/i.test(L)) return { state: 'ok', text: `${app} payment link for ${money(s.amount)} made for ${s.name}, ready to send in the next step.` }
+  if (app === 'Shiprocket') return { state: 'ok', text: `Shipment for ${s.name} to ${s.party}; Shiprocket picks the courier and the tracking number comes back for later steps.` }
+  if (/webhook/i.test(L)) return { state: 'ok', text: `${st.detail} with {"record":"${s.name}","party":"${s.party}","amount":${s.amount}}` }
+  if (/task/i.test(L)) return { state: 'ok', text: `Task “${d}” for ${s.name}.` }
+  if (app) return { state: 'ok', text: `${app}: ${d}.` }
+  return { state: 'ok', text: `${d} on ${s.name}.` }
 }
 
 /** Work out what each step would do with the sample record, without sending anything. */
@@ -179,7 +259,12 @@ export const verdictOf = (res: Outcome[]) => res.some((o) => o.state === 'fail')
 /** Turn a sentence like "when an invoice is 7 days overdue send a WhatsApp, wait 3 days, then email" into steps. Plain keyword matching: the owner checks the result. */
 export function describeToSteps(text: string): { trigger?: string; steps: Step[]; unread: string[] } {
   const t = text.toLowerCase()
-  const trigger = /indiamart/.test(t) ? 'IndiaMART Lead Received' : /overdue|unpaid|due invoice/.test(t) ? 'Invoice Overdue' : /razorpay|payment (is )?received|pays|paid/.test(t) ? 'Payment Received (Razorpay)'
+  const trigger = /indiamart/.test(t) ? 'IndiaMART Lead Received' : /justdial/.test(t) ? 'JustDial Lead Received' : /missed call/.test(t) ? 'Missed Call (Exotel)'
+    : /shopify/.test(t) ? (/cancel/.test(t) ? 'Shopify Order Cancelled' : 'Shopify Order Placed') : /zoho/.test(t) && /(invoice|bill) (is )?(created|made|raised)|new invoice/.test(t) ? 'Zoho Books Invoice Created'
+    : /zoho/.test(t) && /pay/.test(t) ? 'Zoho Books Payment Recorded' : /saved? in tally|tally (voucher|bill)|voucher (is )?saved/.test(t) ? 'Tally Voucher Saved'
+    : /(row|line) (is )?added|new row|sheet gets/.test(t) ? 'Google Sheet Row Added' : /(email|mail) (comes|arrives|is received)|in (my|the) inbox|gets an email|receive an email/.test(t) ? 'Email Received (Gmail)'
+    : /(replies|reply|answers) on whatsapp|whatsapp (reply|replies)/.test(t) ? 'WhatsApp Reply Received' : /delivered|delivery/.test(t) ? 'Shipment Delivered (Shiprocket)' : /cashfree/.test(t) ? 'Payment Received (Cashfree)'
+    : /overdue|unpaid|due invoice/.test(t) ? 'Invoice Overdue' : /razorpay|payment (is )?received|pays|paid/.test(t) ? 'Payment Received (Razorpay)'
     : /lead|enquir/.test(t) ? 'New Lead Created' : /stock|reorder/.test(t) ? 'Stock Below Reorder' : /leave/.test(t) ? 'Leave Requested' : /\bpo\b|purchase order/.test(t) ? 'PO Created'
     : /every day|daily|each morning/.test(t) ? 'Every Day at 9 AM' : /monday|weekly|every week/.test(t) ? 'Every Monday at 10 AM' : /month end|end of (the )?month/.test(t) ? 'Month End'
     : /form/.test(t) ? 'Form Submitted' : /webhook|website order|api/.test(t) ? 'Webhook Received' : /approval/.test(t) ? 'Approval Pending' : undefined
@@ -195,14 +280,27 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     else if (/(\d+)\s*days?/.test(p) && /overdue|late/.test(p)) push('condition', 'If days overdue exceed', `${num?.[1] ?? 7} days`)
     if (/business hours|office hours|working hours/.test(p)) push('condition', 'Only during business hours', '9 AM to 8 PM')
     if (/wait|after \d|later/.test(p) && num) push('delay', 'Wait', `${num[1]} ${/hour/.test(p) ? 'hours' : 'days'}`)
+    if (/\bcod\b|cash on delivery/.test(p)) push('condition', 'If payment mode is', 'COD')
     if (/approv/.test(p)) push('approval', 'Request approval', /director|owner|l2/.test(p) ? 'L2 Director' : 'L1 Manager')
+    else if (/whatsapp/.test(p) && /pdf|document|invoice copy|the bill|the invoice/.test(p)) push('action', 'Send WhatsApp document', 'Invoice PDF for {name} to {party}')
+    else if (/tally/.test(p) && /push|sync|post|send|into|to tally/.test(p)) push('action', /sales|bill/.test(p) ? 'Create sales voucher in Tally' : 'Push to Tally', /sales|bill/.test(p) ? 'Sales voucher for {name}' : 'Receipt voucher')
+    else if (/zoho/.test(p) && /contact|customer/.test(p)) push('action', 'Create contact in Zoho Books', 'Customer {party}')
+    else if (/zoho/.test(p) && /invoice|bill/.test(p)) push('action', 'Create invoice in Zoho Books', 'Invoice for {party}, {amount}')
+    else if (/zoho/.test(p) && /pay/.test(p)) push('action', 'Record payment in Zoho Books', '{amount} against {name}')
+    else if (/fulfil/.test(p)) push('action', 'Mark Shopify order fulfilled', 'With the tracking number')
+    else if (/\btag\b/.test(p)) push('action', 'Add tag to Shopify order', 'Tag: COD confirmed')
+    else if (/shiprocket|courier|ship it|dispatch|book (a )?shipment/.test(p)) push('action', 'Create Shiprocket shipment', 'Ship {name} to {party}')
+    else if (/payment link|pay link/.test(p)) push('action', /cashfree/.test(p) ? 'Create Cashfree payment link' : 'Create Razorpay payment link', '{amount} for {name}')
+    else if (/drive|save (the )?(file|pdf|attachment)/.test(p)) push('action', 'Save file to Google Drive', 'Folder: Invoices / {name}.pdf')
+    else if (/calendar|meeting|event/.test(p)) push('action', 'Add calendar event', 'Follow-up call with {party} tomorrow 11 AM')
+    else if (/slack/.test(p)) push('action', 'Post to Slack', 'Channel: #sales')
+    else if (/call (them |it )?back|\bring\b/.test(p)) push('action', 'Call customer (Exotel)', 'Connect {party} to the sales desk')
     else if (/summary|report to me|tell me/.test(p)) push('action', 'Send me a summary', 'WhatsApp to the owner')
-    else if (/whatsapp|message|sms/.test(p)) push('action', 'Send WhatsApp message', /Lead/.test(trigger ?? '') ? 'Namaste {party}, thanks for your enquiry. Our team will call you today.' : /Payment/.test(trigger ?? '') ? 'Thank you {party}, we have received {amount} against {name}.' : PRESET.action[0].detail)
+    else if (/whatsapp|message|sms/.test(p)) push('action', 'Send WhatsApp message', /Shopify/.test(trigger ?? '') ? 'Hi {party}, please reply 1 to confirm your order {name} for {amount}.' : /Lead/.test(trigger ?? '') ? 'Namaste {party}, thanks for your enquiry. Our team will call you today.' : /Payment/.test(trigger ?? '') ? 'Thank you {party}, we have received {amount} against {name}.' : PRESET.action[0].detail)
     else if (/e-?mail|mail/.test(p)) push('action', 'Send email', /\bca\b|accountant/.test(p) ? 'To: CA' : /supplier|vendor/.test(p) ? 'To: supplier' : 'To: {party}')
-    else if (/task|assign|call/.test(p)) push('action', 'Create task', /purchase/.test(p) ? 'Assign to Purchase Manager' : 'Assign to Sales Manager')
-    else if (/tally/.test(p)) push('action', 'Push to Tally', 'Voucher sync')
-    else if (/sheet|excel/.test(p)) push('action', 'Add row to Google Sheet', 'Sheet: Daily log')
-    else if (/webhook|post to|api/.test(p)) push('action', 'Call webhook', PRESET.action[6].detail)
+    else if (/task|assign|\bcall\b/.test(p) && !/missed call/.test(p)) push('action', 'Create task', /purchase/.test(p) ? 'Assign to Purchase Manager' : 'Assign to Sales Manager')
+    else if (/sheet|excel/.test(p)) push('action', /update|strike|remove|cancel/.test(p) ? 'Update row in Google Sheet' : 'Add row to Google Sheet', /update|strike|remove|cancel/.test(p) ? 'Sheet: Orders, find {name}' : 'Sheet: Daily log')
+    else if (/webhook|post to|api/.test(p)) push('action', 'Call webhook', 'POST https://your-erp.example/hooks/transformbiz')
     else if (/mark|update|set status|crm|create (a )?(customer|lead)/.test(p)) push('action', 'Update record', /paid/.test(p) ? 'Set status = Paid' : /customer|lead|crm/.test(p) ? 'Create record in CRM' : 'Set status = In Review')
     if (steps.length === before && (!/^(when|if|whenever|once|every|on)\b/.test(p) || p.split(' ').length > 7)) unread.push(p)
   }
@@ -221,7 +319,7 @@ export const causeOf = (detail: unknown) => FAILURES[String(detail ?? '').split(
 export function retryRun(r: Record<string, any>, save: (key: string, row: Record<string, any>) => void): { ok: boolean; why: string } {
   const cause = causeOf(r.detail)
   if (cause?.retry === 'data') return { ok: false, why: 'Still failing: the customer has no phone number. Add one, then retry.' }
-  if (cause?.retry === 'tally' && !tallyOn()) return { ok: false, why: 'Still failing: Tally Prime isn’t connected. Connect it under Integrations first.' }
+  if (cause?.retry === 'tally' && !tallyOn()) return { ok: false, why: 'Still failing: Tally Prime isn’t connected. Connect it on the Apps page first.' }
   save('runs', { workflow: r.workflow, startedAt: new Date().toISOString().slice(0, 10), status: 'Success', durationSec: 4, record: r.record, detail: `Retry of ${r.code}: all steps completed` })
   save('runs', { ...r, status: 'Resolved', detail: `${String(r.detail).split(' · ')[0]} · fixed by retry` })
   return { ok: true, why: 'Retried, and the run went through.' }

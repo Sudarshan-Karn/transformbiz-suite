@@ -2,9 +2,10 @@ import type { Entity, ModuleDef, Alert } from '@tb/core'
 import { getRows, todayISO, daysBetween } from '@tb/core'
 import { f, N, A, id } from './h'
 import { employees } from './common'
-import { TRIGGERS, FAILURES, causeOf, sampleFor, seedWorkflows } from './workflow-data'
+import { TRIGGERS, FAILURES, APPS, RECIPES, causeOf, sampleFor, seedWorkflows, usesApp } from './workflow-data'
 import { Builder, Recipes } from './workflow-builder'
 import { RunLog } from './workflow-runs'
+import { AppsPage } from './workflow-apps'
 
 // Shared pieces live in workflow-data (no screens) and workflow-builder (builder, recipe cards); re-exported here for other modules.
 export { RECIPES, STEP_STYLE, FAILURES, retryRun, simulate, traceRun, type Recipe, type Step } from './workflow-data'
@@ -37,7 +38,7 @@ const runs: Entity = {
     const forced = i === 2 ? 'Missing customer phone number' : i === 5 ? 'WhatsApp API timeout' : i === 9 ? 'Tally connection refused' : ''
     const fail = !!forced || r.chance(0.08)
     const err = forced || r.pick(Object.keys(FAILURES))
-    const wf = i === 2 || i === 5 ? 'workflows-1' : i === 9 ? 'workflows-6' : id('workflows', 7, r)
+    const wf = i === 2 || i === 5 ? 'workflows-1' : i === 9 ? 'workflows-6' : i % 6 === 1 ? r.pick(['workflows-9', 'workflows-10']) : id('workflows', 7, r)
     const trig = get('workflows').find((w) => w.id === wf)?.trigger ?? ''
     const pool = sampleFor(trig).filter((s) => s.phone !== '')
     const rec = i === 2 ? sampleFor(trig).find((s) => s.phone === '') ?? pool[0] : pool[r.int(0, Math.max(0, pool.length - 1))]
@@ -45,12 +46,8 @@ const runs: Entity = {
   }),
 }
 
-const APPS: [string, string, boolean][] = [
-  ['WhatsApp Business', 'Messaging', true], ['Tally Prime', 'Accounting', false], ['Zoho Books', 'Accounting', false], ['Razorpay', 'Payments', true], ['Gmail', 'Email', true],
-  ['Google Sheets', 'Spreadsheet', true], ['Google Drive', 'Storage', true], ['Slack', 'Messaging', false], ['IndiaMART', 'Leads', true], ['JustDial', 'Leads', false],
-  ['Shopify', 'E-commerce', false], ['Shiprocket', 'Shipping', true], ['Cashfree', 'Payments', false], ['Exotel', 'Calls', false], ['Google Calendar', 'Calendar', true],
-  ['Microsoft Outlook', 'Email', false], ['Busy Accounting', 'Accounting', false], ['Webhooks (any system)', 'Developer', true],
-]
+/** Which apps start connected in the demo. Tally is off on purpose, so the owner sees what a broken connection looks like. */
+const ON = new Set(['WhatsApp Business', 'Zoho Books', 'Google Sheets', 'Gmail', 'Shopify', 'Razorpay', 'IndiaMART', 'Shiprocket', 'Exotel', 'Google Calendar', 'Google Drive', 'Webhooks (any system)'])
 const integrations: Entity = {
   key: 'integrations', label: 'Integration', plural: 'Integrations', icon: 'plug', description: 'Connect the tools you already use. Your workflows can read from and write to them. In this demo, Connect only marks an app as connected; no data moves.',
   titleField: 'name', subtitleField: 'category', defaultSort: { key: 'status', dir: 'asc' },
@@ -58,8 +55,11 @@ const integrations: Entity = {
     { label: 'Disconnect', icon: 'plug', tone: 'slate', when: (r) => r.status === 'Connected', patch: () => ({ status: 'Disconnected' }) },
     { label: 'Connect', icon: 'plug', tone: 'green', toast: 'Marked as connected (demo: no data moves yet)', when: (r) => r.status !== 'Connected', patch: () => ({ status: 'Connected', lastSync: todayISO() }) },
   ],
-  fields: [f.text('name', 'App', { required: true }), f.sel('category', 'Category', [...new Set(APPS.map((a) => a[1]))], { filter: true }), f.sel('status', 'Status', ['Connected', 'Disconnected'], { tabs: true }), f.date('lastSync', 'Last sync'), f.text('account', 'Account')],
-  seed: (r) => APPS.map(([name, category, on], i) => ({ name, category, status: on ? 'Connected' : 'Disconnected', lastSync: on ? r.day(-r.int(0, 3)) : '', account: on ? (i % 2 ? 'accounts@demo.transformbiz.in' : 'ops@demo.transformbiz.in') : '' })),
+  fields: [f.text('name', 'App', { required: true }), f.sel('category', 'Category', [...new Set(APPS.map((a) => a.cat))], { filter: true }), f.sel('status', 'Status', ['Connected', 'Disconnected'], { tabs: true }), f.date('lastSync', 'Last sync'), f.text('account', 'Account')],
+  seed: (r) => APPS.map(({ name, cat: category }, i) => {
+    const on = ON.has(name)
+    return { name, category, status: on ? 'Connected' : 'Disconnected', lastSync: on ? r.day(-r.int(0, 3)) : '', account: on ? (i % 2 ? 'accounts@demo.transformbiz.in' : 'ops@demo.transformbiz.in') : '' }
+  }),
 }
 
 const wname = (wid: string) => getRows('workflows').find((w) => w.id === wid)?.name ?? 'A workflow'
@@ -72,9 +72,9 @@ export function workflowAlerts(): Alert[] {
     out.push({ id: `wf-fail-${r.id}`, level: c?.retry === 'ok' ? 'warn' : 'critical', title: `${wname(r.workflow)} failed: ${String(r.detail).toLowerCase()}`, detail: (c?.fix ?? '') + tried, due: r.startedAt, to: `/m/workflow/p/history?run=${r.id}` })
   }
   const live = getRows('workflows').filter((w) => w.status !== 'Draft')
-  for (const [app, re] of [['Tally Prime', /Push to Tally/], ['WhatsApp Business', /WhatsApp|summary/], ['Google Sheets', /Google Sheet/]] as [string, RegExp][]) {
-    const g = getRows('integrations').find((i) => i.name === app); const uses = live.filter((w) => re.test(w.stepsJson ?? ''))
-    if (g && g.status !== 'Connected' && uses.length) out.push({ id: `wf-off-${app}`, level: 'warn', title: `${app} is disconnected and ${uses.length} workflow${uses.length > 1 ? 's' : ''} need${uses.length > 1 ? '' : 's'} it`, detail: uses.map((w) => w.name).slice(0, 2).join(', '), to: '/m/workflow/e/integrations' })
+  for (const g of getRows('integrations').filter((i) => i.status !== 'Connected')) {
+    const uses = live.filter((w) => usesApp(w, g.name))
+    if (uses.length) out.push({ id: `wf-off-${g.name}`, level: 'warn', title: `${g.name} is disconnected and ${uses.length} workflow${uses.length > 1 ? 's' : ''} need${uses.length > 1 ? '' : 's'} it`, detail: uses.map((w) => w.name).slice(0, 2).join(', '), to: `/m/workflow/p/apps?app=${encodeURIComponent(g.name)}` })
   }
   for (const w of getRows('workflows').filter((w) => w.status === 'Paused')) out.push({ id: `wf-paused-${w.id}`, level: 'info', title: `${w.name} is paused`, detail: `it saved about ${w.hoursSaved} hrs a month when on`, to: '/m/workflow#automations' })
   for (const w of getRows('workflows').filter((w) => w.status === 'Draft')) out.push({ id: `wf-draft-${w.id}`, level: 'info', title: `${w.name} is a draft`, detail: 'test it, then switch it on', to: `/m/workflow/p/builder?wf=${w.id}` })
@@ -85,13 +85,14 @@ export const workflow: ModuleDef = {
   id: 'workflow', name: 'Custom Workflow Automation', short: 'Workflows', icon: 'workflow', accent: "#4B6B12", homeLabel: "Automation room", quote: "Half my team's day is copying data between sheets and chasing people.", proof: [{ big: "40–60%", label: "less manual work" }, { big: "Yours", label: "built around your business" }],
   tagline: 'Software that fits your business, not the other way round. Describe it in plain words or start from a recipe, test on real-looking records, and connect the tools you already use.',
   problem: "Off-the-shelf software doesn't match your unique processes", results: '40–60% reduction in manual work | Built specifically for YOUR business',
-  features: ['Describe it in plain words, or start from 14 recipes for Indian SMEs', 'No-code builder with yes / no paths, waits and approvals', 'Starts on app events, a schedule or a webhook', 'Test on sample records before going live', 'Every run logged step by step, with honest retry', 'Version history with one-click restore', 'WhatsApp, Tally, IndiaMART, Razorpay, Shiprocket and Google'],
+  features: [`Describe it in plain words, or start from ${RECIPES.length} recipes for Indian SMEs`, 'No-code builder with yes / no paths, waits and approvals', 'Starts on app events, a schedule or a webhook', 'Test on sample records before going live', 'Every run logged step by step, with honest retry', 'Version history with one-click restore', `${APPS.length} apps with their own triggers and actions: WhatsApp, Tally, Zoho Books, Shopify, Gmail, Google Sheets and more`],
   entities: [workflows, runs, integrations, employees],
   alerts: workflowAlerts,
   pages: [
     { path: 'builder', label: 'Workflow Builder', icon: 'branch', element: <Builder /> },
     { path: 'history', label: 'Run Log', icon: 'history', element: <RunLog /> },
     { path: 'recipes', label: 'Recipes', icon: 'sparkles', element: <Recipes /> },
+    { path: 'apps', label: 'Apps', icon: 'plug', element: <AppsPage /> },
   ],
   dashboard: [
     { type: 'kpi', label: 'Active workflows', entity: 'workflows', agg: 'count', where: (r) => r.status === 'Active', icon: 'workflow', tone: 'blue', hint: 'Running right now' },

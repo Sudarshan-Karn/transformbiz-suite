@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowDown, ArrowUp, Copy, CornerDownRight, Play, Plus, Save, Trash2, CheckCircle2, Loader2, XCircle, MinusCircle, Sparkles, History, Webhook, CalendarClock, Search } from 'lucide-react'
 import { Badge, Button, PageHeader, saveRow, useAuth, useRows, getEntity, permsFor, cn, fmtDate, refLabel, Link } from '@tb/core'
 import {
-  PRESET, STEP_STYLE, PLACEHOLDERS, TRIGGER_GROUPS, RECIPES, AREAS, takesText, triggerKind, newStepId, parseSteps, parseVersions, sampleFor, simulate, verdictOf, describeToSteps, diffSteps,
+  PRESET, ACTION_GROUPS, STEP_STYLE, PLACEHOLDERS, TRIGGER_GROUPS, appOfAction, appOfTrigger, appOn, RECIPES, AREAS, takesText, triggerKind, newStepId, parseSteps, parseVersions, sampleFor, simulate, verdictOf, describeToSteps, diffSteps,
   type Step, type StepType, type Outcome, type Recipe, type Version,
 } from './workflow-data'
 
@@ -45,9 +45,11 @@ function StepFields({ s, n, editable, onChange }: { s: Step; n: string; editable
     <>
       <select aria-label={`${n} type`} disabled={!editable} className="mt-0.5 w-full bg-transparent text-sm font-semibold outline-none" value={s.label}
         onChange={(e) => { const p = PRESET[s.type].find((x) => x.label === e.target.value); onChange({ label: e.target.value, detail: p?.detail ?? s.detail }) }}>
-        {[...new Set(PRESET[s.type].map((p) => p.label))].map((l) => <option key={l}>{l}</option>)}
+        {s.type === 'action' ? ACTION_GROUPS.map((g) => <optgroup key={g.app} label={g.app}>{g.items.map((x) => <option key={x.label}>{x.label}</option>)}</optgroup>)
+          : [...new Set(PRESET[s.type].map((p) => p.label))].map((l) => <option key={l}>{l}</option>)}
         {!PRESET[s.type].some((p) => p.label === s.label) && <option>{s.label}</option>}
       </select>
+      {s.type === 'action' && appOfAction(s.label) && !appOn(appOfAction(s.label)!) && <p className="mt-1 text-[12px] font-medium text-red-700">{appOfAction(s.label)} isn’t connected, so this step would fail. <Link to={`/m/workflow/p/apps?app=${encodeURIComponent(appOfAction(s.label)!)}`} className="underline">Connect it</Link></p>}
       {takesText(s) ? <textarea disabled={!editable} aria-label={`${n} message`} rows={2} className="input mt-1.5 !py-1.5 text-[13px] leading-snug" value={s.detail} placeholder={St.hint} onChange={(e) => onChange({ detail: e.target.value })} />
         : <input disabled={!editable} aria-label={`${n} detail`} className="input mt-1.5 !py-1.5 text-[13px]" value={s.detail} placeholder={St.hint} onChange={(e) => onChange({ detail: e.target.value })} />}
       {takesText(s) && editable && <div className="mt-1.5 flex flex-wrap items-center gap-1"><span className="text-[11px] text-faint">Insert:</span>{PLACEHOLDERS.map((p) => <button key={p.tag} type="button" title={p.label} onClick={() => onChange({ detail: `${s.detail}${s.detail.endsWith(' ') || !s.detail ? '' : ' '}${p.tag}` })} className="rounded border border-line2 bg-paper px-1.5 py-0.5 font-mono text-[11px] text-mute hover:border-accent hover:text-accent-ink">{p.tag}</button>)}</div>}
@@ -88,7 +90,7 @@ export function Builder() {
   const patch = (sid: string, p: Partial<Step>) => upd(mapSteps(cur, (x) => (x.id === sid ? { ...x, ...p } : x)))
   const remove = (sid: string) => upd(mapSteps(cur, (x) => (x.id === sid ? null : x)))
   const add = (type: StepType) => upd([...cur, { id: newStepId(), type, ...PRESET[type][0] }])
-  const addBranch = (cid: string, type: StepType) => upd(mapSteps(cur, (x) => (x.id === cid ? { ...x, otherwise: [...(x.otherwise ?? []), { id: newStepId(), type, ...PRESET[type][type === 'action' ? 2 : 0] }] } : x)))
+  const addBranch = (cid: string, type: StepType) => upd(mapSteps(cur, (x) => (x.id === cid ? { ...x, otherwise: [...(x.otherwise ?? []), { id: newStepId(), type, ...(PRESET[type].find((x) => x.label === (type === 'action' ? 'Send email' : '')) ?? PRESET[type][0]) }] } : x)))
   const move = (i: number, d: -1 | 1) => { const j = i + d; if (j < 0 || j >= cur.length) return; const n = [...cur]; [n[i], n[j]] = [n[j], n[i]]; upd(n) }
   const dup = (i: number) => { const c = (s: Step): Step => ({ ...s, id: newStepId() + Math.random().toString(36).slice(2, 4), ...(s.otherwise ? { otherwise: s.otherwise.map(c) } : {}) }); upd([...cur.slice(0, i + 1), c(cur[i]), ...cur.slice(i + 1)]) }
 
@@ -158,6 +160,7 @@ export function Builder() {
                   <select aria-label="Trigger" disabled={!editable} className="mt-0.5 w-full bg-transparent text-sm font-semibold outline-none" value={trg} onChange={(e) => { setTrigger(e.target.value); setResult(null); setMatrix(null); setSample(0) }}>
                     {TRIGGER_GROUPS.map((g) => <optgroup key={g.name} label={g.name}>{g.items.map((t) => <option key={t}>{t}</option>)}</optgroup>)}
                   </select>
+                  {appOfTrigger(trg) && <p className={cn('mt-1 text-[12px]', appOn(appOfTrigger(trg)!) ? 'text-mute' : 'font-medium text-red-700')}>{appOn(appOfTrigger(trg)!) ? `Comes from ${appOfTrigger(trg)}, which is connected.` : `${appOfTrigger(trg)} isn’t connected, so this workflow can’t start yet. `}{!appOn(appOfTrigger(trg)!) && <Link to={`/m/workflow/p/apps?app=${encodeURIComponent(appOfTrigger(trg)!)}`} className="underline">Connect it</Link>}</p>}
                   {kind === 'schedule' && <p className="mt-1 text-[12px] text-mute">India time (IST). Skips Sundays and the holidays in Settings.</p>}
                   {kind === 'webhook' && <p className="mt-1 break-all font-mono text-[11.5px] text-mute">POST https://hooks.transformbiz.in/demo/{wf.code ?? wf.id} <span className="font-sans text-faint">(example address in this demo)</span></p>}
                 </div>

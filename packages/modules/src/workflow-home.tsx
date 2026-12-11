@@ -46,11 +46,11 @@ export function WorkflowHome() {
           { label: 'Live automations', value: active.length, sub: `${wf.length - active.length} paused or draft`, icon: 'workflow', to: '/m/workflow#automations' },
           { label: 'Runs, last 30 days', value: last30.length, sub: `${Math.round((ok30 / (last30.length || 1)) * 100)}% went through`, icon: 'zap', spark, to: '/m/workflow/p/history' },
           { label: 'Need a look', value: failed.length, sub: failed.length ? 'failed runs to fix' : 'no failed runs', tone: failed.length ? 'red' : undefined, icon: 'alert', to: '/m/workflow#failures' },
-          { label: 'Connected apps', value: `${connected}/${ig.length}`, sub: offApps.length ? `${offApps.slice(0, 2).map((g) => g.name).join(', ')}${offApps.length > 2 ? ` +${offApps.length - 2}` : ''} off` : 'all connected', icon: 'plug', to: '/m/workflow/e/integrations' },
+          { label: 'Connected apps', value: `${connected}/${ig.length}`, sub: offApps.length ? `${offApps.slice(0, 2).map((g) => g.name).join(', ')}${offApps.length > 2 ? ` +${offApps.length - 2}` : ''} off` : 'all connected', icon: 'plug', to: '/m/workflow/p/apps' },
         ]} />
 
       <WorkArea aside={<Rail alerts={alerts} timeline={events} title="Run timeline">
-        <Panel title="Connected apps" kicker="Integrations" action={more('/m/workflow/e/integrations', 'Manage →')}>
+        <Panel title="Connected apps" kicker="Integrations" action={more('/m/workflow/p/apps', 'All apps →')}>
           <div className="flex flex-wrap gap-2">{ig.filter((g) => g.status === 'Connected').map((g) => <span key={g.id} className="flex items-center gap-2 rounded-md border border-line2 bg-surface px-2.5 py-1 text-[12.5px]"><Dot color={C.good} />{g.name}</span>)}{offApps.length > 0 && <span className="flex items-center gap-2 rounded-md border border-dashed border-line2 px-2.5 py-1 text-[12.5px] text-mute"><Dot color={C.mute} />{offApps.length} more ready to connect</span>}</div>
         </Panel>
       </Rail>}>
