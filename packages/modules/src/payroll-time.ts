@@ -1,12 +1,13 @@
 // Time and attendance for HR Payroll: shifts, the weekly roster, holidays, late marks and overtime,
 // and reading punch files from fingerprint machines (eSSL, ZKTeco and most others) as CSV, text or Excel.
 import type { Entity, Row } from '@tb/core'
-import { getRows, todayISO } from '@tb/core'
+import { getRows, todayISO, TONE_DOT_HEX, C } from '@tb/core'
 import { f } from './h'
 
 /* ---------------- shifts, roster, holidays ---------------- */
 export const OFF = 'OFF'
-export const SHIFT_COLORS: Record<string, string> = { G: '#5b7fb8', M: '#d1a24a', E: '#8b6bb5', N: '#3d4a63', OFF: '#c3cad6' }
+/** Shift colours come from the shared palette in packages/core. */
+export const SHIFT_COLORS: Record<string, string> = { G: TONE_DOT_HEX.blue, M: TONE_DOT_HEX.amber, E: TONE_DOT_HEX.violet, N: C.ink, OFF: C.mute }
 export const toMin = (t?: string) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(t ?? '')); return m ? +m[1] * 60 + +m[2] : NaN }
 export const hhmm = (m: number) => `${String(Math.floor(((m % 1440) + 1440) % 1440 / 60)).padStart(2, '0')}:${String(((m % 60) + 60) % 60).padStart(2, '0')}`
 /** Paid working minutes in a shift: its span less the unpaid break. */

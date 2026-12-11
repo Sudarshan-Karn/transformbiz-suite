@@ -1,13 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import {
   useRows, getEntity, refLabel, save, useAuth, permsFor, Link, Avatar, PageHeader,
-  Panel, Brief, Hl, Figure, Spark, Bullet, SegBar, Stepper, Heat, BarRows, Dot, C,
+  Panel, Brief, Hl, Spark, Stepper, C,
   money, moneyCompact, fmtDate, daysBetween, todayISO, Modal, Button,
   MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
 import { nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor, slaOf, ruleFor, deciderFor } from './delegation'
 import { decideMessage } from './decide'
-import { split, lopFrom, LATE_RATE, payrollAlerts } from './payroll'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -211,139 +210,6 @@ export function DelegationHome() {
               </ul>
             )}
           </Panel>
-      </WorkArea>
-    </Page>
-  )
-}
-
-/* ───────────── Payroll ───────────── */
-export function PayrollHome() {
-  const { can, toast, user, flash, run } = useAct()
-  const pr = useRows('payroll'), lv = useRows('leaves'), st = useRows('statutory'), at = useRows('attendance'), em = useRows('employees')
-  const canPay = can('payroll', 'view'), canRun = can('payroll', 'edit')
-  const today = todayISO()
-  const periods = [...new Set(by(pr, (p) => -new Date(p.payDate)).map((p) => p.period))]
-  const latestPeriod = periods[0], prevPeriod = periods[1]
-  const run_ = pr.filter((p) => p.period === latestPeriod), prev = pr.filter((p) => p.period === prevPeriod)
-  const stage = (s: string) => run_.filter((p) => p.status === s).length
-  const cur = stage('Paid') === run_.length && run_.length ? 3 : stage('Draft') === run_.length ? 0 : 1
-  const net = sum(run_, 'net'), ctc = run_.reduce((a, p) => a + split(p).ctc, 0), prevNet = sum(prev, 'net')
-  const lopRows = run_.filter((p) => +p.lopDays > 0), lopCut = sum(run_, 'lopCut')
-  const pend = lv.filter((l) => l.status === 'Pending')
-  const filings = by(st.filter((s) => s.status !== 'Filed'), (s) => +new Date(s.dueDate))
-  const next = filings[0]
-  const lateCost = filings.filter((s) => s.status === 'Late').reduce((a, s) => a + (+s.amount || 0) * (LATE_RATE[s.type] ?? 0), 0)
-  const dates = [...new Set(at.map((a) => a.date))].sort().slice(-14)
-  const todayAtt = at.filter((a) => a.date === dates[dates.length - 1])
-  const present = todayAtt.filter((a) => ['Present', 'WFH', 'Half Day'].includes(a.status)).length
-  const colorOf = (s?: string) => s === 'Present' ? '#5f9a6c' : s === 'WFH' ? '#7aa5a0' : s === 'Half Day' ? '#d1a24a' : s === 'Leave' ? '#7a8fbf' : s === 'Absent' ? '#c0564a' : '#e6e9f0'
-  const name = (id: string) => refLabel('employees', id)
-
-  // Checks before anyone is paid: what greytHR and Keka call a pre-payroll review.
-  const month = run_[0]?.payDate ? String(run_[0].payDate).slice(0, 7) : today.slice(0, 7)
-  const pendInMonth = pend.filter((l) => String(l.from).slice(0, 7) === month || String(l.to).slice(0, 7) === month)
-  const noUan = em.filter((e) => e.status !== 'Resigned' && !String(e.uan ?? '').trim())
-  const swings = run_.map((p) => { const b = prev.find((x) => x.employee === p.employee); const ch = b && +b.net ? ((+p.net - +b.net) / +b.net) * 100 : 0; return { p, ch } }).filter((x) => Math.abs(x.ch) >= 10)
-  const stale = run_.filter((p) => p.status === 'Draft' && +p.lopDays !== lopFrom(at, p.employee, month))
-  const checks: { ok: boolean; text: ReactNode }[] = [
-    { ok: !pendInMonth.length, text: pendInMonth.length ? <>{plural(pendInMonth.length, 'leave request')} in this month {pendInMonth.length === 1 ? 'is' : 'are'} undecided, so unpaid days may still change.</> : <>All leave for the month is decided.</> },
-    { ok: !stale.length, text: stale.length ? <>{plural(stale.length, 'payslip')} {stale.length === 1 ? 'does' : 'do'} not match attendance yet. Processing updates {stale.length === 1 ? 'it' : 'them'}.</> : <>Unpaid days match the attendance register{lopRows.length ? `: ${plural(lopRows.length, 'person', 'people')}, ${money(lopCut)} cut` : ''}.</> },
-    { ok: !noUan.length, text: noUan.length ? <>{plural(noUan.length, 'person', 'people')} {noUan.length === 1 ? 'has' : 'have'} no UAN for the PF return.</> : <>Everyone on PF has a UAN.</> },
-    { ok: !swings.length, text: swings.length ? <>{plural(swings.length, 'person', 'people')} {swings.length === 1 ? 'gets' : 'get'} 10% more or less than last month: {swings.slice(0, 2).map((x) => `${first(name(x.p.employee))} ${x.ch > 0 ? '+' : ''}${Math.round(x.ch)}%`).join(', ')}{swings.length > 2 ? '…' : ''}.</> : <>No one's pay moved more than 10% from last month.</> },
-  ]
-  const issues = checks.filter((c) => !c.ok).length
-
-  const saveAll = (rows: R[], patch: (p: R) => R, msg: string, verb: string) => {
-    const e = getEntity('payroll'); if (!e || !user) return
-    rows.forEach((p) => save(e, patch(p), user.name, verb)); flash(msg)
-  }
-  const drafts = run_.filter((p) => p.status === 'Draft'), processed = run_.filter((p) => p.status === 'Processed')
-  const processAll = () => saveAll(drafts, (p) => ({ ...p, lopDays: lopFrom(at, p.employee, month), status: 'Processed' }), `${plural(drafts.length, 'payslip')} processed from attendance`, 'processed')
-  const payAll = () => saveAll(processed, (p) => ({ ...p, status: 'Paid' }), `${plural(processed.length, 'payslip')} marked paid`, 'paid')
-
-  const events: Ev[] = [
-    ...lv.map((l) => ({ at: l.from, text: <>{l.type} leave, {plural(+l.days, 'day')}: {String(l.status).toLowerCase()}</>, who: first(name(l.employee)), tone: (l.status === 'Pending' ? 'amber' : l.status === 'Approved' ? 'green' : 'slate') as Tone, to: '/m/payroll/e/leaves' })).filter((e) => e.at <= today),
-    ...st.filter((s) => s.status === 'Filed').map((s) => ({ at: s.dueDate, text: <>{s.type} for {s.period} filed, {moneyCompact(+s.amount)}</>, tone: 'green' as Tone })),
-    ...periods.slice(1, 3).map((pp) => { const rows = pr.filter((p) => p.period === pp); return { at: String(rows[0]?.payDate ?? ''), text: <>{pp} salaries paid to {plural(rows.length, 'person', 'people')}, {moneyCompact(sum(rows, 'net'))}</>, tone: 'blue' as Tone } }),
-    ...todayAtt.filter((a) => a.status === 'Absent').map((a) => ({ at: a.date, text: <>Absent, no leave applied</>, who: first(name(a.employee)), tone: 'red' as Tone })),
-  ]
-
-  return (
-    <Page title="Payroll run" kicker="HR Payroll Management" toast={toast}>
-      <Brief kicker={latestPeriod ?? 'This month'}>
-        {canPay && run_.length ? <>{latestPeriod} pays <Hl>{plural(run_.length, 'person', 'people')}</Hl> <Hl>{moneyCompact(net)}</Hl> on {fmtDate(run_[0].payDate)}{lopCut ? <>, after <Hl tone="warn">{moneyCompact(lopCut)}</Hl> cut for unpaid days</> : null}. </> : null}
-        {canPay ? (issues ? <><Hl tone="warn">{plural(issues, 'check')}</Hl> {issues === 1 ? 'needs' : 'need'} a look before you pay. </> : <>All checks before pay day are clear. </>) : null}
-        {canPay && next ? <>Next return: <Hl tone={next.status === 'Late' ? 'bad' : 'accent'}>{next.type}</Hl> {next.status === 'Late' ? 'was due' : 'due'} {fmtDate(next.dueDate)}.</> : pend.length ? <><Hl tone="warn">{plural(pend.length, 'leave request')}</Hl> waiting.</> : null}
-      </Brief>
-      {canPay && (
-        <MetricRow className="mb-5" metrics={[
-          { label: 'Net pay this run', icon: 'wallet', value: moneyCompact(net), sub: plural(run_.length, 'payslip'), delta: prevNet ? ((net - prevNet) / prevNet) * 100 : undefined, goodWhen: 'down', deltaLabel: `vs ${prevPeriod ?? 'last run'}`, to: '/m/payroll/e/payroll' },
-          { label: 'Cost to company', icon: 'building', value: moneyCompact(ctc), sub: `Includes ${moneyCompact(ctc - sum(run_, 'gross'))} employer PF and ESI` },
-          { label: 'Unpaid days', icon: 'calendar', value: <>{sum(run_, 'lopDays')}<span className="text-[16px] text-mute"> days</span></>, tone: lopCut ? 'amber' : undefined, sub: lopCut ? `${money(lopCut)} cut, from attendance` : 'None this month', to: '/m/payroll/e/attendance' },
-          { label: 'Present today', icon: 'usercheck', value: <>{present}<span className="text-[16px] text-mute"> / {todayAtt.length || em.length}</span></>, sub: `${pend.length} leave ${pend.length === 1 ? 'request' : 'requests'} waiting`, to: '/m/payroll/e/leaves' },
-          { label: 'Next return due', icon: 'shield', value: next ? next.type : 'None', tone: next?.status === 'Late' ? 'red' : 'green', sub: next ? `${fmtDate(next.dueDate)} · ${moneyCompact(+next.amount)}` : 'Everything is filed', to: '/m/payroll/e/statutory' },
-        ]} />
-      )}
-      <WorkArea aside={<>
-        {canPay && <Panel title="Alerts" kicker="Needs you" pad={false}><AlertList alerts={payrollAlerts()} limit={4} /></Panel>}
-        <Panel title="Leave to approve" kicker={`${pend.length} pending`} pad={false}>
-          {pend.length === 0 ? <Nothing>No pending requests.</Nothing> : (
-            <ul className="px-5">
-              {pend.slice(0, 4).map((l, i, a) => (
-                <li key={l.id} className={`py-3 ${i < a.length - 1 ? 'border-b border-line' : ''}`}>
-                  <p className="text-[13.5px] font-medium">{name(l.employee)}</p>
-                  <p className="text-[12px] text-mute">{l.type} · {plural(+l.days, 'day')} · {fmtDate(l.from)}</p>
-                  {can('leaves', 'edit') && <div className="mt-2 flex gap-1.5"><Mini onClick={() => run('leaves', { ...l, status: 'Approved' }, 'Leave approved', 'approved')}>Approve</Mini><Mini tone="no" onClick={() => run('leaves', { ...l, status: 'Rejected' }, 'Leave rejected', 'rejected')}>Reject</Mini></div>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-        <Recent events={events} />
-      </>}>
-        {canPay && (
-          <Panel title="Before you pay" kicker={`${latestPeriod} run`} action={<span className="text-[12.5px] text-mute">{stage('Draft')} draft · {stage('Processed')} processed · {stage('Paid')} paid</span>}>
-            <Stepper steps={['Check', 'Process', 'Pay']} current={cur === 3 ? 2 : cur} done={cur === 3} />
-            <ul className="mt-4 space-y-2.5">
-              {checks.map((c, i) => <li key={i} className="flex items-start gap-2.5 text-[13.5px]"><Dot color={c.ok ? C.good : C.warn} className="mt-1.5 shrink-0" /><span className={c.ok ? 'text-mute' : 'text-ink'}>{c.text}</span></li>)}
-            </ul>
-            {canRun && (drafts.length > 0 || processed.length > 0) && (
-              <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
-                {drafts.length > 0
-                  ? <Button variant="primary" onClick={processAll}>Process all {drafts.length} payslips</Button>
-                  : <Button variant="primary" onClick={payAll}>Mark all {processed.length} paid</Button>}
-                <span className="text-[12.5px] text-mute">{drafts.length > 0 ? 'Unpaid days are taken from attendance as each payslip is processed.' : 'Once the bank transfer has gone, mark the run paid.'}</span>
-              </div>
-            )}
-          </Panel>
-        )}
-        {canPay && (
-          <Panel title="Where the money goes" kicker={latestPeriod}>
-            <SegBar format={moneyCompact} parts={[
-              { label: 'Net pay', value: net, color: C.good }, { label: 'PF', value: sum(run_, 'pf'), color: '#6b7fb0' },
-              { label: 'ESI', value: sum(run_, 'esi'), color: '#6aa4a0' }, { label: 'Prof. tax', value: sum(run_, 'pt'), color: C.warn }, { label: 'TDS', value: sum(run_, 'tds'), color: C.bad },
-            ]} />
-            <p className="mt-3 text-[12.5px] text-mute">Gross <b className="mono text-ink">{money(sum(run_, 'gross'))}</b> becomes net <b className="mono text-ink">{money(net)}</b>. On top, you pay <b className="mono text-ink">{money(ctc - sum(run_, 'gross'))}</b> as the employer share of PF and ESI.</p>
-          </Panel>
-        )}
-        {canPay && (
-          <Panel title="Returns" kicker="PF · ESI · TDS · PT" action={more('/m/payroll/e/statutory', 'All →')} pad={false}>
-            <ul className="px-5">
-              {filings.slice(0, 4).map((s, i, a) => { const d = daysBetween(today, s.dueDate), cost = (+s.amount || 0) * (LATE_RATE[s.type] ?? 0); return (
-                <Row key={s.id} last={i === a.length - 1}>
-                  <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{s.type} <span className="font-normal text-faint">· {s.period}</span></p><p className="text-[12px] text-mute">{cost ? `Paying a month late costs about ${money(Math.round(cost))} in interest and damages` : 'Late fees depend on your state'}</p></div>
-                  <div className="text-right"><p className="mono text-[12.5px]" style={{ color: d < 0 ? C.bad : d <= 5 ? C.warn : undefined }}>{d < 0 ? `${-d}d late` : d === 0 ? 'today' : `in ${d}d`}</p><p className="mono text-[11.5px] text-faint">{moneyCompact(+s.amount)}</p></div>
-                </Row>
-              ) })}
-              {filings.length === 0 && <Nothing>Everything is filed.</Nothing>}
-            </ul>
-            {lateCost > 0 && <p className="border-t border-line px-5 py-3 text-[12.5px]" style={{ color: C.bad }}>Late returns are adding about {money(Math.round(lateCost))} a month.</p>}
-          </Panel>
-        )}
-        <Panel title="Attendance" kicker="Last 14 days" action={more('/m/payroll/e/attendance', 'Register →')}>
-          <Heat cols={dates.map((d) => d.slice(8))} rows={em.slice(0, 8).map((e) => ({ label: e.name, cells: dates.map((d) => { const a = at.find((x) => x.employee === e.id && x.date === d); return { v: a?.status ?? '', color: colorOf(a?.status), title: `${e.name} · ${d} · ${a?.status ?? 'no entry'}` } }) }))}
-            legend={[{ label: 'Present', color: '#5f9a6c' }, { label: 'WFH', color: '#7aa5a0' }, { label: 'Half day', color: '#d1a24a' }, { label: 'Leave', color: '#7a8fbf' }, { label: 'Absent', color: '#c0564a' }]} />
-        </Panel>
       </WorkArea>
     </Page>
   )

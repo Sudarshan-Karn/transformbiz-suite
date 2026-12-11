@@ -2,7 +2,7 @@
 // and the printed payslip, Form 16 Part B and bank advice letter.
 import { Fragment, useState, type ReactNode } from 'react'
 import {
-  useRows, refLabel, Panel, Brief, Hl, SegBar, Stepper, Heat, Dot, C, Badge, Button, Drawer, Modal,
+  useRows, refLabel, TONE_DOT_HEX, Panel, Brief, Hl, SegBar, Stepper, Heat, Dot, C, Badge, Button, Drawer, Modal,
   money, moneyCompact, fmtDate, daysBetween, todayISO, download, SELLER, WorkArea, AlertList, Timeline, useOpenAlerts, useAuth,
   type Row, type TimelineItem, type Tone,
 } from '@tb/core'
@@ -159,7 +159,7 @@ export function PayrollHome() {
   const dates = [...new Set(at.map((a) => a.date))].sort().slice(-14)
   const todayAtt = at.filter((a) => a.date === dates[dates.length - 1])
   const present = todayAtt.filter((a) => ['Present', 'WFH', 'Half Day'].includes(a.status)).length
-  const colorOf = (s?: string) => s === 'Present' ? '#5f9a6c' : s === 'WFH' ? '#7aa5a0' : s === 'Half Day' ? '#d1a24a' : s === 'Leave' ? '#7a8fbf' : s === 'Absent' ? '#c0564a' : '#e6e9f0'
+  const colorOf = (s?: string) => s === 'Present' ? TONE_DOT_HEX.green : s === 'WFH' ? TONE_DOT_HEX.teal : s === 'Half Day' ? TONE_DOT_HEX.amber : s === 'Leave' ? TONE_DOT_HEX.blue : s === 'Absent' ? TONE_DOT_HEX.red : 'var(--color-paper2)'
   const alerts = payrollAlerts(), openAlerts = useOpenAlerts(alerts).length
 
   // Checks before anyone is paid: what greytHR and Keka call a pre-payroll review.
@@ -283,9 +283,9 @@ export function PayrollHome() {
         {canPay && (
           <Panel title="Where the money goes" kicker={latestPeriod}>
             <SegBar format={moneyCompact} parts={[
-              { label: 'Net pay', value: net, color: C.good }, { label: 'PF', value: sum(run_, 'pf'), color: '#6b7fb0' },
-              { label: 'ESI', value: sum(run_, 'esi'), color: '#6aa4a0' }, { label: 'Prof. tax', value: sum(run_, 'pt'), color: C.warn }, { label: 'TDS', value: sum(run_, 'tds'), color: C.bad },
-              { label: 'Advances', value: sum(run_, 'advance'), color: '#8b7bb5' },
+              { label: 'Net pay', value: net, color: C.good }, { label: 'PF', value: sum(run_, 'pf'), color: TONE_DOT_HEX.blue },
+              { label: 'ESI', value: sum(run_, 'esi'), color: TONE_DOT_HEX.teal }, { label: 'Prof. tax', value: sum(run_, 'pt'), color: C.warn }, { label: 'TDS', value: sum(run_, 'tds'), color: C.bad },
+              { label: 'Advances', value: sum(run_, 'advance'), color: TONE_DOT_HEX.violet },
             ].filter((x) => x.value > 0)} />
             <p className="mt-3 text-[12.5px] text-mute">Gross <b className="mono text-ink">{money(sum(run_, 'gross'))}</b> becomes net <b className="mono text-ink">{money(net)}</b>. On top, you pay <b className="mono text-ink">{money(ctc - sum(run_, 'gross'))}</b> as the employer share of PF and ESI.</p>
           </Panel>
@@ -316,7 +316,7 @@ export function PayrollHome() {
         <Panel title="Attendance" kicker="Last 14 days" action={<span className="flex gap-3">{more('/m/payroll/p/import', 'Import punches')}{more('/m/payroll/p/roster', 'Roster')}{more('/m/payroll/e/attendance', 'Register →')}</span>}>
           <p className="mb-3 text-[12.5px] text-mute">{present} of {todayAtt.length || em.length} in on {dates.length ? fmtDate(dates[dates.length - 1]) : 'the last day'}.</p>
           <Heat cols={dates.map((d) => d.slice(8))} rows={em.slice(0, 8).map((e) => ({ label: e.name, cells: dates.map((d) => { const a = at.find((x) => x.employee === e.id && x.date === d); return { v: a?.status ?? '', color: colorOf(a?.status), title: `${e.name} · ${d} · ${a?.status ?? 'no entry'}` } }) }))}
-            legend={[{ label: 'Present', color: '#5f9a6c' }, { label: 'WFH', color: '#7aa5a0' }, { label: 'Half day', color: '#d1a24a' }, { label: 'Leave', color: '#7a8fbf' }, { label: 'Absent', color: '#c0564a' }]} />
+            legend={[{ label: 'Present', color: TONE_DOT_HEX.green }, { label: 'WFH', color: TONE_DOT_HEX.teal }, { label: 'Half day', color: TONE_DOT_HEX.amber }, { label: 'Leave', color: TONE_DOT_HEX.blue }, { label: 'Absent', color: TONE_DOT_HEX.red }]} />
         </Panel>
       </WorkArea>
 
@@ -402,7 +402,7 @@ export function MyPay() {
             {Array.from({ length: 7 }, (_, i) => addDays(mondayOf(todayISO()), i)).map((d, i) => { const c = shiftOf(me.id, d), s = shiftByCode(c), h = holidayOn(d); return (
               <li key={d} title={h ? h.name : s ? `${s.name} ${s.start}–${s.end}` : 'Week off'}>
                 <p className="text-[11px] text-mute">{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]}</p>
-                <p className="mt-1 rounded py-1 text-[11.5px] font-semibold" style={{ background: h || c === OFF ? 'transparent' : SHIFT_COLORS[c] ?? C.info, color: h || c === OFF ? '#9aa3b2' : '#fff', border: h || c === OFF ? '1px dashed #c3cad6' : undefined, outline: d === todayISO() ? '2px solid var(--accent)' : undefined }}>{h ? 'Hol' : c === OFF ? 'Off' : c}</p>
+                <p className="mt-1 rounded py-1 text-[11.5px] font-semibold" style={{ background: h || c === OFF ? 'transparent' : SHIFT_COLORS[c] ?? C.info, color: h || c === OFF ? 'var(--color-faint)' : '#fff', border: h || c === OFF ? '1px dashed var(--color-line2)' : undefined, outline: d === todayISO() ? '2px solid var(--accent)' : undefined }}>{h ? 'Hol' : c === OFF ? 'Off' : c}</p>
               </li>
             ) })}
           </ul>

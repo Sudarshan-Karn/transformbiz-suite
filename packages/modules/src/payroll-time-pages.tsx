@@ -60,7 +60,7 @@ export function RosterPage() {
                   {days.map((d) => { const c = cell(e.id, d), l = onLeave(e.id, d), h = holidayOn(d); return (
                     <td key={d} className="text-center">
                       <button disabled={!edit} onClick={() => cycle(e.id, d)} title={l ? `${l.type} leave` : h ? h.name : c} className="inline-flex h-8 min-w-[42px] items-center justify-center rounded px-1.5 text-[12px] font-semibold disabled:cursor-default"
-                        style={{ background: l ? '#e6e9f0' : c === OFF ? 'transparent' : SHIFT_COLORS[c] ?? C.info, color: l ? '#4b5563' : c === OFF ? '#9aa3b2' : '#fff', border: c === OFF && !l ? '1px dashed #c3cad6' : undefined }}>
+                        style={{ background: l ? 'var(--color-paper2)' : c === OFF ? 'transparent' : SHIFT_COLORS[c] ?? C.info, color: l ? 'var(--color-mute)' : c === OFF ? 'var(--color-faint)' : '#fff', border: c === OFF && !l ? '1px dashed var(--color-line2)' : undefined }}>
                         {l ? 'Leave' : c === OFF ? 'Off' : c}
                       </button>
                     </td>
