@@ -5,12 +5,35 @@ import { employees } from './common'
 import { pfEcr } from './filings'
 import { bankFile, esiFile } from './payroll-files'
 import { CUR_FY, fyOf, monthlyTds, structureOf, bothRegimes, recovered, advanceDue } from './payroll-tax'
+import { shifts, roster, holidays, shiftOf, shiftByCode, holidayOn, dayTime, toMin, hhmm, OFF, otFrom, otPayFor, latesIn, lateCut } from './payroll-time'
 
 const attendance: Entity = {
-  key: 'attendance', label: 'Attendance', plural: 'Attendance', icon: 'calendar', description: 'Daily attendance with check-in / check-out. Staff can mark and correct entries.',
+  key: 'attendance', label: 'Attendance', plural: 'Attendance', icon: 'calendar', seedAfter: ['employees', 'shifts', 'roster', 'holidays'],
+  description: 'Daily attendance from the fingerprint machine or marked by hand. Late marks and overtime are worked out from each person’s shift; overtime is paid once approved.',
   titleField: 'employee', subtitleField: 'date', defaultSort: { key: 'date', dir: 'desc' },
-  fields: [f.date('date', 'Date', { required: true }), f.ref('employee', 'Employee', 'employees', { required: true }), f.sel('status', 'Status', ['Present', 'Absent', 'Half Day', 'Leave', 'WFH'], { tabs: true, required: true }), f.text('checkIn', 'Check-in'), f.text('checkOut', 'Check-out')],
-  seed: (r) => A(14).flatMap((d) => A(N.employees).map((e) => { const st = r.pick(['Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Absent', 'Half Day', 'Leave', 'WFH']); const p = ['Present', 'Half Day', 'WFH'].includes(st); return { date: r.day(-d), employee: `employees-${e + 1}`, status: st, checkIn: p ? `09:${String(r.int(0, 45)).padStart(2, '0')}` : '', checkOut: p ? (st === 'Half Day' ? '13:30' : `18:${String(r.int(0, 50)).padStart(2, '0')}`) : '' } })),
+  actions: [
+    { label: 'Approve overtime', icon: 'check', tone: 'green', verb: 'approved overtime for', when: (r) => r.otStatus === 'Pending', patch: () => ({ otStatus: 'Approved' }) },
+    { label: 'Reject overtime', icon: 'flag', tone: 'red', verb: 'rejected overtime for', when: (r) => r.otStatus === 'Pending', patch: () => ({ otStatus: 'Rejected' }) },
+  ],
+  fields: [f.date('date', 'Date', { required: true }), f.ref('employee', 'Employee', 'employees', { required: true }), f.sel('status', 'Status', ['Present', 'Absent', 'Half Day', 'Leave', 'WFH', 'Week off', 'Holiday'], { tabs: true, required: true }),
+    f.text('checkIn', 'Check-in', { hint: '24-hour, e.g. 09:28' }), f.text('checkOut', 'Check-out', { hint: '24-hour, e.g. 18:45' }), f.calc('shift', 'Shift', 'text', { hideInTable: true }), f.calc('hours', 'Hours worked'),
+    f.calc('lateMins', 'Late (min)'), f.calc('earlyMins', 'Left early (min)', 'number', { hideInTable: true }), f.calc('otHours', 'Overtime (h)'), f.sel('otStatus', 'Overtime approval', ['', 'Pending', 'Approved', 'Rejected'], { hideInTable: true, filter: true }),
+    f.sel('source', 'Source', ['Device', 'Manual', 'Self'], { hideInTable: true, filter: true })],
+  compute: (a) => {
+    const code = shiftOf(a.employee, a.date), on = ['Present', 'WFH', 'Half Day'].includes(a.status)
+    const t = on ? dayTime(a.checkIn, a.checkOut, code, a.date) : { worked: 0, lateMins: 0, earlyMins: 0, otHours: 0 }
+    return { shift: shiftByCode(code)?.name ?? (code === OFF ? 'Week off' : code), hours: Math.round(t.worked / 6) / 10, lateMins: a.status === 'Half Day' ? 0 : t.lateMins, earlyMins: a.status === 'Half Day' ? 0 : t.earlyMins, otHours: t.otHours, otStatus: t.otHours > 0 ? (a.otStatus || 'Pending') : '' }
+  },
+  seed: (r) => A(14).flatMap((d) => A(N.employees).map((e) => {
+    const date = r.day(-d), emp = `employees-${e + 1}`, code = shiftOf(emp, date), s = shiftByCode(code)
+    let st = r.pick(['Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Present', 'Absent', 'Half Day', 'Leave', 'WFH'])
+    const late = r.pick([-14, -10, -8, -5, -3, -1, 2, 4, 6, 8, 18]), stay = r.pick([2, 6, 10, 15, 20, 25, 35, 45, 70, 140])
+    if (holidayOn(date)) st = 'Holiday'
+    else if (code === OFF || !s) st = (e === 8 && d % 2 === 0) ? 'Present' : 'Week off'
+    const on = ['Present', 'Half Day', 'WFH'].includes(st), sh = s ?? shiftByCode('G')!
+    const a = toMin(sh.start) + late, b = st === 'Half Day' ? toMin(sh.start) + 240 : toMin(sh.end) + stay
+    return { date, employee: emp, status: st, checkIn: on ? hhmm(a) : '', checkOut: on ? hhmm(b) : '', source: st === 'WFH' ? 'Self' : 'Device', otStatus: d > 3 ? (d % 5 === 0 ? 'Rejected' : 'Approved') : 'Pending' }
+  })),
 }
 
 const leaves: Entity = {
@@ -37,17 +60,18 @@ export function structureFromSalary(salary: number) {
 export function split(p: Row) {
   const lop = Math.min(MONTH_DAYS, Math.max(0, +p.lopDays || 0)), fac = (MONTH_DAYS - lop) / MONTH_DAYS
   const full = (+p.basic || 0) + (+p.hra || 0) + (+p.allowances || 0)
-  const basic = Math.round((+p.basic || 0) * fac), gross = Math.round(full * fac), lopCut = full - gross
+  const basic = Math.round((+p.basic || 0) * fac), paid = Math.round(full * fac), lopCut = full - paid, otPay = otPayFor(full, +p.otHours || 0), gross = paid + otPay
   const pf = Math.round(Math.min(basic, 15000) * 0.12), esi = gross <= 21000 ? Math.round(gross * 0.0075) : 0, pt = gross > 15000 ? 200 : 0
   const tds = Math.min(Math.max(0, gross - pf - esi - pt), monthlyTds(p.employee, structureOf(p), p.payDate))
   const advance = Math.max(0, Math.min(+p.advance || 0, gross - pf - esi - pt - tds))
   const esiEmployer = gross <= 21000 ? Math.round(gross * 0.0325) : 0
-  return { gross, pf, esi, pt, tds, advance, net: gross - pf - esi - pt - tds - advance, esiEmployer, lopCut, ctc: gross + pf + esiEmployer }
+  return { gross, pf, esi, pt, tds, advance, net: gross - pf - esi - pt - tds - advance, esiEmployer, lopCut, otPay, ctc: gross + pf + esiEmployer }
 }
 /** Unpaid days for one person in one month, from the attendance register. */
 export function lopFrom(att: Row[], emp: string, month: string) {
-  return att.filter((a) => a.employee === emp && String(a.date).startsWith(month)).reduce((n, a) => n + (a.status === 'Absent' ? 1 : a.status === 'Half Day' ? 0.5 : 0), 0)
+  return att.filter((a) => a.employee === emp && String(a.date).startsWith(month)).reduce((n, a) => n + (a.status === 'Absent' ? 1 : a.status === 'Half Day' ? 0.5 : 0), 0) + lateCut(latesIn(att, emp, month))
 }
+export { otFrom, latesIn, lateCut }
 /** Rough monthly cost of paying a return late: PF and ESI interest plus damages, TDS interest. Professional tax depends on the state. */
 export const LATE_RATE: Record<string, number> = { PF: 0.17 / 12, ESI: 0.17 / 12, TDS: 0.015 }
 
@@ -64,14 +88,15 @@ const payroll: Entity = {
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'PS-', pad: 4 }, defaultSort: { key: 'payDate', dir: 'desc' },
   exports: [bankFile, pfEcr, esiFile],
   actions: [
-    { label: 'Process', icon: 'zap', tone: 'blue', when: (r) => r.status === 'Draft', patch: (r) => ({ status: 'Processed', advance: advanceDue(r.employee, r.id) }) },
+    { label: 'Process', icon: 'zap', tone: 'blue', when: (r) => r.status === 'Draft', patch: (r) => ({ status: 'Processed', advance: advanceDue(r.employee, r.id), lopDays: lopFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)), otHours: otFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)) }) },
     { label: 'Mark paid', icon: 'cash', tone: 'green', when: (r) => r.status === 'Processed', patch: () => ({ status: 'Paid' }) },
   ],
   fields: [f.code('code', 'Payslip'), f.ref('employee', 'Employee', 'employees', { required: true }), f.text('period', 'Period', { required: true, hint: 'e.g. Nov 2026' }), f.date('payDate', 'Pay date', { required: true }), f.money('basic', 'Basic', { required: true }), f.money('hra', 'HRA'), f.money('allowances', 'Allowances'),
-    f.num('lopDays', 'Unpaid days', { hideInTable: true, hint: 'Filled from attendance: absent days, plus half of each half day. Salary is cut pro rata over 30 days.' }), f.calc('lopCut', 'Cut for unpaid days', 'money', { hideInTable: true }),
+    f.num('lopDays', 'Unpaid days', { hideInTable: true, hint: 'Filled from attendance: absent days, half of each half day, and half a day for every third late mark. Salary is cut pro rata over 30 days.' }), f.calc('lopCut', 'Cut for unpaid days', 'money', { hideInTable: true }),
+    f.num('otHours', 'Overtime hours', { hideInTable: true, hint: 'Approved overtime from attendance, paid at twice the hourly rate.' }), f.calc('otPay', 'Overtime pay', 'money', { hideInTable: true }),
     f.money('advance', 'Advance recovery', { hideInTable: true, hint: 'Filled from open salary advances when the payslip is processed.' }),
     f.calc('gross', 'Gross', 'money'), f.calc('pf', 'PF (12%)', 'money', { hideInTable: true }), f.calc('esi', 'ESI', 'money', { hideInTable: true }), f.calc('pt', 'Prof. tax', 'money', { hideInTable: true }), f.calc('tds', 'TDS', 'money', { hideInTable: true }), f.calc('net', 'Net pay', 'money'), f.sel('status', 'Status', ['Draft', 'Processed', 'Paid'], { tabs: true })],
-  compute: (p) => { const { gross, pf, esi, pt, tds, advance, net, lopCut } = split(p); return { gross, pf, esi, pt, tds, advance, net, lopCut } },
+  compute: (p) => { const { gross, pf, esi, pt, tds, advance, net, lopCut, otPay } = split(p); return { gross, pf, esi, pt, tds, advance, net, lopCut, otPay } },
   afterWrite: (p) => getRows('loans').filter((l) => l.employee === p.employee).forEach((l) => patchRow('loans', l.id, {})),
   stats: [{ label: 'Payslips', agg: 'count' }, { label: 'Gross payroll', agg: 'sum', field: 'gross', format: 'money' }, { label: 'Net payable', agg: 'sum', field: 'net', format: 'money' }, { label: 'TDS', agg: 'sum', field: 'tds', format: 'money' }],
   // Every month of the financial year so far (at least three), so Form 16 and the quarterly TDS return have real figures.
@@ -85,7 +110,7 @@ const payroll: Entity = {
       return get('employees').filter((e) => e.status !== 'Resigned').map((e) => {
         let advance = 0
         SEED_LOANS.filter((l) => l.employee === e.id && pay > issuedOn(l.ago)).forEach((l) => { const k = `${l.employee}${l.ago}`, done = paidBack[k] ?? 0, x = Math.min(l.emi, l.amount - done); if (x > 0) { advance += x; paidBack[k] = done + x } })
-        return { employee: e.id, period: label, payDate: pay, ...structureFromSalary(e.salary), lopDays: m === 0 ? lopFrom(get('attendance'), e.id, CUR) : r.pick([0, 0, 0, 0, 0, 0, 1, 2]), advance, status: m === 0 ? 'Draft' : 'Paid' }
+        return { employee: e.id, period: label, payDate: pay, ...structureFromSalary(e.salary), lopDays: m === 0 ? lopFrom(get('attendance'), e.id, CUR) : r.pick([0, 0, 0, 0, 0, 0, 1, 2]), otHours: m === 0 ? otFrom(get('attendance'), e.id, CUR) : ['employees-9', 'employees-11'].includes(e.id) ? [4, 6, 2, 8][m % 4] : 0, advance, status: m === 0 ? 'Draft' : 'Paid' }
       })
     })
   },
@@ -159,8 +184,8 @@ export const payrollMod: ModuleDef = {
   id: 'payroll', name: 'HR Payroll Management', short: 'HR & Payroll', icon: 'usercheck', accent: "#8A5A00", homeLabel: "Payroll run", quote: "Payroll eats three days every month and one slip means a compliance notice.", proof: [{ big: "2 hrs", label: "for payroll, down from 3 days" }, { big: "100%", label: "payroll accuracy" }],
   tagline: 'Payroll in 2 hours, not 3 days. Automated salary calculation, PF/ESI/TDS compliance and attendance in one place.',
   problem: 'Manual payroll errors & compliance challenges', results: '100% payroll accuracy | Process in 2 hrs instead of 3 days | Save ₹5–10L/yr',
-  features: ['Salaries worked out from attendance, with unpaid days cut automatically', 'Checks before you pay: undecided leave, missing UAN or bank details, big changes from last month', 'Process, download the bank transfer file and pay the whole team in three clicks', 'TDS from each person’s tax regime and declarations, with Form 16 and the quarterly 24Q', 'Staff self-service: payslips, leave balance, leave requests and tax declarations on their own login', 'PF ECR and ESI contribution files ready to upload, salary advances recovered automatically'],
-  entities: [employees, attendance, leaves, payroll, taxdecl, loans, statutory],
+  features: ['Salaries worked out from attendance, with unpaid days cut automatically', 'Checks before you pay: undecided leave, missing UAN or bank details, big changes from last month', 'Process, download the bank transfer file and pay the whole team in three clicks', 'TDS from each person’s tax regime and declarations, with Form 16 and the quarterly 24Q', 'Staff self-service: payslips, leave balance, leave requests and tax declarations on their own login', 'PF ECR and ESI contribution files ready to upload, salary advances recovered automatically', 'Attendance from your fingerprint machine: eSSL, ZKTeco and others, as CSV, text or Excel', 'Shifts and a weekly roster, late marks by grace time, overtime approved and paid at double rate'],
+  entities: [employees, attendance, leaves, shifts, holidays, payroll, taxdecl, loans, statutory, roster],
   alerts: payrollAlerts,
   dashboard: [
     { type: 'kpi', label: 'Headcount', entity: 'employees', agg: 'count', where: (r) => r.status !== 'Resigned', icon: 'users', tone: 'blue', hint: 'Active employees' },
@@ -195,5 +220,9 @@ export function payrollAlerts(): Alert[] {
   if (switchers.length) out.push({ id: `regime-${switchers.length}`, level: 'info', title: `${switchers.length} ${switchers.length === 1 ? 'person' : 'people'} would pay less tax on the other regime`, detail: `₹${switchers.reduce((a, d) => a + (+d.saving || 0), 0).toLocaleString('en-IN')} a year in total`, to: '/m/payroll/p/tax', module: 'Payroll' })
   const mo = +today.slice(5, 7), proofs = getRows('taxdecl').filter((d) => d.fy === CUR_FY && d.status !== 'Verified')
   if (mo >= 1 && mo <= 3 && proofs.length) out.push({ id: `proofs-${proofs.length}-${today.slice(0, 7)}`, level: 'warn', title: `${proofs.length} investment ${proofs.length === 1 ? 'proof is' : 'proofs are'} not verified`, detail: 'Verify before the March payroll so the year’s TDS is right', to: '/m/payroll/e/taxdecl', module: 'Payroll' })
+  const att = getRows('attendance'), ot = att.filter((a) => a.otStatus === 'Pending')
+  if (ot.length) out.push({ id: `ot-${ot.length}-${today}`, level: 'info', title: `${ot.length} overtime ${ot.length === 1 ? 'entry needs' : 'entries need'} approval`, detail: `${ot.reduce((n, a) => n + (+a.otHours || 0), 0)} hours; only approved overtime is paid`, to: '/m/payroll', module: 'Payroll' })
+  const month = today.slice(0, 7), late = getRows('employees').filter((e) => e.status !== 'Resigned' && lateCut(latesIn(att, e.id, month)) > 0)
+  if (late.length) out.push({ id: `late-${late.length}-${month}`, level: 'info', title: `${late.length} ${late.length === 1 ? 'person has' : 'people have'} 3 or more late marks this month`, detail: 'Half a day is cut for every third late mark', to: '/m/payroll/e/attendance', module: 'Payroll' })
   return out
 }

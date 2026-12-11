@@ -10,6 +10,8 @@ import { payrollMod, split, lopFrom, LATE_RATE, payrollAlerts, structureFromSala
 import { CUR_FY, fyRange, bothRegimes, form16, leaveBalance, advanceDue, declOf, type TaxCalc } from './payroll-tax'
 import { bankRows, bankCsv, SALARY_ACCOUNT } from './payroll-files'
 import { useDesk, Page, KeyNumbers, Mini, Nothing, Li, more, sum, by, plural, type R } from './desk'
+import { otFrom, latesIn, lateCut, OT_RATE, LATE_RULE, addDays, mondayOf, shiftOf, shiftByCode, holidayOn, OFF, SHIFT_COLORS, otPayFor } from './payroll-time'
+import { RosterPage, ImportPunches } from './payroll-time-pages'
 
 const first = (n: string) => String(n ?? '').split(' ')[0]
 const name = (id: string) => refLabel('employees', id)
@@ -36,7 +38,9 @@ export function inWords(amount: number) {
 function earnings(p: Row) {
   const fac = (30 - Math.min(30, +p.lopDays || 0)) / 30, gross = +p.gross || 0
   const basic = Math.round((+p.basic || 0) * fac), hra = Math.round((+p.hra || 0) * fac)
-  return [['Basic', basic], ['House rent allowance', hra], ['Other allowances', Math.max(0, gross - basic - hra)]] as [string, number][]
+  const ot = +p.otPay || 0, lines = [['Basic', basic], ['House rent allowance', hra], ['Other allowances', Math.max(0, gross - ot - basic - hra)]] as [string, number][]
+  if (ot) lines.push([`Overtime, ${+p.otHours} h at ${OT_RATE}×`, ot])
+  return lines
 }
 
 export function PayslipSheet({ p }: { p: Row }) {
@@ -165,19 +169,25 @@ export function PayrollHome() {
   const noUan = active.filter((e) => !String(e.uan ?? '').trim())
   const noBank = active.filter((e) => !String(e.bankAccount ?? '').trim() || !String(e.ifsc ?? '').trim())
   const swings = run_.map((p) => { const b = prev.find((x) => x.employee === p.employee); const ch = b && +b.net ? ((+p.net - +b.net) / +b.net) * 100 : 0; return { p, ch } }).filter((x) => Math.abs(x.ch) >= 10)
-  const stale = drafts.filter((p) => +p.lopDays !== lopFrom(at, p.employee, month) || (+p.advance || 0) !== advanceDue(p.employee, p.id))
+  const stale = drafts.filter((p) => +p.lopDays !== lopFrom(at, p.employee, month) || (+p.otHours || 0) !== otFrom(at, p.employee, month) || (+p.advance || 0) !== advanceDue(p.employee, p.id))
+  const lateFolk = active.filter((e) => lateCut(latesIn(at, e.id, month)) > 0)
+  const otPend = by(at.filter((a) => a.otStatus === 'Pending'), (a) => -new Date(a.date))
+  const hourly = (emp: string) => { const e = em.find((x) => x.id === emp); return e ? otPayFor(+e.salary || 0, 1) : 0 }
+  const otMonth = at.filter((a) => String(a.date).startsWith(month) && a.otStatus === 'Approved')
   const advTotal = drafts.reduce((a, p) => a + advanceDue(p.employee, p.id), 0) + sum(run_.filter((p) => p.status !== 'Draft'), 'advance')
   const checks: { ok: boolean; text: ReactNode }[] = [
     { ok: !pendInMonth.length, text: pendInMonth.length ? <>{plural(pendInMonth.length, 'leave request')} in this month {pendInMonth.length === 1 ? 'is' : 'are'} undecided, so unpaid days may still change.</> : <>All leave for the month is decided.</> },
     { ok: !stale.length, text: stale.length ? <>{plural(stale.length, 'payslip')} {stale.length === 1 ? 'does' : 'do'} not match attendance or advances yet. Processing updates {stale.length === 1 ? 'it' : 'them'}.</> : <>Unpaid days match the attendance register{lopRows.length ? `: ${plural(lopRows.length, 'person', 'people')}, ${money(lopCut)} cut` : ''}.</> },
     { ok: !noBank.length, text: noBank.length ? <>{noBank.map((e) => e.name).slice(0, 2).join(', ')} {noBank.length === 1 ? 'has' : 'have'} no bank account on file, so {noBank.length === 1 ? 'is' : 'are'} left out of the bank file.</> : <>Everyone has a bank account and IFSC for the transfer file.</> },
     { ok: !noUan.length, text: noUan.length ? <>{plural(noUan.length, 'person', 'people')} {noUan.length === 1 ? 'has' : 'have'} no UAN for the PF return.</> : <>Everyone on PF has a UAN.</> },
+    { ok: !lateFolk.length, text: lateFolk.length ? <>{lateFolk.map((e) => first(e.name)).slice(0, 3).join(', ')}{lateFolk.length > 3 ? '…' : ''} {lateFolk.length === 1 ? 'has' : 'have'} {LATE_RULE.every}+ late marks: half a day is cut for every {LATE_RULE.every === 3 ? 'third' : `${LATE_RULE.every}th`}.</> : <>No one has {LATE_RULE.every} late marks this month.</> },
+    { ok: !otPend.length, text: otPend.length ? <>{plural(otPend.length, 'overtime entry', 'overtime entries')} ({otPend.reduce((n, a) => n + (+a.otHours || 0), 0)} h) {otPend.length === 1 ? 'waits' : 'wait'} for approval; only approved overtime is paid.</> : <>All overtime is decided{otMonth.length ? `: ${otMonth.reduce((n, a) => n + (+a.otHours || 0), 0)} h approved this month` : ''}.</> },
     { ok: !swings.length, text: swings.length ? <>{plural(swings.length, 'person', 'people')} {swings.length === 1 ? 'gets' : 'get'} 10% more or less than last month: {swings.slice(0, 2).map((x) => `${first(name(x.p.employee))} ${x.ch > 0 ? '+' : ''}${Math.round(x.ch)}%`).join(', ')}{swings.length > 2 ? '…' : ''}.</> : <>No one's pay moved more than 10% from last month.</> },
   ]
   const issues = checks.filter((c) => !c.ok).length
 
   const saveAll = (rows: R[], patch: (p: R) => R, msg: string, verb: string) => { rows.forEach((p) => put('payroll', patch(p), verb)); say(msg) }
-  const processAll = () => saveAll(drafts, (p) => ({ ...p, lopDays: lopFrom(at, p.employee, month), advance: advanceDue(p.employee, p.id), status: 'Processed' }), `${plural(drafts.length, 'payslip')} processed from attendance and advances`, 'processed')
+  const processAll = () => saveAll(drafts, (p) => ({ ...p, lopDays: lopFrom(at, p.employee, month), otHours: otFrom(at, p.employee, month), advance: advanceDue(p.employee, p.id), status: 'Processed' }), `${plural(drafts.length, 'payslip')} processed from attendance, overtime and advances`, 'processed')
   const payAll = () => saveAll(processed, (p) => ({ ...p, status: 'Paid' }), `${plural(processed.length, 'payslip')} marked paid`, 'paid')
   const br = bankRows(run_), bankTotal = br.ok.reduce((a, x) => a + (+x.p.net || 0), 0)
   const getBankFile = () => { const f = bankCsv(run_, month); download(f.name, f.text, f.type); say(`Bank file downloaded: ${plural(br.ok.length, 'transfer')}, ${money(bankTotal)}`) }
@@ -215,6 +225,19 @@ export function PayrollHome() {
       )}
       <WorkArea aside={<>
         {canPay && <Panel title="Alerts" kicker={openAlerts ? `${openAlerts} need a look` : 'All clear'} pad={false}><AlertList alerts={alerts} limit={4} /></Panel>}
+        {canPay && otPend.length > 0 && (
+          <Panel title="Overtime to approve" kicker={`${otPend.reduce((n, a) => n + (+a.otHours || 0), 0)} h pending`} action={can('attendance', 'edit') ? <Mini onClick={() => { otPend.forEach((a) => put('attendance', { ...a, otStatus: 'Approved' }, 'approved overtime for')); say(`${plural(otPend.length, 'overtime entry', 'overtime entries')} approved`) }}>Approve all</Mini> : undefined} pad={false}>
+            <ul className="px-5">
+              {otPend.slice(0, 4).map((a, i, arr) => (
+                <li key={a.id} className={`py-3 ${i < arr.length - 1 ? 'border-b border-line' : ''}`}>
+                  <p className="text-[13.5px] font-medium">{name(a.employee)} <span className="font-normal text-faint">· {a.otHours} h</span></p>
+                  <p className="text-[12px] text-mute">{fmtDate(a.date)} · {a.checkIn}–{a.checkOut} on {String(a.shift ?? '').toLowerCase() || 'shift'} · about {money(Math.round(hourly(a.employee) * (+a.otHours || 0)))}</p>
+                  {can('attendance', 'edit') && <div className="mt-2 flex gap-1.5"><Mini onClick={() => { put('attendance', { ...a, otStatus: 'Approved' }, 'approved overtime for'); say('Overtime approved') }}>Approve</Mini><Mini tone="no" onClick={() => { put('attendance', { ...a, otStatus: 'Rejected' }, 'rejected overtime for'); say('Overtime rejected') }}>Reject</Mini></div>}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
         <Panel title="Leave to approve" kicker={`${pend.length} pending`} pad={false}>
           {pend.length === 0 ? <Nothing>No pending requests.</Nothing> : (
             <ul className="px-5">
@@ -290,7 +313,7 @@ export function PayrollHome() {
             {lateCost > 0 && <p className="border-t border-line px-5 py-3 text-[12.5px]" style={{ color: C.bad }}>Late returns are adding about {money(Math.round(lateCost))} a month.</p>}
           </Panel>
         )}
-        <Panel title="Attendance" kicker="Last 14 days" action={more('/m/payroll/e/attendance', 'Register →')}>
+        <Panel title="Attendance" kicker="Last 14 days" action={<span className="flex gap-3">{more('/m/payroll/p/import', 'Import punches')}{more('/m/payroll/p/roster', 'Roster')}{more('/m/payroll/e/attendance', 'Register →')}</span>}>
           <p className="mb-3 text-[12.5px] text-mute">{present} of {todayAtt.length || em.length} in on {dates.length ? fmtDate(dates[dates.length - 1]) : 'the last day'}.</p>
           <Heat cols={dates.map((d) => d.slice(8))} rows={em.slice(0, 8).map((e) => ({ label: e.name, cells: dates.map((d) => { const a = at.find((x) => x.employee === e.id && x.date === d); return { v: a?.status ?? '', color: colorOf(a?.status), title: `${e.name} · ${d} · ${a?.status ?? 'no entry'}` } }) }))}
             legend={[{ label: 'Present', color: '#5f9a6c' }, { label: 'WFH', color: '#7aa5a0' }, { label: 'Half day', color: '#d1a24a' }, { label: 'Leave', color: '#7a8fbf' }, { label: 'Absent', color: '#c0564a' }]} />
@@ -374,6 +397,19 @@ export function MyPay() {
           <p className="mt-2 text-[12px]" style={{ color: lb && lb.left < days ? C.bad : undefined }}>{plural(days, 'day')}{lb ? `, ${lb.left} ${leave.type.toLowerCase()} left${lb.left < days ? ': the rest would be unpaid' : ''}` : ': unpaid, cut from salary'}.</p>
           <Button variant="primary" className="mt-3 w-full justify-center" onClick={applyLeave}>Send request</Button>
         </Panel>
+        <Panel title="My shifts" kicker="This week" pad={false}>
+          <ul className="grid grid-cols-7 gap-1 px-4 py-4 text-center">
+            {Array.from({ length: 7 }, (_, i) => addDays(mondayOf(todayISO()), i)).map((d, i) => { const c = shiftOf(me.id, d), s = shiftByCode(c), h = holidayOn(d); return (
+              <li key={d} title={h ? h.name : s ? `${s.name} ${s.start}–${s.end}` : 'Week off'}>
+                <p className="text-[11px] text-mute">{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]}</p>
+                <p className="mt-1 rounded py-1 text-[11.5px] font-semibold" style={{ background: h || c === OFF ? 'transparent' : SHIFT_COLORS[c] ?? C.info, color: h || c === OFF ? '#9aa3b2' : '#fff', border: h || c === OFF ? '1px dashed #c3cad6' : undefined, outline: d === todayISO() ? '2px solid var(--accent)' : undefined }}>{h ? 'Hol' : c === OFF ? 'Off' : c}</p>
+              </li>
+            ) })}
+          </ul>
+          {(() => { const s = shiftByCode(shiftOf(me.id, todayISO())); const mine = at.filter((a) => a.employee === me.id && String(a.date).startsWith(mo)); const lates = latesIn(at, me.id, mo), ot = mine.filter((a) => a.otStatus === 'Approved').reduce((n, a) => n + (+a.otHours || 0), 0), otp = mine.filter((a) => a.otStatus === 'Pending').reduce((n, a) => n + (+a.otHours || 0), 0); return (
+            <p className="border-t border-line px-5 py-3 text-[12.5px] text-mute">{s ? `Today ${s.start}–${s.end}. ` : 'Off today. '}{plural(lates, 'late mark')} this month{lates >= LATE_RULE.every - 1 ? <span style={{ color: C.warn }}> (every {LATE_RULE.every === 3 ? 'third' : `${LATE_RULE.every}th`} costs half a day)</span> : null}. Overtime {ot} h approved{otp ? `, ${otp} h waiting` : ''}.</p>
+          ) })()}
+        </Panel>
         <Panel title="Leave balance" kicker={todayISO().slice(0, 4)} pad={false}>
           <ul className="px-5">{bal.map((b, i) => (
             <Li key={b.type} last={i === bal.length - 1}>
@@ -388,7 +424,7 @@ export function MyPay() {
           <ul className="px-5">
             {slips.slice(0, 6).map((p, i, a) => (
               <Li key={p.id} last={i === a.length - 1}>
-                <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{p.period}</p><p className="text-[12px] text-mute">Gross {money(+p.gross)}{+p.tds ? ` · TDS ${money(+p.tds)}` : ''}{+p.advance ? ` · advance ${money(+p.advance)}` : ''}{+p.lopDays ? ` · ${p.lopDays} unpaid ${+p.lopDays === 1 ? 'day' : 'days'}` : ''}</p></div>
+                <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{p.period}</p><p className="text-[12px] text-mute">Gross {money(+p.gross)}{+p.tds ? ` · TDS ${money(+p.tds)}` : ''}{+p.otPay ? ` · overtime ${money(+p.otPay)}` : ''}{+p.advance ? ` · advance ${money(+p.advance)}` : ''}{+p.lopDays ? ` · ${p.lopDays} unpaid ${+p.lopDays === 1 ? 'day' : 'days'}` : ''}</p></div>
                 <p className="mono text-[14px] font-semibold">{money(+p.net)}</p>
                 <Mini onClick={() => { setF16(false); setSlip(p) }}>View</Mini>
               </Li>
@@ -483,4 +519,6 @@ if (payslipEntity) payslipEntity.print = (r) => <PayslipSheet p={r} />
 payrollMod.pages = [
   { path: 'my-pay', label: 'My pay', icon: 'usercheck', element: <MyPay />, roles: ['owner', 'manager', 'staff'] },
   { path: 'tax', label: 'Tax & Form 16', icon: 'calc', element: <TaxPage />, roles: ['owner', 'manager'] },
+  { path: 'roster', label: 'Shift roster', icon: 'clock', element: <RosterPage />, roles: ['owner', 'manager'] },
+  { path: 'import', label: 'Import punches', icon: 'sheet', element: <ImportPunches />, roles: ['owner', 'manager'] },
 ]
