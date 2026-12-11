@@ -3,8 +3,12 @@ import {
   useRows, getEntity, refLabel, save, useAuth, permsFor, Link, Badge, Avatar, PageHeader,
   Panel, Brief, Hl, Figure, Spark, Bullet, SegBar, Dumbbell, Stepper, Heat, BarRows, Dot, C,
   money, moneyCompact, fmtDate, daysBetween, todayISO, lastMonths, Modal, Button,
+  MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
 import { reminderText } from './payments'
+import { ROUTING, SLA_HOURS, nextLevel, delegationAlerts } from './delegation'
+import { impactOf, recordReading, attain } from './kpi'
+import { split, lopFrom, LATE_RATE, payrollAlerts } from './payroll'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -20,7 +24,8 @@ function useAct() {
     setMsg(toast); setTimeout(() => setMsg(''), 2200)
   }
   const toast = msg ? <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 bg-ink px-4 py-2.5 text-[13px] text-paper shadow-lg">{msg}</div> : null
-  return { can, run, toast, user }
+  const flash = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 2200) }
+  return { can, run, toast, user, flash }
 }
 
 function Page({ title, kicker, children, toast }: { title: string; kicker: string; children: ReactNode; toast?: ReactNode }) {
@@ -36,43 +41,127 @@ const Nothing = ({ children }: { children: ReactNode }) => <p className="py-6 te
 const more = (to: string, label: string) => <Link to={to} className="text-accent-ink underline-offset-2 hover:underline">{label}</Link>
 
 /* ───────────── Delegation ───────────── */
+const first = (n: string) => String(n ?? '').split(' ')[0]
+/** What happened lately, newest first: the module's own dated events plus anything done in this session. */
+type Ev = { at: string; text: ReactNode; tone?: Tone; who?: string; to?: string }
+function Recent({ events, title = 'What happened lately' }: { events: Ev[]; title?: string }) {
+  const live = (useRows('_activity') as R[]).filter((a) => Date.now() - +new Date(a.at) < 6 * 3600e3 && a.label).slice(0, 4)
+    .map((a): Ev => ({ at: a.at, text: <>{String(a.action).replace(/^./, (c) => c.toUpperCase())} {String(a.entity).toLowerCase()} “{a.label}”</>, who: first(a.user), tone: 'blue' as Tone }))
+  const items: TimelineItem[] = [...live, ...events].filter((e) => e.at).map((e, i) => ({ id: `${i}-${e.at}`, at: String(e.at), title: e.text, who: e.who, tone: e.tone, to: e.to }))
+  return <Panel title={title} kicker="Timeline" pad={false}><TimelineList items={items} limit={9} /></Panel>
+}
+/** A preview of a message before it goes: nothing leaves the demo. */
+function MessagePreview({ draft, setDraft, onSend }: { draft: { to: string; body: string } | null; setDraft: (d: { to: string; body: string } | null) => void; onSend: () => void }) {
+  return (
+    <Modal open={!!draft} onClose={() => setDraft(null)} title={draft ? `Preview: WhatsApp to ${draft.to}` : ''}
+      footer={<><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" onClick={onSend}>Mark as sent</Button></>}>
+      <p className="mb-2 text-[12.5px] text-mute">This is the message they get, and you can edit it. In the demo nothing is sent; when we set this up for you it goes from your WhatsApp Business number.</p>
+      <textarea value={draft?.body ?? ''} onChange={(e) => draft && setDraft({ ...draft, body: e.target.value })} rows={6} className="w-full border border-line2 bg-paper p-2 text-[13px] text-ink" />
+    </Modal>
+  )
+}
+const pctTxt = (n: number) => `${Math.round(n)}%`
+
 export function DelegationHome() {
-  const ap = useRows('approvals'), tk = useRows('delegations'), { can, run, toast } = useAct()
+  const ap = useRows('approvals'), tk = useRows('delegations'), ch = useRows('checklists'), { can, run, toast, user } = useAct()
+  const today = todayISO()
   const pending = by(ap.filter((r) => r.status === 'Pending'), (r) => +new Date(r.submittedOn))
+  const ageOf = (r: R) => daysBetween(r.submittedOn, today)
+  const overSla = pending.filter((r) => ageOf(r) * 24 >= SLA_HOURS)
   const decided = by(ap.filter((r) => r.hoursTaken), (r) => +new Date(r.submittedOn))
   const avg = decided.length ? sum(decided, 'hoursTaken') / decided.length : 0
   const held = sum(pending, 'amount')
   const open = tk.filter((t) => !['Completed', 'Approved', 'Rejected'].includes(t.status))
   const overdue = open.filter((t) => t.timing === 'Overdue')
-  const load = new Map<string, { n: number; late: number }>()
-  open.forEach((t) => { const x = load.get(t.assignedTo) ?? { n: 0, late: 0 }; x.n++; if (t.timing === 'Overdue') x.late++; load.set(t.assignedTo, x) })
-  const loadRows = [...load.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 6)
+  const due = ch.filter((c) => c.state === 'Due')
+
+  // Weekly MIS: everything that fell due in the last four weeks, per person — done on time, done late, or not done.
+  const since = (() => { const d = new Date(); d.setDate(d.getDate() - 28); return d.toISOString().slice(0, 10) })()
+  const mis = new Map<string, { plan: number; ok: number; late: number }>()
+  const add = (who: string, plan: number, ok: number, late: number) => { const x = mis.get(who) ?? { plan: 0, ok: 0, late: 0 }; x.plan += plan; x.ok += ok; x.late += late; mis.set(who, x) }
+  tk.forEach((t) => {
+    if (!t.dueDate || t.dueDate > today || t.dueDate < since || t.status === 'Rejected') return
+    const done = ['Completed', 'Approved'].includes(t.status)
+    add(t.assignedTo, 1, done && (!t.doneOn || t.doneOn <= t.dueDate) ? 1 : 0, done && t.doneOn && t.doneOn > t.dueDate ? 1 : 0)
+  })
+  ch.forEach((c) => add(c.doer, +c.planned || 0, +c.onTime || 0, +c.late || 0))
+  const team = by([...mis.entries()].filter(([, v]) => v.plan > 0).map(([id, v]) => ({ id, ...v, okP: (v.ok / v.plan) * 100, lateP: (v.late / v.plan) * 100, missP: ((v.plan - v.ok - v.late) / v.plan) * 100 })), (x) => x.okP)
+  const tot = team.reduce((a, x) => ({ plan: a.plan + x.plan, ok: a.ok + x.ok }), { plan: 0, ok: 0 })
+  const onTimeAll = tot.plan ? (tot.ok / tot.plan) * 100 : 0
+
+  const [draft, setDraft] = useState<{ to: string; body: string; t: R } | null>(null)
+  const nudge = (t: R) => {
+    const late = daysBetween(t.dueDate, today), who = refLabel('employees', t.assignedTo)
+    setDraft({ t, to: who, body: `Hi ${first(who)}, a reminder about "${t.title}". It was due on ${fmtDate(t.dueDate)} and is now ${plural(late, 'day')} late. Please update the status today, or tell me what is blocking it.\n\n${first(user?.name ?? '')}` })
+  }
+  const sendNudge = () => { if (!draft) return; run('delegations', { ...draft.t, lastNudged: today }, `Nudge to ${draft.to} marked as sent (demo)`, 'nudged'); setDraft(null) }
+  const decide = (r: R, status: 'Approved' | 'Rejected') => { const age = ageOf(r); run('approvals', { ...r, status, decidedOn: today, hoursTaken: age === 0 ? 2 : age * 24 }, `${status} — ${r.title}`, status.toLowerCase()) }
   const steps = ['L1 Manager', 'L2 Director', 'L3 Owner']
+  const rupees = (n: number) => n >= 1e5 ? `₹${(n / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 1 })} lakh` : money(n)
+  const events: Ev[] = [
+    ...ap.map((r) => r.status === 'Pending' ? { at: r.submittedOn, text: <>{first(refLabel('employees', r.requestedBy))} asked for approval: {r.title}{+r.amount ? ` (${moneyCompact(+r.amount)})` : ''}</>, tone: 'amber' as Tone } : { at: r.decidedOn, text: <>{r.title} {String(r.status).toLowerCase()}{+r.amount ? ` (${moneyCompact(+r.amount)})` : ''}</>, tone: r.status === 'Approved' ? 'green' as Tone : 'red' as Tone }),
+    ...tk.filter((t) => t.doneOn).map((t) => ({ at: t.doneOn, text: <>{first(refLabel('employees', t.assignedTo))} finished {t.title}{t.dueDate && t.doneOn > t.dueDate ? ', late' : ''}</>, tone: t.doneOn > t.dueDate ? 'amber' as Tone : 'green' as Tone })),
+    ...tk.filter((t) => t.lastNudged).map((t) => ({ at: t.lastNudged, text: <>Reminder sent to {first(refLabel('employees', t.assignedTo))} about {t.title}</>, tone: 'blue' as Tone })),
+    ...ch.filter((c) => c.lastDone).map((c) => ({ at: c.lastDone, text: <>{first(refLabel('employees', c.doer))} ticked off {c.task}</>, tone: 'slate' as Tone })),
+  ]
+
   return (
     <Page title="Decision desk" kicker="Delegation System" toast={toast}>
+      <MessagePreview draft={draft} setDraft={(d) => setDraft(d && draft ? { ...draft, ...d } : null)} onSend={sendNudge} />
       <Brief kicker="Today">
-        {pending.length ? <><Hl tone="warn">{plural(pending.length, 'request')}</Hl> {pending.length === 1 ? 'is' : 'are'} waiting on a decision{held ? <>, holding up <Hl>{moneyCompact(held)}</Hl></> : null}.</> : <>Nothing is waiting on you.</>}{' '}
-        Decisions are taking <Hl tone={avg <= 24 ? 'good' : 'bad'}>{Math.round(avg)} hours</Hl> on average{overdue.length ? <>, and <Hl tone="bad">{plural(overdue.length, 'task')}</Hl> {overdue.length === 1 ? 'is' : 'are'} past due.</> : '.'}
+        {pending.length ? <><Hl tone="warn">{plural(pending.length, 'request')}</Hl> {pending.length === 1 ? 'is' : 'are'} waiting on a decision{held ? <>, holding up <Hl>{moneyCompact(held)}</Hl></> : null}{overSla.length ? <>; <Hl tone="bad">{overSla.length}</Hl> {overSla.length === 1 ? 'has' : 'have'} passed the 48-hour limit.</> : '.'}</> : <>Nothing is waiting on you.</>}{' '}
+        Your team did <Hl tone={onTimeAll >= 80 ? 'good' : onTimeAll >= 65 ? 'warn' : 'bad'}>{pctTxt(onTimeAll)}</Hl> of its work on time over the last four weeks.
       </Brief>
-      <Grid>
-        <Stack>
-          <Panel title="Waiting for a decision" kicker={`${pending.length} open`} action={more('/m/delegation/e/approvals', 'All approvals →')} pad={false}>
+      <MetricRow className="mb-5" metrics={[
+        { label: 'Money waiting on you', icon: 'rupee', to: '/m/delegation/e/approvals', value: moneyCompact(held), sub: plural(pending.length, 'request') },
+        { label: 'Average decision time', icon: 'clock', value: <>{Math.round(avg)}<span className="text-[16px] text-mute"> hrs</span></>, tone: avg <= 24 ? 'green' : 'red', sub: avg <= 24 ? 'Inside your 24-hour goal' : `${Math.round(avg - 24)} hrs over your 24-hour goal` },
+        { label: 'Work done on time', icon: 'check', to: '/m/delegation/e/delegations', value: pctTxt(onTimeAll), tone: onTimeAll >= 80 ? 'green' : onTimeAll >= 65 ? 'amber' : 'red', sub: `${tot.ok} of ${tot.plan} items, last 4 weeks` },
+        { label: 'Checklist due now', icon: 'list', to: '/m/delegation/e/checklists', value: <>{due.length}<span className="text-[16px] text-mute"> / {ch.length}</span></>, tone: due.length ? 'amber' : 'green', sub: `${overdue.length} delegated ${overdue.length === 1 ? 'task' : 'tasks'} past due` },
+      ]} />
+      <WorkArea aside={<>
+          <Panel title="Alerts" kicker="Needs you" pad={false}><AlertList alerts={delegationAlerts()} limit={4} /></Panel>
+          <Panel title="Team scorecard" kicker="Last 4 weeks · tasks and checklists" pad={false}>
+            <table className="tbl w-full"><thead><tr><th>Person</th><th className="num">On time</th><th className="num">Late</th><th className="num">Not done</th></tr></thead><tbody>
+              {team.slice(0, 7).map((x) => (
+                <tr key={x.id}>
+                  <td><p className="truncate text-[13px] font-medium">{refLabel('employees', x.id)}</p><p className="text-[11.5px] text-faint">{plural(x.plan, 'item')}</p></td>
+                  <td className="num mono" style={{ color: x.okP >= 80 ? C.good : x.okP >= 65 ? C.warn : C.bad }}>{pctTxt(x.okP)}</td>
+                  <td className="num mono text-mute">{pctTxt(x.lateP)}</td>
+                  <td className="num mono" style={{ color: x.missP > 15 ? C.bad : undefined }}>{pctTxt(x.missP)}</td>
+                </tr>
+              ))}
+            </tbody></table>
+            <p className="px-5 py-3 text-[12px] text-faint">Lowest on-time score first. This is the weekly review sheet many owners keep by hand.</p>
+          </Panel>
+          <Panel title="Who decides what" kicker="Approval routing">
+            <ul className="space-y-2.5 text-[13px]">
+              {ROUTING.map((x, i) => (
+                <li key={x.level} className="flex items-center justify-between gap-3"><span className="text-mute">{i === 0 ? `Up to ${rupees(x.upTo)}` : x.upTo === Infinity ? `Above ${rupees(ROUTING[i - 1].upTo)}` : `Up to ${rupees(x.upTo)}`}</span><span className="font-medium">{x.level}</span></li>
+              ))}
+              <li className="flex items-center justify-between gap-3 border-t border-line pt-2.5"><span className="text-mute">Undecided after 48 hrs</span><span className="font-medium">Moves up one level</span></li>
+            </ul>
+            <div className="mt-4 flex items-end justify-between"><p className="text-[12px] text-faint">Last {decided.length} decisions, in hours</p><Spark data={decided.map((r) => +r.hoursTaken)} w={120} /></div>
+          </Panel>
+          <Recent events={events} />
+      </>}>
+          <Panel title="Waiting for a decision" kicker={`${pending.length} open · oldest first`} action={more('/m/delegation/e/approvals', 'All approvals →')} pad={false}>
             {pending.length === 0 ? <Nothing>All clear — every request has been decided.</Nothing> : (
               <ul className="px-5">
-                {pending.slice(0, 7).map((r, i) => {
-                  const age = daysBetween(r.submittedOn, todayISO()), lv = Math.max(0, steps.indexOf(r.level))
+                {pending.slice(0, 6).map((r, i, a) => {
+                  const age = ageOf(r), lv = Math.max(0, steps.indexOf(r.level)), late = age * 24 >= SLA_HOURS
                   return (
-                    <Row key={r.id} last={i === Math.min(pending.length, 7) - 1}>
+                    <Row key={r.id} last={i === a.length - 1}>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14px] font-medium">{r.title}</p>
                         <p className="mt-0.5 text-[12.5px] text-mute">{refLabel('employees', r.requestedBy)} · {r.type}{r.amount ? <> · <span className="mono">{money(r.amount)}</span></> : null}</p>
                         <div className="mt-2"><Stepper steps={steps} current={lv} /></div>
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className="mono text-[12.5px]" style={{ color: age > 3 ? C.bad : age > 1 ? C.warn : undefined }}>{age === 0 ? 'today' : `${age}d waiting`}</p>
-                        {can('approvals', 'edit') && <div className="mt-2 flex justify-end gap-1.5">
-                          <Mini onClick={() => run('approvals', { ...r, status: 'Approved', decidedOn: todayISO(), hoursTaken: age === 0 ? 2 : age * 24 }, `Approved — ${r.title}`, 'approved')}>Approve</Mini>
-                          <Mini tone="no" onClick={() => run('approvals', { ...r, status: 'Rejected', decidedOn: todayISO(), hoursTaken: age === 0 ? 2 : age * 24 }, `Rejected — ${r.title}`, 'rejected')}>Reject</Mini>
+                        <p className="mono text-[12.5px]" style={{ color: late ? C.bad : age > 0 ? C.warn : undefined }}>{age === 0 ? 'today' : `${age}d waiting`}{late ? ' · over 48 hrs' : ''}</p>
+                        {can('approvals', 'edit') && <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                          <Mini onClick={() => decide(r, 'Approved')}>Approve</Mini>
+                          <Mini tone="no" onClick={() => decide(r, 'Rejected')}>Reject</Mini>
+                          {late && r.level !== 'L3 Owner' && <Mini tone="no" onClick={() => run('approvals', { ...r, level: nextLevel(r.level) }, `Moved up to ${nextLevel(r.level)}`, 'escalated')}>Escalate</Mini>}
                         </div>}
                       </div>
                     </Row>
@@ -87,83 +176,159 @@ export function DelegationHome() {
                 {by(overdue, (t) => +new Date(t.dueDate)).slice(0, 5).map((t, i, a) => (
                   <Row key={t.id} last={i === a.length - 1}>
                     <Avatar name={refLabel('employees', t.assignedTo)} size={28} />
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{t.title}</p><p className="text-[12.5px] text-mute">{refLabel('employees', t.assignedTo)} · {t.department}</p></div>
-                    <div className="text-right"><p className="mono text-[12.5px]" style={{ color: C.bad }}>{daysBetween(t.dueDate, todayISO())}d late</p><p className="text-[12px] text-faint">{t.priority}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{t.title}</p><p className="text-[12.5px] text-mute">{refLabel('employees', t.assignedTo)} · {t.priority} priority{t.lastNudged === today ? ' · nudged today' : ''}</p></div>
+                    <p className="mono shrink-0 text-[12.5px]" style={{ color: C.bad }}>{daysBetween(t.dueDate, today)}d late</p>
+                    {can('delegations', 'edit') && <Mini onClick={() => nudge(t)}>Nudge</Mini>}
                   </Row>
                 ))}
               </ul>
             )}
           </Panel>
-        </Stack>
-        <Stack>
-          <Panel title="Decision speed" kicker="Goal: 24 hours">
-            <Figure label="Average turnaround" value={<>{Math.round(avg)}<span className="text-[18px] text-mute"> hrs</span></>} tone={avg <= 24 ? 'green' : 'red'} sub={avg <= 24 ? 'Inside your goal' : `${Math.round(avg - 24)} ${Math.round(avg - 24) === 1 ? 'hr' : 'hrs'} over goal`} />
-            <div className="mt-4"><Bullet value={Math.min(avg, 72)} max={72} target={24} color={avg <= 24 ? C.good : C.bad} /></div>
-            <div className="mt-4 flex items-end justify-between"><p className="text-[12px] text-faint">Last {decided.length} decisions</p><Spark data={decided.map((r) => +r.hoursTaken)} w={120} /></div>
+          <Panel title="Checklist due now" kicker="Recurring work" action={more('/m/delegation/e/checklists', 'All checklists →')} pad={false}>
+            {due.length === 0 ? <Nothing>Every checklist item is done for this cycle.</Nothing> : (
+              <ul className="px-5">
+                {due.slice(0, 5).map((c, i, a) => (
+                  <Row key={c.id} last={i === a.length - 1}>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{c.task}</p><p className="text-[12.5px] text-mute">{refLabel('employees', c.doer)} · {c.frequency} · last done {c.lastDone ? fmtDate(c.lastDone) : 'never'}</p></div>
+                    {can('checklists', 'edit') && <Mini onClick={() => run('checklists', { ...c, lastDone: today, planned: (+c.planned || 0) + 1, onTime: (+c.onTime || 0) + 1 }, `Ticked off — ${c.task}`, 'ticked off')}>Mark done</Mini>}
+                  </Row>
+                ))}
+              </ul>
+            )}
           </Panel>
-          <Panel title="Who is holding work" kicker="Open tasks">
-            <BarRows rows={loadRows.map(([id, v]) => ({ label: refLabel('employees', id), value: v.n, color: v.late ? C.warn : undefined, right: <>{v.n}{v.late ? <span style={{ color: C.bad }}> · {v.late} late</span> : null}</> }))} />
-          </Panel>
-        </Stack>
-      </Grid>
+      </WorkArea>
     </Page>
   )
 }
 
 /* ───────────── KPI ───────────── */
 export function KpiHome() {
-  const ks = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts'), { can, run, toast } = useAct()
+  const ks = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts'), { can, run, toast, user, flash } = useAct()
   const off = ks.filter((k) => k.status === 'Off Track'), risk = ks.filter((k) => k.status === 'At Risk'), ok = ks.filter((k) => k.status === 'On Track')
-  const worst = by(ks, (k) => +k.attainment)[0]
   const series = (id: string) => by(rd.filter((x) => x.kpi === id), (x) => +new Date(x.date)).map((x) => +x.value)
   const cats = [...new Set(ks.map((k) => k.category))]
   const alerts = by(al.filter((a) => a.status !== 'Resolved'), (a) => ['Critical', 'High', 'Medium', 'Low'].indexOf(a.severity))
   const col = (s: string) => s === 'On Track' ? C.good : s === 'At Risk' ? C.warn : C.bad
-  const fmt = (k: R, v: number) => (String(k.unit).startsWith('₹') ? `₹${Number(v).toLocaleString('en-IN')}${String(k.unit).slice(1)}` : `${Number(v).toLocaleString('en-IN')}${k.unit ? ' ' + k.unit : ''}`)
+  const fmt = (k: R, v: number) => (String(k.unit).startsWith('₹') ? `₹${Number(v).toLocaleString('en-IN')}${String(k.unit).slice(1)}` : `${Number(v).toLocaleString('en-IN')}${k.unit ? (k.unit === '%' ? '%' : ' ' + k.unit) : ''}`)
+  const healthTrend = (() => { const dates = [...new Set(rd.map((x) => String(x.date)))].sort(); return dates.map((d) => { const xs = rd.filter((x) => x.date === d); return xs.reduce((a, x) => { const k = ks.find((y) => y.id === x.kpi); return a + (k ? Math.min(100, attain(+k.target, +x.value, k.direction === 'Lower')) : 0) }, 0) / (xs.length || 1) }) })()
+  const health = ks.length ? Math.round(ks.reduce((a, k) => a + Math.min(100, +k.attainment || 0), 0) / ks.length) : 0
+  const costs = by(ks.map((k) => ({ k, imp: impactOf(k, ks) })).filter((x) => x.imp) as { k: R; imp: { amount: number; text: string } }[], (x) => -x.imp.amount)
+  const atStake = costs.reduce((a, x) => a + x.imp.amount, 0)
+  const top = costs[0]
+  /** Where the number lands next period if the last three readings keep their pace. */
+  const forecast = (k: R) => {
+    const s = series(k.id).slice(-3); if (s.length < 2) return null
+    const step = (s[s.length - 1] - s[0]) / (s.length - 1), next = +k.actual + step
+    const hits = k.direction === 'Lower' ? next <= +k.target : next >= +k.target
+    return { next, hits, label: k.status === 'On Track' ? (hits ? 'Stays on goal' : 'May slip') : hits ? 'Back on goal' : 'Still short' }
+  }
+  const owners = by([...new Set(ks.map((k) => k.owner))].map((o) => { const mine = ks.filter((k) => k.owner === o); return { o, n: mine.length, bad: mine.filter((k) => k.status !== 'On Track').length } }), (x) => -x.bad).filter((x) => x.bad > 0)
+
+  const [upd, setUpd] = useState<{ k: R; v: string } | null>(null)
+  const saveUpd = () => {
+    if (!upd || upd.v === '' || isNaN(+upd.v)) return
+    const k = upd.k, v = +upd.v
+    recordReading(k, v, (key, row) => { const e = getEntity(key); if (e && user) save(e, row, user.name) })
+    flash(`${k.name} updated to ${fmt(k, v)}`)
+    setUpd(null)
+  }
+  const [digest, setDigest] = useState<string | null>(null)
+  const openDigest = () => setDigest([
+    `Good morning. Your business this week, in one minute:`,
+    ``,
+    `${ok.length} of ${ks.length} metrics are on goal. Health score ${health}/100.`,
+    atStake ? `The misses cost about ${moneyCompact(atStake)} a month.` : `No miss is costing money right now.`,
+    ``,
+    ...[...off, ...risk].slice(0, 4).map((k) => `• ${k.name}: ${fmt(k, +k.actual)} against ${fmt(k, +k.target)} (${refLabel('employees', k.owner)})`),
+    ``,
+    `${plural(alerts.length, 'alert')} still open. Open the scorecard to see the rest.`,
+  ].join('\n'))
+
   return (
     <Page title="Scorecard" kicker="KPI Metrics & Tracker" toast={toast}>
+      <Modal open={!!upd} onClose={() => setUpd(null)} title={upd ? `Update ${upd.k.name}` : ''}
+        footer={<><Button onClick={() => setUpd(null)}>Cancel</Button><Button variant="primary" onClick={saveUpd}>Save number</Button></>}>
+        <p className="mb-3 text-[12.5px] text-mute">Goal {upd ? fmt(upd.k, +upd.k.target) : ''}. The trend line and status update at once, and a slip off target raises an alert for the owner.</p>
+        <input autoFocus type="number" inputMode="decimal" className="input" value={upd?.v ?? ''} onChange={(e) => upd && setUpd({ ...upd, v: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && saveUpd()} />
+      </Modal>
+      <Modal open={digest !== null} onClose={() => setDigest(null)} title="Preview: Monday summary"
+        footer={<><Button onClick={() => setDigest(null)}>Close</Button></>}>
+        <p className="mb-2 text-[12.5px] text-mute">What lands on your WhatsApp or email every Monday at 9 AM. In the demo nothing is sent.</p>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap border border-line2 bg-paper p-3 font-sans text-[13px] text-ink">{digest}</pre>
+      </Modal>
       <Brief kicker="This period">
-        <Hl tone="good">{ok.length} of {ks.length}</Hl> metrics are on track.{' '}
-        {off.length ? <><Hl tone="bad">{plural(off.length, 'metric')}</Hl> {off.length === 1 ? 'has' : 'have'} slipped off target{worst ? <>; furthest behind is <Hl>{worst.name}</Hl> at {worst.attainment}% of goal.</> : '.'}</> : 'Nothing has slipped off target.'}
-        {risk.length ? <> {risk.length} more {risk.length === 1 ? 'is' : 'are'} drifting.</> : null}
+        <Hl tone="good">{ok.length} of {ks.length}</Hl> metrics are on goal.{' '}
+        {atStake ? <>The misses cost about <Hl tone="bad">{moneyCompact(atStake)}</Hl> a month{top ? <>, most of it from <Hl>{top.k.name}</Hl>.</> : '.'}</> : off.length ? <><Hl tone="bad">{plural(off.length, 'metric')}</Hl> {off.length === 1 ? 'has' : 'have'} slipped off goal.</> : 'Nothing has slipped off goal.'}
       </Brief>
-      <Grid>
-        <Stack>
+      <MetricRow className="mb-5" metrics={[
+        { label: 'Health score', icon: 'gauge', spark: healthTrend, value: <>{health}<span className="text-[16px] text-mute"> / 100</span></>, tone: health >= 95 ? 'green' : health >= 85 ? 'amber' : 'red', sub: 'Average of every metric against its goal' },
+        { label: 'On goal', icon: 'target', to: '/m/kpi/e/kpis', value: <>{ok.length}<span className="text-[16px] text-mute"> / {ks.length}</span></>, sub: `${risk.length} drifting · ${off.length} off goal` },
+        { label: 'Cost of the misses', icon: 'rupee', value: moneyCompact(atStake), tone: atStake ? 'red' : 'green', sub: 'Per month, where a metric maps to money' },
+        { label: 'Open alerts', icon: 'bell', to: '/m/kpi/e/kpiAlerts', value: alerts.length, tone: alerts.length ? 'amber' : 'green', sub: alerts.length ? `${alerts.filter((a) => a.status === 'Open').length} not yet seen by the owner` : 'All handled' },
+      ]} />
+      <WorkArea aside={<>
+          <Panel title="Alerts" kicker={`${alerts.length} open`} action={more('/m/kpi/e/kpiAlerts', 'All →')} pad={false}>
+            {alerts.length === 0 ? <Nothing>No open alerts.</Nothing> : (
+              <ul className="px-5">
+                {alerts.slice(0, 5).map((a, i, arr) => (
+                  <li key={a.id} className={`py-3 ${i < arr.length - 1 ? 'border-b border-line' : ''}`}>
+                    <div className="flex items-center justify-between gap-2"><Badge value={a.severity} /><span className="text-[12px] text-faint">{fmtDate(a.raisedOn)}</span></div>
+                    <p className="mt-1.5 text-[13.5px] leading-snug">{a.message}</p>
+                    <div className="mt-2 flex items-center justify-between"><span className="text-[12px] text-mute">{refLabel('employees', a.assignedTo)}</span>
+                      {can('kpiAlerts', 'edit') && <div className="flex gap-1.5">{a.status === 'Open' && <Mini onClick={() => run('kpiAlerts', { ...a, status: 'Acknowledged' }, 'Alert acknowledged')}>Acknowledge</Mini>}<Mini onClick={() => run('kpiAlerts', { ...a, status: 'Resolved' }, 'Alert resolved')}>Resolve</Mini></div>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+          <Recent events={[
+            ...al.map((a) => ({ at: a.raisedOn, text: <>Alert: {a.message}</>, tone: a.status === 'Resolved' ? 'green' as Tone : a.severity === 'Critical' || a.severity === 'High' ? 'red' as Tone : 'amber' as Tone })),
+            ...ks.filter((k) => k.status !== 'On Track').map((k) => { const last = series(k.id); const d = by(rd.filter((x) => x.kpi === k.id), (x) => -new Date(x.date))[0]; return d && last.length ? { at: d.date, text: <>{k.name} recorded at {fmt(k, +d.value)}</>, tone: (k.status === 'On Track' ? 'green' : k.status === 'At Risk' ? 'amber' : 'red') as Tone } : { at: '', text: '' } }),
+          ]} />
+          <Panel title="Monday summary" kicker="Every week, 9 AM">
+            <p className="text-[13px] text-mute">A one-minute note with the score, the misses in rupees and who owns each one, on WhatsApp or email.</p>
+            <div className="mt-3"><Button onClick={openDigest}>Preview this week's note</Button></div>
+          </Panel>
+          {owners.length > 0 && (
+            <Panel title="Who owns the misses" kicker="Metrics off or drifting">
+              <BarRows rows={owners.slice(0, 6).map((x) => ({ label: refLabel('employees', x.o), value: x.bad, color: C.warn, right: <>{x.bad} of {x.n}</> }))} />
+            </Panel>
+          )}
+      </>}>
+          {costs.length > 0 && (
+            <Panel title="What the misses cost" kicker="Rupees per month, biggest first" pad={false}>
+              <ul className="px-5">
+                {costs.slice(0, 4).map(({ k, imp }, i, a) => (
+                  <Row key={k.id} last={i === a.length - 1}>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{k.name}</p><p className="text-[12.5px] text-mute">{fmt(k, +k.actual)} against {fmt(k, +k.target)} · {refLabel('employees', k.owner)}</p></div>
+                    <div className="shrink-0 text-right"><p className="mono text-[14px] font-semibold" style={{ color: C.bad }}>{moneyCompact(imp.amount)}</p><p className="text-[11.5px] text-faint">{imp.text}</p></div>
+                  </Row>
+                ))}
+              </ul>
+            </Panel>
+          )}
           {cats.map((c) => (
             <Panel key={c} title={c} kicker="Metrics" pad={false}>
-              <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Metric</th><th className="hidden sm:table-cell">Trend</th><th className="hidden w-[26%] sm:table-cell">Against target</th><th className="text-right">Actual</th><th>Status</th></tr></thead><tbody>
+              <div className="overflow-x-auto"><table className="tbl w-full"><thead><tr><th>Metric</th><th className="hidden md:table-cell">Trend</th><th className="hidden w-[22%] lg:table-cell">Against goal</th><th className="num">Actual</th><th className="hidden sm:table-cell">Next month</th><th>Status</th>{can('kpis', 'edit') && <th />}</tr></thead><tbody>
                 {by(ks.filter((k) => k.category === c), (k) => +k.attainment).map((k) => {
-                  const up = (+k.actual - +k.previous) * (k.direction === 'Lower' ? -1 : 1) >= 0
+                  const up = (+k.actual - +k.previous) * (k.direction === 'Lower' ? -1 : 1) >= 0, fc = forecast(k)
                   return (
                     <tr key={k.id}>
                       <td><p className="font-medium">{k.name}</p><p className="text-[12px] text-faint">{refLabel('employees', k.owner)} · {k.frequency}</p></td>
-                      <td className="hidden sm:table-cell"><Spark data={series(k.id)} w={84} color={col(k.status)} /></td>
-                      <td className="hidden sm:table-cell"><Bullet value={Math.min(+k.attainment, 120)} max={120} target={100} color={col(k.status)} /></td>
+                      <td className="hidden md:table-cell"><Spark data={series(k.id)} w={84} color={col(k.status)} /></td>
+                      <td className="hidden lg:table-cell"><Bullet value={Math.min(+k.attainment, 120)} max={120} target={100} color={col(k.status)} /></td>
                       <td className="num"><span className="mono">{fmt(k, +k.actual)}</span><p className="text-[11.5px] text-faint">goal {fmt(k, +k.target)} · <span style={{ color: up ? C.good : C.bad }}>{up ? '▲' : '▼'}</span></p></td>
+                      <td className="hidden sm:table-cell">{fc ? <span className="text-[12.5px]" style={{ color: fc.hits ? C.good : C.bad }}>{fc.label}</span> : <span className="text-faint">—</span>}</td>
                       <td><Badge value={k.status} /></td>
+                      {can('kpis', 'edit') && <td className="text-right"><Mini onClick={() => setUpd({ k, v: String(k.actual) })}>Update</Mini></td>}
                     </tr>
                   )
                 })}
               </tbody></table></div>
             </Panel>
           ))}
-        </Stack>
-        <Panel title="Alerts" kicker={`${alerts.length} open`} action={more('/m/kpi/e/kpiAlerts', 'All →')} pad={false}>
-          {alerts.length === 0 ? <Nothing>No open alerts.</Nothing> : (
-            <ul className="px-5">
-              {alerts.slice(0, 6).map((a, i, arr) => (
-                <li key={a.id} className={`py-3 ${i < arr.length - 1 ? 'border-b border-line' : ''}`}>
-                  <div className="flex items-center justify-between gap-2"><Badge value={a.severity} /><span className="text-[12px] text-faint">{fmtDate(a.raisedOn)}</span></div>
-                  <p className="mt-1.5 text-[13.5px] leading-snug">{a.message}</p>
-                  <div className="mt-2 flex items-center justify-between"><span className="text-[12px] text-mute">{refLabel('employees', a.assignedTo)}</span>
-                    {can('kpiAlerts', 'edit') && <div className="flex gap-1.5">{a.status === 'Open' && <Mini onClick={() => run('kpiAlerts', { ...a, status: 'Acknowledged' }, 'Alert acknowledged')}>Acknowledge</Mini>}<Mini onClick={() => run('kpiAlerts', { ...a, status: 'Resolved' }, 'Alert resolved')}>Resolve</Mini></div>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </Grid>
+      </WorkArea>
     </Page>
   )
 }
@@ -413,72 +578,133 @@ export function ProcurementHome() {
 
 /* ───────────── Payroll ───────────── */
 export function PayrollHome() {
-  const { can, run, toast } = useAct()
+  const { can, toast, user, flash, run } = useAct()
   const pr = useRows('payroll'), lv = useRows('leaves'), st = useRows('statutory'), at = useRows('attendance'), em = useRows('employees')
-  const canPay = can('payroll', 'view')
-  const latestPeriod = by(pr, (p) => -new Date(p.payDate))[0]?.period
-  const run_ = pr.filter((p) => p.period === latestPeriod)
+  const canPay = can('payroll', 'view'), canRun = can('payroll', 'edit')
+  const today = todayISO()
+  const periods = [...new Set(by(pr, (p) => -new Date(p.payDate)).map((p) => p.period))]
+  const latestPeriod = periods[0], prevPeriod = periods[1]
+  const run_ = pr.filter((p) => p.period === latestPeriod), prev = pr.filter((p) => p.period === prevPeriod)
   const stage = (s: string) => run_.filter((p) => p.status === s).length
-  const cur = stage('Draft') === run_.length ? 0 : stage('Paid') === run_.length ? 3 : 1
+  const cur = stage('Paid') === run_.length && run_.length ? 3 : stage('Draft') === run_.length ? 0 : 1
+  const net = sum(run_, 'net'), ctc = run_.reduce((a, p) => a + split(p).ctc, 0), prevNet = sum(prev, 'net')
+  const lopRows = run_.filter((p) => +p.lopDays > 0), lopCut = sum(run_, 'lopCut')
   const pend = lv.filter((l) => l.status === 'Pending')
   const filings = by(st.filter((s) => s.status !== 'Filed'), (s) => +new Date(s.dueDate))
   const next = filings[0]
+  const lateCost = filings.filter((s) => s.status === 'Late').reduce((a, s) => a + (+s.amount || 0) * (LATE_RATE[s.type] ?? 0), 0)
   const dates = [...new Set(at.map((a) => a.date))].sort().slice(-14)
+  const todayAtt = at.filter((a) => a.date === dates[dates.length - 1])
+  const present = todayAtt.filter((a) => ['Present', 'WFH', 'Half Day'].includes(a.status)).length
   const colorOf = (s?: string) => s === 'Present' ? '#5f9a6c' : s === 'WFH' ? '#7aa5a0' : s === 'Half Day' ? '#d1a24a' : s === 'Leave' ? '#7a8fbf' : s === 'Absent' ? '#c0564a' : '#e6e9f0'
+  const name = (id: string) => refLabel('employees', id)
+
+  // Checks before anyone is paid: what greytHR and Keka call a pre-payroll review.
+  const month = run_[0]?.payDate ? String(run_[0].payDate).slice(0, 7) : today.slice(0, 7)
+  const pendInMonth = pend.filter((l) => String(l.from).slice(0, 7) === month || String(l.to).slice(0, 7) === month)
+  const noUan = em.filter((e) => e.status !== 'Resigned' && !String(e.uan ?? '').trim())
+  const swings = run_.map((p) => { const b = prev.find((x) => x.employee === p.employee); const ch = b && +b.net ? ((+p.net - +b.net) / +b.net) * 100 : 0; return { p, ch } }).filter((x) => Math.abs(x.ch) >= 10)
+  const stale = run_.filter((p) => p.status === 'Draft' && +p.lopDays !== lopFrom(at, p.employee, month))
+  const checks: { ok: boolean; text: ReactNode }[] = [
+    { ok: !pendInMonth.length, text: pendInMonth.length ? <>{plural(pendInMonth.length, 'leave request')} in this month {pendInMonth.length === 1 ? 'is' : 'are'} undecided, so unpaid days may still change.</> : <>All leave for the month is decided.</> },
+    { ok: !stale.length, text: stale.length ? <>{plural(stale.length, 'payslip')} {stale.length === 1 ? 'does' : 'do'} not match attendance yet. Processing updates {stale.length === 1 ? 'it' : 'them'}.</> : <>Unpaid days match the attendance register{lopRows.length ? `: ${plural(lopRows.length, 'person', 'people')}, ${money(lopCut)} cut` : ''}.</> },
+    { ok: !noUan.length, text: noUan.length ? <>{plural(noUan.length, 'person', 'people')} {noUan.length === 1 ? 'has' : 'have'} no UAN for the PF return.</> : <>Everyone on PF has a UAN.</> },
+    { ok: !swings.length, text: swings.length ? <>{plural(swings.length, 'person', 'people')} {swings.length === 1 ? 'gets' : 'get'} 10% more or less than last month: {swings.slice(0, 2).map((x) => `${first(name(x.p.employee))} ${x.ch > 0 ? '+' : ''}${Math.round(x.ch)}%`).join(', ')}{swings.length > 2 ? '…' : ''}.</> : <>No one's pay moved more than 10% from last month.</> },
+  ]
+  const issues = checks.filter((c) => !c.ok).length
+
+  const saveAll = (rows: R[], patch: (p: R) => R, msg: string, verb: string) => {
+    const e = getEntity('payroll'); if (!e || !user) return
+    rows.forEach((p) => save(e, patch(p), user.name, verb)); flash(msg)
+  }
+  const drafts = run_.filter((p) => p.status === 'Draft'), processed = run_.filter((p) => p.status === 'Processed')
+  const processAll = () => saveAll(drafts, (p) => ({ ...p, lopDays: lopFrom(at, p.employee, month), status: 'Processed' }), `${plural(drafts.length, 'payslip')} processed from attendance`, 'processed')
+  const payAll = () => saveAll(processed, (p) => ({ ...p, status: 'Paid' }), `${plural(processed.length, 'payslip')} marked paid`, 'paid')
+
+  const events: Ev[] = [
+    ...lv.map((l) => ({ at: l.from, text: <>{l.type} leave, {plural(+l.days, 'day')}: {String(l.status).toLowerCase()}</>, who: first(name(l.employee)), tone: (l.status === 'Pending' ? 'amber' : l.status === 'Approved' ? 'green' : 'slate') as Tone, to: '/m/payroll/e/leaves' })).filter((e) => e.at <= today),
+    ...st.filter((s) => s.status === 'Filed').map((s) => ({ at: s.dueDate, text: <>{s.type} for {s.period} filed, {moneyCompact(+s.amount)}</>, tone: 'green' as Tone })),
+    ...periods.slice(1, 3).map((pp) => { const rows = pr.filter((p) => p.period === pp); return { at: String(rows[0]?.payDate ?? ''), text: <>{pp} salaries paid to {plural(rows.length, 'person', 'people')}, {moneyCompact(sum(rows, 'net'))}</>, tone: 'blue' as Tone } }),
+    ...todayAtt.filter((a) => a.status === 'Absent').map((a) => ({ at: a.date, text: <>Absent, no leave applied</>, who: first(name(a.employee)), tone: 'red' as Tone })),
+  ]
+
   return (
     <Page title="Payroll run" kicker="HR Payroll Management" toast={toast}>
       <Brief kicker={latestPeriod ?? 'This month'}>
-        {canPay && run_.length ? <>The {latestPeriod} run pays <Hl>{plural(run_.length, 'person', 'people')}</Hl> <Hl>{moneyCompact(sum(run_, 'net'))}</Hl> net. </> : null}
-        {pend.length ? <><Hl tone="warn">{plural(pend.length, 'leave request')}</Hl> {pend.length === 1 ? 'is' : 'are'} awaiting approval. </> : 'No leave requests are waiting. '}
-        {canPay && next ? <>Next filing: <Hl tone={next.status === 'Late' ? 'bad' : 'accent'}>{next.type}</Hl> {next.status === 'Late' ? 'was due' : 'due'} {fmtDate(next.dueDate)}.</> : null}
+        {canPay && run_.length ? <>{latestPeriod} pays <Hl>{plural(run_.length, 'person', 'people')}</Hl> <Hl>{moneyCompact(net)}</Hl> on {fmtDate(run_[0].payDate)}{lopCut ? <>, after <Hl tone="warn">{moneyCompact(lopCut)}</Hl> cut for unpaid days</> : null}. </> : null}
+        {canPay ? (issues ? <><Hl tone="warn">{plural(issues, 'check')}</Hl> {issues === 1 ? 'needs' : 'need'} a look before you pay. </> : <>All checks before pay day are clear. </>) : null}
+        {canPay && next ? <>Next return: <Hl tone={next.status === 'Late' ? 'bad' : 'accent'}>{next.type}</Hl> {next.status === 'Late' ? 'was due' : 'due'} {fmtDate(next.dueDate)}.</> : pend.length ? <><Hl tone="warn">{plural(pend.length, 'leave request')}</Hl> waiting.</> : null}
       </Brief>
-      <Grid>
-        <Stack>
-          {canPay && (
-            <Panel title="Run status" kicker={latestPeriod}>
-              <Stepper steps={['Draft', 'Processed', 'Paid']} current={cur === 3 ? 2 : cur} done={cur === 3} />
-              <p className="mt-3 text-[12.5px] text-mute">{stage('Draft')} draft · {stage('Processed')} processed · {stage('Paid')} paid</p>
-              <div className="mt-5"><SegBar format={moneyCompact} parts={[
-                { label: 'Net pay', value: sum(run_, 'net'), color: C.good }, { label: 'PF', value: sum(run_, 'pf'), color: '#6b7fb0' },
-                { label: 'ESI', value: sum(run_, 'esi'), color: '#6aa4a0' }, { label: 'Prof. tax', value: sum(run_, 'pt'), color: C.warn }, { label: 'TDS', value: sum(run_, 'tds'), color: C.bad },
-              ]} /></div>
-              <p className="mt-3 text-[12.5px] text-mute">Gross <b className="mono text-ink">{money(sum(run_, 'gross'))}</b> becomes net <b className="mono text-ink">{money(sum(run_, 'net'))}</b> after statutory deductions.</p>
-            </Panel>
+      {canPay && (
+        <MetricRow className="mb-5" metrics={[
+          { label: 'Net pay this run', icon: 'wallet', value: moneyCompact(net), sub: plural(run_.length, 'payslip'), delta: prevNet ? ((net - prevNet) / prevNet) * 100 : undefined, goodWhen: 'down', deltaLabel: `vs ${prevPeriod ?? 'last run'}`, to: '/m/payroll/e/payroll' },
+          { label: 'Cost to company', icon: 'building', value: moneyCompact(ctc), sub: `Includes ${moneyCompact(ctc - sum(run_, 'gross'))} employer PF and ESI` },
+          { label: 'Unpaid days', icon: 'calendar', value: <>{sum(run_, 'lopDays')}<span className="text-[16px] text-mute"> days</span></>, tone: lopCut ? 'amber' : undefined, sub: lopCut ? `${money(lopCut)} cut, from attendance` : 'None this month', to: '/m/payroll/e/attendance' },
+          { label: 'Present today', icon: 'usercheck', value: <>{present}<span className="text-[16px] text-mute"> / {todayAtt.length || em.length}</span></>, sub: `${pend.length} leave ${pend.length === 1 ? 'request' : 'requests'} waiting`, to: '/m/payroll/e/leaves' },
+          { label: 'Next return due', icon: 'shield', value: next ? next.type : 'None', tone: next?.status === 'Late' ? 'red' : 'green', sub: next ? `${fmtDate(next.dueDate)} · ${moneyCompact(+next.amount)}` : 'Everything is filed', to: '/m/payroll/e/statutory' },
+        ]} />
+      )}
+      <WorkArea aside={<>
+        {canPay && <Panel title="Alerts" kicker="Needs you" pad={false}><AlertList alerts={payrollAlerts()} limit={4} /></Panel>}
+        <Panel title="Leave to approve" kicker={`${pend.length} pending`} pad={false}>
+          {pend.length === 0 ? <Nothing>No pending requests.</Nothing> : (
+            <ul className="px-5">
+              {pend.slice(0, 4).map((l, i, a) => (
+                <li key={l.id} className={`py-3 ${i < a.length - 1 ? 'border-b border-line' : ''}`}>
+                  <p className="text-[13.5px] font-medium">{name(l.employee)}</p>
+                  <p className="text-[12px] text-mute">{l.type} · {plural(+l.days, 'day')} · {fmtDate(l.from)}</p>
+                  {can('leaves', 'edit') && <div className="mt-2 flex gap-1.5"><Mini onClick={() => run('leaves', { ...l, status: 'Approved' }, 'Leave approved', 'approved')}>Approve</Mini><Mini tone="no" onClick={() => run('leaves', { ...l, status: 'Rejected' }, 'Leave rejected', 'rejected')}>Reject</Mini></div>}
+                </li>
+              ))}
+            </ul>
           )}
-          <Panel title="Attendance" kicker="Last 14 days" action={more('/m/payroll/e/attendance', 'Register →')}>
-            <Heat cols={dates.map((d) => d.slice(8))} rows={em.slice(0, 8).map((e) => ({ label: e.name, cells: dates.map((d) => { const a = at.find((x) => x.employee === e.id && x.date === d); return { v: a?.status ?? '', color: colorOf(a?.status), title: `${e.name} · ${d} · ${a?.status ?? 'no entry'}` } }) }))}
-              legend={[{ label: 'Present', color: '#5f9a6c' }, { label: 'WFH', color: '#7aa5a0' }, { label: 'Half day', color: '#d1a24a' }, { label: 'Leave', color: '#7a8fbf' }, { label: 'Absent', color: '#c0564a' }]} />
-          </Panel>
-        </Stack>
-        <Stack>
-          <Panel title="Leave to approve" kicker={`${pend.length} pending`} pad={false}>
-            {pend.length === 0 ? <Nothing>No pending requests.</Nothing> : (
-              <ul className="px-5">
-                {pend.slice(0, 5).map((l, i, a) => (
-                  <li key={l.id} className={`py-3 ${i < a.length - 1 ? 'border-b border-line' : ''}`}>
-                    <p className="text-[13.5px] font-medium">{refLabel('employees', l.employee)}</p>
-                    <p className="text-[12px] text-mute">{l.type} · {l.days}d · {fmtDate(l.from)}</p>
-                    {can('leaves', 'edit') && <div className="mt-2 flex gap-1.5"><Mini onClick={() => run('leaves', { ...l, status: 'Approved' }, 'Leave approved', 'approved')}>Approve</Mini><Mini tone="no" onClick={() => run('leaves', { ...l, status: 'Rejected' }, 'Leave rejected', 'rejected')}>Reject</Mini></div>}
-                  </li>
-                ))}
-              </ul>
+        </Panel>
+        <Recent events={events} />
+      </>}>
+        {canPay && (
+          <Panel title="Before you pay" kicker={`${latestPeriod} run`} action={<span className="text-[12.5px] text-mute">{stage('Draft')} draft · {stage('Processed')} processed · {stage('Paid')} paid</span>}>
+            <Stepper steps={['Check', 'Process', 'Pay']} current={cur === 3 ? 2 : cur} done={cur === 3} />
+            <ul className="mt-4 space-y-2.5">
+              {checks.map((c, i) => <li key={i} className="flex items-start gap-2.5 text-[13.5px]"><Dot color={c.ok ? C.good : C.warn} className="mt-1.5 shrink-0" /><span className={c.ok ? 'text-mute' : 'text-ink'}>{c.text}</span></li>)}
+            </ul>
+            {canRun && (drafts.length > 0 || processed.length > 0) && (
+              <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+                {drafts.length > 0
+                  ? <Button variant="primary" onClick={processAll}>Process all {drafts.length} payslips</Button>
+                  : <Button variant="primary" onClick={payAll}>Mark all {processed.length} paid</Button>}
+                <span className="text-[12.5px] text-mute">{drafts.length > 0 ? 'Unpaid days are taken from attendance as each payslip is processed.' : 'Once the bank transfer has gone, mark the run paid.'}</span>
+              </div>
             )}
           </Panel>
-          {canPay && (
-            <Panel title="Compliance" kicker="PF · ESI · TDS" action={more('/m/payroll/e/statutory', 'All →')} pad={false}>
-              <ul className="px-5">
-                {filings.slice(0, 5).map((s, i, a) => { const d = daysBetween(todayISO(), s.dueDate); return (
-                  <Row key={s.id} last={i === a.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{s.type}</p><p className="text-[12px] text-faint">{s.period}</p></div>
-                    <div className="text-right"><p className="mono text-[12.5px]" style={{ color: s.status === 'Late' || d < 0 ? C.bad : undefined }}>{d < 0 ? `${-d}d late` : d === 0 ? 'today' : `in ${d}d`}</p><p className="mono text-[11.5px] text-faint">{moneyCompact(s.amount)}</p></div>
-                  </Row>
-                ) })}
-                {filings.length === 0 && <Nothing>Everything is filed.</Nothing>}
-              </ul>
-            </Panel>
-          )}
-        </Stack>
-      </Grid>
+        )}
+        {canPay && (
+          <Panel title="Where the money goes" kicker={latestPeriod}>
+            <SegBar format={moneyCompact} parts={[
+              { label: 'Net pay', value: net, color: C.good }, { label: 'PF', value: sum(run_, 'pf'), color: '#6b7fb0' },
+              { label: 'ESI', value: sum(run_, 'esi'), color: '#6aa4a0' }, { label: 'Prof. tax', value: sum(run_, 'pt'), color: C.warn }, { label: 'TDS', value: sum(run_, 'tds'), color: C.bad },
+            ]} />
+            <p className="mt-3 text-[12.5px] text-mute">Gross <b className="mono text-ink">{money(sum(run_, 'gross'))}</b> becomes net <b className="mono text-ink">{money(net)}</b>. On top, you pay <b className="mono text-ink">{money(ctc - sum(run_, 'gross'))}</b> as the employer share of PF and ESI.</p>
+          </Panel>
+        )}
+        {canPay && (
+          <Panel title="Returns" kicker="PF · ESI · TDS · PT" action={more('/m/payroll/e/statutory', 'All →')} pad={false}>
+            <ul className="px-5">
+              {filings.slice(0, 4).map((s, i, a) => { const d = daysBetween(today, s.dueDate), cost = (+s.amount || 0) * (LATE_RATE[s.type] ?? 0); return (
+                <Row key={s.id} last={i === a.length - 1}>
+                  <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{s.type} <span className="font-normal text-faint">· {s.period}</span></p><p className="text-[12px] text-mute">{cost ? `Paying a month late costs about ${money(Math.round(cost))} in interest and damages` : 'Late fees depend on your state'}</p></div>
+                  <div className="text-right"><p className="mono text-[12.5px]" style={{ color: d < 0 ? C.bad : d <= 5 ? C.warn : undefined }}>{d < 0 ? `${-d}d late` : d === 0 ? 'today' : `in ${d}d`}</p><p className="mono text-[11.5px] text-faint">{moneyCompact(+s.amount)}</p></div>
+                </Row>
+              ) })}
+              {filings.length === 0 && <Nothing>Everything is filed.</Nothing>}
+            </ul>
+            {lateCost > 0 && <p className="border-t border-line px-5 py-3 text-[12.5px]" style={{ color: C.bad }}>Late returns are adding about {money(Math.round(lateCost))} a month.</p>}
+          </Panel>
+        )}
+        <Panel title="Attendance" kicker="Last 14 days" action={more('/m/payroll/e/attendance', 'Register →')}>
+          <Heat cols={dates.map((d) => d.slice(8))} rows={em.slice(0, 8).map((e) => ({ label: e.name, cells: dates.map((d) => { const a = at.find((x) => x.employee === e.id && x.date === d); return { v: a?.status ?? '', color: colorOf(a?.status), title: `${e.name} · ${d} · ${a?.status ?? 'no entry'}` } }) }))}
+            legend={[{ label: 'Present', color: '#5f9a6c' }, { label: 'WFH', color: '#7aa5a0' }, { label: 'Half day', color: '#d1a24a' }, { label: 'Leave', color: '#7a8fbf' }, { label: 'Absent', color: '#c0564a' }]} />
+        </Panel>
+      </WorkArea>
     </Page>
   )
 }
