@@ -230,6 +230,31 @@ const landedSheet: ExportDef = {
   },
 }
 
+/** Every price paid for a stock item on orders that went to the supplier, newest first, in rupees per unit. */
+export function priceHistory(product: string | undefined, opts: { exclude?: string; from?: string; to?: string } = {}) {
+  if (!product) return []
+  return getRows('purchaseOrders').filter((p) => ['Ordered', 'Received', 'Invoiced', 'Paid'].includes(p.status) && p.id !== opts.exclude && (!opts.from || p.date >= opts.from) && (!opts.to || p.date <= opts.to))
+    // Imports are compared at landed cost (freight and duty in), as entered or else estimated, so they line up with Indian prices.
+    .flatMap((p) => { const imp = isImport(p), ll = imp && landedOf(p) > 0 ? landedLines(p) : null; return poLines(p).map((l, i) => ({ l, i })).filter(({ l }) => l.product === product && +l.qty > 0).map(({ l, i }) => ({ date: String(p.date), number: String(p.number), supplier: String(p.supplier), qty: +l.qty, rate: Math.round((ll ? ll[i].landedUnit : +l.rate * fxOf(p) * (imp ? IMPORT_UPLIFT : 1)) * 100) / 100, imp })) })
+    .sort((a, b) => b.date.localeCompare(a.date))
+}
+/** Quantity-weighted average price over a set of history entries. */
+const avgRate = (h: { qty: number; rate: number }[]) => { const q = h.reduce((a, x) => a + x.qty, 0); return q ? Math.round((h.reduce((a, x) => a + x.qty * x.rate, 0) / q) * 100) / 100 : 0 }
+/** How an open order's prices compare with the last price paid for each item. */
+export function vsLastPaid(p: Record<string, any>) {
+  const fx = fxOf(p) * (isImport(p) ? IMPORT_UPLIFT : 1)
+  return poLines(p).map((l) => { const last = priceHistory(l.product, { exclude: p.id, to: p.date || todayISO() })[0]; const rate = +l.rate * fx; return last ? { l, last, rate, pct: Math.round(((rate - last.rate) / last.rate) * 1000) / 10 } : null }).filter(Boolean) as { l: Line; last: ReturnType<typeof priceHistory>[number]; rate: number; pct: number }[]
+}
+/** Items whose average price over the last 90 days is up on the 90 days before. */
+export function priceCreep(minPct = 8) {
+  const t = todayISO(), mid = addDays(t, -90), start = addDays(t, -180)
+  return getRows('products').map((prod) => {
+    const now = priceHistory(prod.id, { from: mid }), before = priceHistory(prod.id, { from: start, to: addDays(mid, -1) })
+    const a = avgRate(now), b = avgRate(before)
+    return a && b ? { prod, now: a, before: b, pct: Math.round(((a - b) / b) * 1000) / 10 } : null
+  }).filter((x): x is NonNullable<typeof x> => !!x && x.pct >= minPct).sort((x, y) => y.pct - x.pct)
+}
+
 /** Money paid to the supplier before the bill, in rupees. */
 export function advanceOf(p: Record<string, any>): number {
   return Math.round((Array.isArray(p.advances) ? p.advances : []).reduce((a: number, x: { amount?: number }) => a + (+x.amount! || 0), 0))
@@ -251,10 +276,28 @@ const debitNotes: ExportDef = {
   },
 }
 
+/** What was bought per item over six months: quantities, spend and how the price moved. */
+const purchaseAnalysis: ExportDef = {
+  label: 'Purchase analysis by item (CSV)',
+  hint: 'One row per stock item bought in the six months up to this month: quantity, spend, average, lowest, highest and last price, how many suppliers, and the change in average price against the three months before. Imports are counted at landed cost.',
+  month: (r) => (r.date && ['Ordered', 'Received', 'Invoiced', 'Paid'].includes(r.status) ? String(r.date).slice(0, 7) : undefined),
+  build: (_rows, m) => {
+    const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`, end = addDays(`${m}-01`, 40).slice(0, 7) + '-01'
+    const to = addDays(end, -1), from = addDays(end, -182), mid = addDays(end, -91)
+    const out = [['Item', 'Unit', 'Orders', 'Quantity', 'Spend before GST (₹)', 'Average price (₹)', 'Lowest (₹)', 'Highest (₹)', 'Last price (₹)', 'Last bought', 'Suppliers', 'Average, last 3 months (₹)', 'Average, 3 months before (₹)', 'Change %'].map(q).join(',')]
+    for (const prod of getRows('products')) {
+      const h = priceHistory(prod.id, { from, to }); if (!h.length) continue
+      const recent = h.filter((x) => x.date >= mid), older = h.filter((x) => x.date < mid), a = avgRate(recent), b = avgRate(older)
+      out.push([prod.name, prod.unit ?? '', h.length, h.reduce((s, x) => s + x.qty, 0), Math.round(h.reduce((s, x) => s + x.qty * x.rate, 0)), avgRate(h), Math.min(...h.map((x) => x.rate)), Math.max(...h.map((x) => x.rate)), h[0].rate, fmtDate(h[0].date), new Set(h.map((x) => x.supplier)).size, a || '', b || '', a && b ? Math.round(((a - b) / b) * 1000) / 10 : ''].map(q).join(','))
+    }
+    return { name: `Purchase_analysis_to_${m}.csv`, text: out.join('\n') + '\n' }
+  },
+}
+
 export const purchaseOrders: Entity = {
   key: 'purchaseOrders', label: 'Purchase order', plural: 'Purchase Orders', icon: 'cart', printable: true, description: 'Every order from request to payment, with GST line items, the goods received and the supplier bill checked against the PO.',
   titleField: 'number', subtitleField: 'supplier', autoCode: { field: 'number', prefix: 'PO-', pad: 4 }, kanban: 'status', defaultSort: { key: 'date', dir: 'desc' },
-  exports: [purchaseRegister, landedSheet, debitNotes], seedAfter: ['priceLists', 'agreements'], afterWrite: (p) => { if (p.agreement) patchRow('agreements', p.agreement, {}) },
+  exports: [purchaseRegister, landedSheet, debitNotes, purchaseAnalysis], seedAfter: ['priceLists', 'agreements'], afterWrite: (p) => { if (p.agreement) patchRow('agreements', p.agreement, {}) },
   actions: [
     { label: 'Approve', icon: 'check', tone: 'green', toast: 'Approved: ready to send to the supplier', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Approved' }) },
     { label: 'Use the supplier’s list prices', icon: 'rupee', tone: 'green', verb: 'repriced at list on',
@@ -438,6 +481,8 @@ export const purchaseOrders: Entity = {
       if (i !== 1 && i !== 3) lines = lines.map((l) => { const lp = get('priceLists').filter((x) => x.supplier === vendor && x.product === l.product && (+x.minQty || 0) <= l.qty).sort((a, b) => +b.minQty - +a.minQty)[0]; return lp ? { ...l, rate: +lp.price } : l })
     }
     if (i === 7 || i === 16 || i === 27) { vendor = 'vendors-9'; lines = [{ item: 'Bearing 6205', product: 'products-7', hsn: '8482', unit: 'Nos', qty: [1500, 2400, 1800][[7, 16, 27].indexOf(i)], rate: 210, gstRate: 18 }] }
+    // Pallet wrap film was cheaper over the summer, so the price history has a rise to show.
+    if (i === 8 || i === 11) lines = [{ item: 'Pallet Wrap Film', product: 'products-16', hsn: '3920', unit: 'Nos', qty: i === 8 ? 450 : 600, rate: i === 8 ? 368 : 362, gstRate: 18 }]
     // Some orders are call-offs against the seeded supplier contracts, at the contract rate.
     const ci = SEED_CONTRACTS.findIndex((c) => c.calls.includes(i)), ag = ci >= 0 ? get('agreements').find((a) => a.id === `agreements-${ci + 1}`) : undefined
     if (ag && ag.currency === 'INR') { vendor = ag.supplier; lines = [{ item: ag.item, product: ag.product, hsn: CATALOG[+ag.product.split('-')[1] - 1][4], unit: CATALOG[+ag.product.split('-')[1] - 1][2], qty: +ag.callOffQty, rate: +ag.rate, gstRate: CATALOG[+ag.product.split('-')[1] - 1][5] }] }
@@ -719,6 +764,11 @@ export function procurementAlerts(): Alert[] {
   for (const x of offContract.slice(0, 2)) { const a = x.ag!, imp = (a.currency || 'INR') !== 'INR'; out.push({ id: `proc-rc-off-${x.p.id}`, level: 'warn', title: `${x.p.number} buys ${x.l.item} at ${fmtCur(curOf(x.p), +x.l.rate)}; contract ${a.number} has it at ${fmtCur(a.currency || 'INR', +a.rate)}${imp ? ` (about ${fmtCur('INR', Math.round(agInr(a)))} landed)` : ''}`, detail: `with ${vname(a.supplier)}${imp ? `, ${a.leadDays} days’ delivery` : ''}`, to: '/m/procurement#approvals' }) }
   const overRate = po.filter((p) => ['Draft', 'Approved'].includes(p.status) && p.agreement).map((p) => ({ p, gap: priceGapOf(p) })).filter((x) => x.gap > 0)
   for (const x of overRate) out.push({ id: `proc-rc-over-${x.p.id}`, level: 'warn', title: `${x.p.number} is called off a contract but pays ${money(x.gap)} more than the agreed rate`, detail: 'set it back to the contract rate before you send', to: '/m/procurement#approvals' })
+  // Orders about to go out that pay noticeably more than last time, unless they follow a contract or price list.
+  const dearer = po.filter((p) => ['Draft', 'Approved'].includes(p.status) && !p.agreement).flatMap((p) => vsLastPaid(p).filter((x) => x.pct >= 5 && !(listPrice(p.supplier, x.l.product, +x.l.qty, curOf(p)) && priceGapOf(p) === 0)).map((x) => ({ p, ...x })))
+  for (const x of dearer.slice(0, 2)) out.push({ id: `proc-last-${x.p.id}-${x.l.product}`, level: 'info', title: `${x.p.number} pays ${x.pct}% more for ${x.l.item} than last time`, detail: `${fmtCur('INR', x.last.rate)} from ${vname(x.last.supplier)} on ${fmtDate(x.last.date)}`, to: '/m/procurement#approvals' })
+  const creep = priceCreep()
+  if (creep.length) out.push({ id: `proc-creep-${creep.map((x) => x.prod.id).join('.')}`, level: 'info', title: creep.length === 1 ? `${creep[0].prod.name} costs ${creep[0].pct}% more than three months ago` : `${creep.length} items cost more than three months ago, ${creep[0].prod.name} most (${creep[0].pct}%)`, detail: 'ask for quotes or agree a rate contract', to: '/m/procurement#prices' })
   const extra = po.filter((p) => +p.advanceExcess > 0)
   if (extra.length) out.push({ id: `proc-adv-x-${extra.map((p) => p.id).join('.')}`, level: 'warn', title: extra.length === 1 ? `${vname(extra[0].supplier)} holds ${money(+extra[0].advanceExcess)} of your advance on ${extra[0].number}${extra[0].status === 'Cancelled' ? ', a cancelled order' : ''}` : `Suppliers hold ${money(extra.reduce((a, p) => a + +p.advanceExcess, 0))} of advances beyond their bills`, detail: 'ask for a refund or take it off their next bill', to: '/m/procurement#payables' })
   const stuck = po.filter((p) => advanceOf(p) > 0 && isLate(p))
@@ -748,7 +798,7 @@ export const procurement: ModuleDef = {
   id: 'procurement', name: 'Purchase & Supplier Management', short: 'Procurement', icon: 'handshake', accent: "#A3245E", homeLabel: "Buying desk", quote: "I can't tell if the price I paid is fair, or which supplier is slipping.", proof: [{ big: "8–12%", label: "procurement savings" }, { big: "5 → 1", label: "day PO cycle" }],
   tagline: 'Know exactly what you pay and who delivers. Approve team requests, compare quotes, send GST purchase orders, and check every bill against the PO and the goods received before you pay.',
   problem: 'No visibility into supplier performance & pricing', results: '8–12% savings on procurement | Reduce PO cycle from 5→1 days',
-  features: ['Purchase requests', 'Quote comparison', 'Supplier price lists', 'Rate contracts & call-offs', 'GST purchase orders', 'Imports in foreign currency', 'Approval limits', 'Part deliveries & 3-way bill check', 'Landed costs', 'Returns & debit notes', 'Supplier advances', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
+  features: ['Purchase requests', 'Quote comparison', 'Supplier price lists', 'Price history', 'Rate contracts & call-offs', 'GST purchase orders', 'Imports in foreign currency', 'Approval limits', 'Part deliveries & 3-way bill check', 'Landed costs', 'Returns & debit notes', 'Supplier advances', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
   entities: [requisitions, purchaseOrders, quotes, agreements, priceLists, vendors, benchmarks, products],
   alerts: procurementAlerts,
   dashboard: [

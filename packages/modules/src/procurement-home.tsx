@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useRows, refLabel, Panel, Brief, Hl, Bullet, Dumbbell, Dot, Badge, Modal, Button, C, money, moneyCompact, fmtDate, num, daysBetween, todayISO, WorkArea, useDataVersion, waLink, mailLink, type TimelineItem } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, useHashScroll, sum, by, plural, type R } from './desk'
-import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur, contractUse, contractState, callOffOf, debitOf, returnedQty, paidPatch } from './procurement'
+import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur, contractUse, contractState, callOffOf, debitOf, returnedQty, paidPatch, vsLastPaid, priceCreep, priceHistory } from './procurement'
 
 const tierColor = (t: string) => t === 'Preferred' ? C.good : t === 'Watchlist' ? C.bad : C.warn
 const MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash']
@@ -61,6 +61,7 @@ export function ProcurementHome() {
   const callOff = (a: R) => { const u = contractUse(a), q = Math.min(u.left, +a.callOffQty || u.left), row = callOffOf(a, q); put('purchaseOrders', row, `called off ${a.number} with`); say(`${num(q)} ${a.unit ?? ''} of ${a.item} called off ${a.number} at the contract rate. ${row.status === 'Draft' ? 'It waits for the owner’s approval.' : 'It’s approved: send it to the supplier next.'}`.replace('  ', ' ')) }
   const returned = by(po.filter((p) => Array.isArray(p.returns) && p.returns.length), (p) => -+new Date(p.returns[p.returns.length - 1].on))
   const owed = returned.filter((p) => p.debitNote === 'To recover')
+  const creep = priceCreep(5)
   const advOpen = po.filter((p) => ['Approved', 'Ordered', 'Received'].includes(p.status) && +p.advancePaid > 0)
   const settle = (p: R) => { put('purchaseOrders', { ...p, debitSettled: true }, 'settled the debit note on'); say(`Debit note on ${p.number} marked settled.`) }
   const parts = po.filter((p) => receiptOf(p) === 'Part received'), imports = po.filter((p) => isImport(p) && ['Approved', 'Ordered'].includes(p.status))
@@ -122,7 +123,7 @@ export function ProcurementHome() {
                   <Li key={p.id} last={i === a.length - 1 && !asks.length}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[14px] font-medium">{p.items} <span className="font-normal text-faint">· {p.number}</span></p>
-                      <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-faint"><span className="flex items-center gap-1.5"><Dot color={tierColor(v?.tier)} />{refLabel('vendors', p.supplier)} · score {v ? Math.round(v.score) : '—'}</span><span>· {p.requestedBy || 'Purchase team'}, {age <= 0 ? 'today' : `${age}d ago`}</span>{priceGapOf(p) > 0 && <span style={{ color: C.warn }}>· {money(priceGapOf(p))} above the supplier’s price list</span>}{isImport(p) && <span>· import in {curOf(p)}</span>}</p>
+                      <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-faint"><span className="flex items-center gap-1.5"><Dot color={tierColor(v?.tier)} />{refLabel('vendors', p.supplier)} · score {v ? Math.round(v.score) : '—'}</span><span>· {p.requestedBy || 'Purchase team'}, {age <= 0 ? 'today' : `${age}d ago`}</span>{priceGapOf(p) > 0 && <span style={{ color: C.warn }}>· {money(priceGapOf(p))} above the supplier’s price list</span>}{isImport(p) && <span>· import in {curOf(p)}</span>}{(() => { const x = vsLastPaid(p).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct))[0]; return x && Math.abs(x.pct) >= 2 ? <span style={{ color: x.pct >= 5 ? C.warn : x.pct < 0 ? C.good : undefined }}>· {x.pct > 0 ? `${x.pct}% more` : `${-x.pct}% less`} than the last {fmtCur('INR', x.last.rate)} for {x.l.item}</span> : null })()}</p>
                     </div>
                     <div className="text-right"><p className="mono text-[13.5px] font-medium">{money(p.amount)}</p><p className="text-[11px] text-faint">{+p.amount >= OWNER_LIMIT ? <span className="font-semibold uppercase tracking-wide text-accent-ink">Owner</span> : `+ GST ${money(p.gst)}`}</p></div>
                     <div className="flex gap-1.5">
@@ -289,6 +290,21 @@ export function ProcurementHome() {
               </>
             )}
           </Panel></div>
+
+          {creep.length > 0 && <div id="prices" className="scroll-mt-6"><Panel title="Prices going up" kicker="Average price paid, last 3 months against the 3 before" pad={false}>
+            <ul className="px-5">
+              {creep.slice(0, 4).map((x, i, a) => { const h = priceHistory(x.prod.id), last = h[0]; return (
+                <Li key={x.prod.id} last={i === a.length - 1}>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13.5px] font-medium">{x.prod.name}</p>
+                    <p className="truncate text-[12px] text-faint">{fmtCur('INR', x.before)} → {fmtCur('INR', x.now)} per {x.prod.unit ?? 'unit'}{last ? ` · last ${fmtCur('INR', last.rate)} from ${refLabel('vendors', last.supplier)}, ${fmtDate(last.date)}` : ''}</p>
+                  </div>
+                  <p className="mono text-right text-[13.5px] font-medium" style={{ color: C.warn }}>+{x.pct}%</p>
+                </Li>
+              ) })}
+            </ul>
+            <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">From your own orders, in rupees, imports included at their order rate. Ask two or three suppliers to quote, or fix the rate with a contract. The full six-month view is in the purchase analysis download.</p>
+          </Panel></div>}
 
           <Panel title="What you pay vs the market" kicker="Biggest gaps" action={more('/m/procurement/e/priceBenchmarks', 'All price checks →')}>
             {over.length === 0 ? <Nothing>You are at or below market on every tracked item.</Nothing> : <Dumbbell aLabel="Our price" bLabel="Market price" rows={over.slice(0, 5).map((b) => ({ label: b.item, sub: refLabel('vendors', b.supplier), a: +b.ourPrice, b: +b.marketPrice }))} />}
