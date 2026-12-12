@@ -100,7 +100,10 @@ export function saveRow(e: Entity, row: Partial<Row>, user: string, verb?: strin
   const isNew = !row.id
   let r: Row = { ...(row as Row) }
   if (isNew) {
-    r.id = `${e.key}-${Date.now().toString(36)}`
+    // rows saved in the same millisecond (an import, a set of rows added at once) must not share an id
+    let id = `${e.key}-${Date.now().toString(36)}`
+    while (rows.some((x) => x.id === id)) id = `${e.key}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    r.id = id
     if (e.autoCode && !r[e.autoCode.field]) r[e.autoCode.field] = nextCode(e, rows)
   }
   r = applyCompute(e, r)
