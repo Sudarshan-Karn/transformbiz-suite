@@ -3,6 +3,7 @@ import { getRows, getEntity, saveRow, todayISO, daysBetween } from '@tb/core'
 import { f, N, A } from './h'
 import { employees } from './common'
 import { toEmployee } from './nudge'
+import { KPI_PLAN_ENTITIES, planAlerts } from './kpi-okr'
 
 const CATS = ['Sales', 'Finance', 'Operations', 'HR', 'Customer']
 // [name, category, unit, target, actual, previous, lowerIsBetter, formula?]
@@ -205,8 +206,8 @@ const kpis: Entity = {
     f.text('formula', 'Formula', { hideInTable: true, hint: 'Optional. Build it from other metrics, e.g. [Monthly revenue] * [Gross margin] / 100' }),
     f.text('breakdownBy', 'Split by', { hideInTable: true, hint: 'Optional. What this metric is split by, e.g. Region, Product line or Branch' }),
     f.calc('attainment', 'Attainment', 'percent'), f.calc('status', 'Status', 'select', { options: ['On Track', 'At Risk', 'Off Track'], filter: true }), f.hidden('onTrackPct', 'On-track flag'),
-    f.calc('kind', 'Source', 'select', { options: ['Entered', 'Calculated', 'Fetched from a module'], filter: true, hideInTable: true }),
-    f.hidden('source', 'Fetched from', 'text'), f.hidden('period', 'Counted over', 'text'),
+    f.calc('kind', 'Source', 'select', { options: ['Entered', 'Calculated', 'Fetched from a module', 'Built from your records'], filter: true, hideInTable: true }),
+    f.hidden('source', 'Fetched from', 'text'), f.hidden('period', 'Counted over', 'text'), f.hidden('build', 'Built from', 'text'),
   ],
   actions: [{
     label: 'Update number', icon: 'trend', tone: 'blue', when: (r) => !isAuto(r),
@@ -217,7 +218,7 @@ const kpis: Entity = {
     let actual = k.actual
     if (k.formula) { const all = getRows('kpis'); if (all.length) { const v = calcFrom(k, all); if (v !== null) actual = v } }
     const a = attain(+k.target, +actual, k.direction === 'Lower'); const s = a >= greenAt(k) ? 'On Track' : a >= amberAt(k) ? 'At Risk' : 'Off Track'
-    return { actual, attainment: a, status: s, onTrackPct: s === 'On Track' ? 100 : 0, kind: k.formula ? 'Calculated' : k.source ? 'Fetched from a module' : 'Entered' }
+    return { actual, attainment: a, status: s, onTrackPct: s === 'On Track' ? 100 : 0, kind: k.formula ? 'Calculated' : k.source === 'custom' ? 'Built from your records' : k.source ? 'Fetched from a module' : 'Entered' }
   },
   // A source number changed: re-work every calculated metric that uses it, and keep a dated reading for its trend.
   afterWrite: (k) => {
@@ -496,8 +497,8 @@ export const kpi: ModuleDef = {
   id: 'kpi', name: 'KPI Metrics & Tracker', short: 'KPI Tracker', icon: 'gauge', accent: "#0E7C7B", homeLabel: "Scorecard", quote: "I only find out a number slipped when the month-end report arrives.", proof: [{ big: "2 weeks", label: "earlier problem detection" }, { big: "20–30%", label: "metric improvement in 3 months" }],
   tagline: 'Clear visibility into business health. Catch problems two weeks earlier with KPI dashboards and alerts.',
   problem: 'No clear view of business health until month-end', results: 'Identify issues 2 weeks earlier | 20–30% metric improvement in 3 months',
-  features: ['Every miss shown in rupees', 'Company goals shared out to teams and people', 'Goals planned month by month, scored red, amber and green', 'A dashboard each person arranges for themselves', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'Numbers fetched straight from Sales, Payments, Inventory and the other modules', 'A library of 44 common metrics by industry, each with a suggested goal', 'Split any metric by region, product line or branch', 'Ask your numbers plain questions, answered from the scorecard', 'Team league table, TV mode and a printable monthly report', 'Monday summary for owners, previewed before it goes'],
-  entities: [kpis, readings, alerts, goals, targets, splits, employees],
+  features: ['Every miss shown in rupees', 'Company goals shared out to teams and people', 'Goals planned month by month, scored red, amber and green', 'A dashboard each person arranges for themselves', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'Numbers fetched straight from Sales, Payments, Inventory and the other modules', 'A library of 44 common metrics by industry, each with a suggested goal', 'Split any metric by region, product line or branch', 'Ask your numbers plain questions, answered from the scorecard', 'Team league table, TV mode and a printable monthly report', 'Action plans on every metric that slips, with an owner and a date', 'Quarterly objectives with key results that move with your metrics', 'Build your own metric from any register: count, add up or average, with filters', 'Monday summary for owners, previewed before it goes'],
+  entities: [kpis, readings, alerts, goals, targets, splits, ...KPI_PLAN_ENTITIES, employees],
   alerts: kpiAlerts,
   dashboard: [
     { type: 'kpi', label: 'KPIs on track', entity: 'kpis', agg: 'avg', field: 'onTrackPct', format: 'percent', icon: 'check', tone: 'green', hint: 'Share meeting their on-track threshold' },
@@ -530,5 +531,5 @@ export function kpiAlerts(): Alert[] {
   }))
   const due: Alert[] = ks.flatMap((k) => { const d = dueOf(k, rd); return d && d.late > 0 ? [{ id: `kpi-due-${k.id}-${d.due}`, level: 'warn' as const, title: `${k.name} needs ${k.frequency === 'Daily' ? "today's" : k.frequency === 'Weekly' ? "this week's" : "this month's"} number`, detail: `Last entered ${d.last ?? 'never'}`, due: d.due, nudge: kpiNudge(k, 'due'), to: '/m/kpi?enter=1', module: 'KPI' }] : [] })
   const odd: Alert[] = ks.flatMap((k) => { const rs = readingsOf(k.id, rd), last = rs.at(-1); return last && unusual(rs).has(last.id) ? [{ id: `kpi-odd-${last.id}`, level: 'info' as const, title: `${k.name} jumped to ${last.value}: check it was typed right`, detail: 'Far from its usual range', due: last.date, to: `/m/kpi/p/explore?k=${k.id}`, module: 'KPI' }] : [] })
-  return [...open, ...due, ...odd]
+  return [...open, ...due, ...odd, ...planAlerts()]
 }

@@ -2,10 +2,10 @@
 // Every read goes through readRows(), which is the shared data layer (core getRows) by default.
 // When the data moves to the buyer's own Google Cloud, the same catalogue keeps working: only the
 // reader behind readRows changes (setSourceReader), and each metric already names the registers it needs.
-import { getRows, getEntity, todayISO, saveRow } from '@tb/core'
+import { getRows, getEntity, refLabel, todayISO, saveRow } from '@tb/core'
 import type { Row, ModuleDef, MetricDef } from '@tb/core'
 import { slipAlert } from './kpi'
-import { iso } from './metric-kit'
+import { iso, inR, lakh } from './metric-kit'
 
 type Get = (key: string) => Row[]
 let reader: Get = (k) => getRows(k)
@@ -53,6 +53,60 @@ export function sourceModules(): { id: string; name: string }[] {
 }
 
 export const sourceOf = (id?: string) => allSources().find((s) => s.id === id)
+
+/* ───────────── Metric builder: any register, counted, added up or averaged, with filters ───────────── */
+
+export type Op = 'is' | 'is not' | 'above' | 'below'
+export const OPS: Op[] = ['is', 'is not', 'above', 'below']
+export type Filter = { field: string; op: Op; value: string }
+/**
+ * A metric the buyer builds without code. It names only register and field keys, so it keeps working
+ * for a module added later and when the data moves to the buyer's Google Cloud (same keys, new reader).
+ */
+export type Build = {
+  entity: string; agg: 'count' | 'sum' | 'avg'; field?: string; dateField?: string; filters?: Filter[]
+  label: string; unit?: string; low?: boolean; category?: MetricDef['category']; frequency?: MetricDef['frequency']; lakh?: boolean
+}
+export const CUSTOM = 'custom'
+export const matches = (r: Row, x: Filter) => {
+  const v = r[x.field]
+  if (x.op === 'above' || x.op === 'below') { const n = +v, t = +x.value; return isFinite(n) && isFinite(t) && (x.op === 'above' ? n > t : n < t) }
+  const yesNo = (x.value === 'true' || x.value === 'false') && (typeof v === 'boolean' || v == null)
+  const same = yesNo ? !!v === (x.value === 'true') : String(v ?? '').toLowerCase() === String(x.value ?? '').toLowerCase()
+  return x.op === 'is' ? same : !same
+}
+/** Work out a built metric over from..to. */
+export function runBuild(b: Build, get: Get, from: string, to: string): number | null {
+  let rs = get(b.entity).filter((r) => (b.filters ?? []).every((x) => !x.field || matches(r, x)))
+  if (b.dateField) rs = rs.filter((r) => inR(r[b.dateField!], from, to))
+  if (b.agg === 'count') return rs.length
+  if (!b.field) return null
+  const vs = rs.map((r) => +r[b.field!]).filter((n) => isFinite(n))
+  if (!vs.length) return b.agg === 'sum' ? 0 : null
+  const total = vs.reduce((a, n) => a + n, 0), v = b.agg === 'sum' ? total : total / vs.length
+  return b.lakh ? lakh(v) : Math.round(v * 10) / 10
+}
+const ofWords = (s: string) => s.toLowerCase()
+/** Plain words for what a built metric counts, e.g. "Add up Total on Invoices where Status is Overdue, by Date". */
+export function buildWords(b: Build) {
+  const e = getEntity(b.entity), name = e?.plural ?? b.entity
+  const fl = (k?: string) => e?.fields.find((x) => x.key === k)?.label ?? k ?? ''
+  const what = b.agg === 'count' ? `Count of ${name}` : `${b.agg === 'sum' ? 'Total' : 'Average'} ${ofWords(fl(b.field))} on ${name}`
+  const shown = (x: Filter) => { const f = e?.fields.find((y) => y.key === x.field); return f?.type === 'ref' ? refLabel(f.ref!, x.value) : f?.type === 'boolean' ? (x.value === 'true' ? 'yes' : 'no') : x.value }
+  const where = (b.filters ?? []).filter((x) => x.field).map((x) => `${ofWords(fl(x.field))} ${x.op} ${shown(x)}`).join(' and ')
+  return `${what}${where ? ` where ${where}` : ''}${b.dateField ? `, by ${ofWords(fl(b.dateField))}` : ''}`
+}
+/** A built metric as a source, so it is fetched, synced and charted like any module's number. */
+export function builtSource(b: Build): Source {
+  return {
+    id: CUSTOM, label: b.label, unit: b.unit ?? '', low: b.low, category: b.category ?? 'Operations', frequency: b.frequency ?? 'Weekly',
+    flow: !!b.dateField, needs: [b.entity], hint: buildWords(b), module: CUSTOM, moduleName: getEntity(b.entity)?.plural ?? b.entity,
+    calc: (get, from, to) => runBuild(b, get, from, to),
+  }
+}
+export const buildOf = (k: Record<string, any>): Build | null => { if (k.source !== CUSTOM || !k.build) return null; try { return JSON.parse(k.build) } catch { return null } }
+/** The source behind a metric row: a module's declared number, or one the buyer built. */
+export const sourceFor = (k: Record<string, any>): Source | undefined => { const b = buildOf(k); return b ? builtSource(b) : sourceOf(k.source) }
 export const moduleName = (id?: string) => sourceModules().find((m) => m.id === id)?.name ?? 'another module'
 /** Can this copy of the app read the registers a metric needs? */
 export const canFetch = (s: Source) => s.needs.every((k) => has(k))
@@ -65,7 +119,7 @@ export function fetchValue(s: Source, period?: string): number | null {
 }
 export const periodWords = (s: Source, period?: string) => (s.flow ? (period || 'This month').toLowerCase() : 'right now')
 /** "From Payments, this month" for a linked metric, or null. */
-export function linkedWords(k: Record<string, any>) { const s = sourceOf(k.source); return s ? `From ${s.moduleName}, ${periodWords(s, k.period)}` : null }
+export function linkedWords(k: Record<string, any>) { const s = sourceFor(k); return s ? `From ${s.moduleName}, ${periodWords(s, k.period)}` : null }
 
 type Save = (entityKey: string, row: Partial<Row>) => Row | void
 const sysSave: Save = (key, row) => { const e = getEntity(key); return e ? saveRow(e, row, 'Fetched from module') : undefined }
@@ -79,7 +133,7 @@ export function syncLinked(save: Save = sysSave): number {
   let n = 0
   const t = todayISO()
   for (const k of getRows('kpis')) {
-    const s = sourceOf(k.source); if (!s) continue
+    const s = sourceFor(k); if (!s) continue
     const v = fetchValue(s, k.period); if (v === null || v === +k.actual) continue
     const rd = getRows('kpiReadings').filter((r) => r.kpi === k.id)
     const mine = rd.find((r) => r.date === t && r.fetched)

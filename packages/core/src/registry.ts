@@ -5,6 +5,8 @@ import { fieldDisplay } from './util'
 let map = new Map<string, Entity>()
 export function setRegistry(ents: Entity[]) { map = new Map(ents.map((e) => [e.key, e])) }
 export const getEntity = (k: string) => map.get(k)
+/** Every register this copy of the app knows, for screens that let a buyer pick one (e.g. the KPI metric builder). */
+export const allEntities = () => [...map.values()]
 
 export function refLabel(entityKey: string, id: any): string {
   if (!id) return '—'

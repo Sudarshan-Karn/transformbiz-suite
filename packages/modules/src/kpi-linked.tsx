@@ -3,9 +3,10 @@ import { useMemo, useState } from 'react'
 import { useRows, Panel, Brief, Hl, Badge, Modal, Button, Link, todayISO } from '@tb/core'
 import { Page, Mini, Nothing, useDesk, plural, type R } from './desk'
 import { explore, fmtK } from './kpi-pages'
-import { PERIODS, allSources, sourceModules, canFetch, fetchValue, moduleName, sourceOf, linkedWords, type Source } from './kpi-sources'
+import { PERIODS, allSources, sourceModules, canFetch, fetchValue, moduleName, sourceFor, linkedWords, type Source } from './kpi-sources'
 
 import { useLinkedSync } from './kpi-sync'
+import { BuilderPanel } from './kpi-builder'
 
 type Draft = { s: Source; name: string; period: string; goal: string; owner: string; frequency: string }
 const num = (v: string) => v !== '' && !isNaN(+v)
@@ -20,8 +21,8 @@ export function LinkedPage() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const canAdd = can('kpis', 'create') && can('kpiReadings', 'create')
   const canEdit = can('kpis', 'edit')
-  const linked = ks.filter((k) => sourceOf(k.source))
-  const usedIds = useMemo(() => new Set(linked.map((k) => `${k.source}|${k.period ?? ''}`)), [linked])
+  const linked = ks.filter((k) => sourceFor(k))
+  const usedIds = useMemo(() => new Set(linked.filter((k) => !k.build).map((k) => `${k.source}|${k.period ?? ''}`)), [linked])
   const here = SOURCES.filter((s) => canFetch(s)).length
   const list = SOURCES.filter((s) => s.module === mod)
   const draftValue = draft ? fetchValue(draft.s, draft.period) : null
@@ -66,7 +67,7 @@ export function LinkedPage() {
 
       {linked.length > 0 && (
         <Panel title="Linked now" kicker="Updated whenever the module's records change" pad={false} className="mb-5">
-          <ul>{linked.map((k, i) => { const s = sourceOf(k.source)!, live = canFetch(s); return (
+          <ul>{linked.map((k, i) => { const s = sourceFor(k)!, live = canFetch(s); return (
             <li key={k.id} className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 ${i < linked.length - 1 ? 'border-b border-line' : ''}`}>
               <div className="min-w-[220px] flex-1"><Link to={explore(k.id)} className="font-medium hover:underline">{k.name}</Link><p className="text-[12.5px] text-mute">{linkedWords(k)}</p></div>
               <p className="mono w-28 text-right text-[13px]">{fmtK(k, +k.actual)}</p>
@@ -95,6 +96,7 @@ export function LinkedPage() {
         })}</ul>
         {!list.length && <Nothing>No numbers listed for this module yet.</Nothing>}
       </Panel>
+      <BuilderPanel />
       <p className="mt-4 text-[12.5px] text-mute">
         {here === SOURCES.length
           ? `All ${SOURCES.length} numbers can be fetched here, because every module shares this copy's data.`

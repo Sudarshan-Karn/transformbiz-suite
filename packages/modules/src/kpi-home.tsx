@@ -14,11 +14,14 @@ import { LibraryPage } from './kpi-library'
 import { LinkedPage } from './kpi-linked'
 import { useLinkedSync } from './kpi-sync'
 import { linkedWords } from './kpi-sources'
+import { ActionsPage, OkrPage } from './kpi-plans'
 
 export const KPI_PAGES = [
   { path: 'board', label: 'My dashboard', icon: 'dashboard', element: <BoardPage /> },
   { path: 'explore', label: 'Metric deep dive', icon: 'radar', element: <ExplorePage /> },
   { path: 'ask', label: 'Ask your numbers', icon: 'list', element: <AskPage /> },
+  { path: 'actions', label: 'Action plans', icon: 'check', element: <ActionsPage /> },
+  { path: 'okrs', label: 'Objectives (OKRs)', icon: 'target', element: <OkrPage /> },
   { path: 'cascade', label: 'Goal cascade', icon: 'target', element: <CascadePage /> },
   { path: 'targets', label: 'Goals by month', icon: 'calendar', element: <TargetsPage /> },
   { path: 'linked', label: 'From your modules', icon: 'plug', element: <LinkedPage /> },

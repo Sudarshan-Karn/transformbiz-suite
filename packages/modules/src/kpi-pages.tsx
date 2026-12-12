@@ -8,12 +8,13 @@ import {
 import { Page, Mini, Nothing, useDesk, by, plural, type R } from './desk'
 import { useLinkedSync } from './kpi-sync'
 import { linkedWords } from './kpi-sources'
+import { ActionPanel } from './kpi-plans'
 import { isAuto, impactOf, recordReading, readingsOf, trendOf, dueOf, unusual, refsOf, greenAt, amberAt, breakdownOf } from './kpi'
 
+import { fmtK, explore } from './kpi-fmt'
 /** "₹112 Lakh", "24%", "4.3 /5", "58 Days". */
-export const fmtK = (k: R, v: number) => (String(k.unit).startsWith('₹') ? `₹${Number(v).toLocaleString('en-IN')}${String(k.unit).slice(1)}` : `${Number(v).toLocaleString('en-IN')}${k.unit ? (k.unit === '%' ? '%' : ' ' + k.unit) : ''}`)
+export { fmtK, explore }
 export const colOf = (s: string) => (s === 'On Track' ? C.good : s === 'At Risk' ? C.warn : C.bad)
-export const explore = (id: string) => `/m/kpi/p/explore?k=${id}`
 const r1 = (n: number) => Math.round(n * 10) / 10
 const monthName = (iso: string) => new Date(iso.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
 
@@ -119,6 +120,7 @@ export function ExplorePage() {
         <Panel title="Why it moved" kicker="Likely causes">
           {causes.length ? <ul className="space-y-2.5 text-[13px] leading-snug">{causes.map((c, i) => <li key={i} className="flex gap-2"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" /><span>{c}</span></li>)}</ul> : <p className="text-[13px] text-mute">Nothing unusual. Add a note to a reading to record what happened.</p>}
         </Panel>
+        <ActionPanel k={k} onSaved={say} />
         <Panel title="Alerts on this metric" kicker={mine.length ? `${mine.length} open` : 'All clear'} pad={false}>
           {mine.length ? <ul className="px-5">{mine.slice(0, 4).map((a, i, arr) => (
             <li key={a.id} className={`py-3 ${i < arr.length - 1 ? 'border-b border-line' : ''}`}>
