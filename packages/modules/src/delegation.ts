@@ -59,10 +59,9 @@ const delegations: Entity = {
     f.sel('department', 'Department', DEPTS, { filter: true }), f.sel('priority', 'Priority', ['Low', 'Medium', 'High', 'Urgent'], { filter: true, required: true }),
     f.date('dueDate', 'Due date', { required: true }), f.sel('level', 'Approval level', LEVEL, { hideInTable: true }), f.pct('progress', 'Progress'),
     f.sel('status', 'Status', STATUS, { tabs: true, required: true }), f.date('doneOn', 'Completed on', { hideInTable: true }), f.calc('timing', 'Timing', 'select', { options: ['On Time', 'Overdue', 'Done'] }),
-    f.area('steps', 'Steps', { hideInTable: true, hint: 'One step per line. Start a line with [x] when it is done; progress follows the ticks.' }), f.calc('stepsDone', 'Steps done', 'text', { hideInTable: true }),
     f.area('doneNote', 'Completion note', { hideInForm: true, hideInTable: false }), f.date('originalDue', 'First due date', { hideInForm: true, hideInTable: true }), f.calc('revisions', 'Due date moved', 'number', { hideInTable: true }), f.text('lastReason', 'Last reason for moving', { hideInForm: true, hideInTable: true }),
   ],
-  compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time' , ...stepProgress(t) }),
+  compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time' }),
   seed: (r, get) => TASKS.map((title, i) => {
     const status = r.pick(STATUS); const done = status === 'Completed' || status === 'Approved'
     const to = id('employees', N.employees, r), dept = get('employees').find((e) => e.id === to)?.department ?? DEPTS[i % 6]
@@ -371,3 +370,9 @@ export function delegationAlerts(): Alert[] {
   if (due.length) out.push({ id: `chk-due-${today}`, level: 'info', title: `${due.length} checklist ${due.length === 1 ? 'item is' : 'items are'} due today`, to: '/m/delegation/e/checklists', module: 'Delegation' })
   return out
 }
+
+// Steps sit on the task without touching its main field list, so other work on that list merges cleanly.
+delegations.fields.splice(delegations.fields.findIndex((x) => x.key === 'doneNote'), 0,
+  f.area('steps', 'Steps', { hideInTable: true, hint: 'One step per line. Start a line with [x] when it is done; progress follows the ticks.' }), f.calc('stepsDone', 'Steps done', 'text', { hideInTable: true }))
+const baseTaskCompute = delegations.compute
+delegations.compute = (t, ...rest) => ({ ...(baseTaskCompute ? (baseTaskCompute as any)(t, ...rest) : {}), ...stepProgress(t) })
