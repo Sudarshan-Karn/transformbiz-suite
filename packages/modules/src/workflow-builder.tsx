@@ -38,6 +38,17 @@ function StateIcon({ o, busy }: { o?: Outcome; busy?: boolean }) {
   return null
 }
 
+/** The workflow a "Run another workflow" step hands the record to: any saved workflow except drafts. */
+function RunPicker({ s, editable, onChange }: { s: Step; editable: boolean; onChange: (patch: Partial<Step>) => void }) {
+  const names = useRows('workflows').filter((w) => w.status !== 'Draft').map((w) => String(w.name))
+  return (
+    <select aria-label="Workflow to run" disabled={!editable} className="input mt-1.5 !py-1.5 text-[13px]" value={s.detail} onChange={(e) => onChange({ detail: e.target.value })}>
+      {!names.includes(s.detail) && <option value={s.detail}>{s.detail} (not found)</option>}
+      {names.map((n) => <option key={n}>{n}</option>)}
+    </select>
+  )
+}
+
 /** Label picker, detail box and the {placeholder} chips for one step. */
 function StepFields({ s, n, editable, onChange }: { s: Step; n: string; editable: boolean; onChange: (patch: Partial<Step>) => void }) {
   const St = STEP_STYLE[s.type]
@@ -50,7 +61,7 @@ function StepFields({ s, n, editable, onChange }: { s: Step; n: string; editable
         {!PRESET[s.type].some((p) => p.label === s.label) && <option>{s.label}</option>}
       </select>
       {s.type === 'action' && appOfAction(s.label) && !appOn(appOfAction(s.label)!) && <p className="mt-1 text-[12px] font-medium text-red-700">{appOfAction(s.label)} isn’t connected, so this step would fail. <Link to={`/m/workflow/p/apps?app=${encodeURIComponent(appOfAction(s.label)!)}`} className="underline">Connect it</Link></p>}
-      {takesText(s) ? <textarea disabled={!editable} aria-label={`${n} message`} rows={2} className="input mt-1.5 !py-1.5 text-[13px] leading-snug" value={s.detail} placeholder={St.hint} onChange={(e) => onChange({ detail: e.target.value })} />
+      {s.label === 'Run another workflow' ? <RunPicker s={s} editable={editable} onChange={onChange} /> : takesText(s) ? <textarea disabled={!editable} aria-label={`${n} message`} rows={2} className="input mt-1.5 !py-1.5 text-[13px] leading-snug" value={s.detail} placeholder={St.hint} onChange={(e) => onChange({ detail: e.target.value })} />
         : <input disabled={!editable} aria-label={`${n} detail`} className="input mt-1.5 !py-1.5 text-[13px]" value={s.detail} placeholder={St.hint} onChange={(e) => onChange({ detail: e.target.value })} />}
       {takesText(s) && editable && <div className="mt-1.5 flex flex-wrap items-center gap-1"><span className="text-[11px] text-faint">Insert:</span>{PLACEHOLDERS.map((p) => <button key={p.tag} type="button" title={p.label} onClick={() => onChange({ detail: `${s.detail}${s.detail.endsWith(' ') || !s.detail ? '' : ' '}${p.tag}` })} className="rounded border border-line2 bg-paper px-1.5 py-0.5 font-mono text-[11px] text-mute hover:border-accent hover:text-accent-ink">{p.tag}</button>)}</div>}
     </>
@@ -89,8 +100,8 @@ export function Builder() {
   const upd = (s: Step[]) => { setSteps(s); setResult(null); setMatrix(null); setNote('') }
   const patch = (sid: string, p: Partial<Step>) => upd(mapSteps(cur, (x) => (x.id === sid ? { ...x, ...p } : x)))
   const remove = (sid: string) => upd(mapSteps(cur, (x) => (x.id === sid ? null : x)))
-  const add = (type: StepType) => upd([...cur, { id: newStepId(), type, ...PRESET[type][0] }])
-  const addBranch = (cid: string, type: StepType) => upd(mapSteps(cur, (x) => (x.id === cid ? { ...x, otherwise: [...(x.otherwise ?? []), { id: newStepId(), type, ...(PRESET[type].find((x) => x.label === (type === 'action' ? 'Send email' : '')) ?? PRESET[type][0]) }] } : x)))
+  const add = (type: StepType) => upd([...cur, { id: newStepId(), type, ...PRESET[type][0], ...(type === 'loop' ? { otherwise: [{ id: newStepId() + 'b', type: 'action' as StepType, label: 'Create task', detail: 'Check {item} ({qty}) on {name}' }] } : {}) }])
+  const addBranch = (cid: string, type: StepType) => upd(mapSteps(cur, (x) => (x.id === cid ? { ...x, otherwise: [...(x.otherwise ?? []), { id: newStepId(), type, ...(PRESET[type].find((x) => x.label === (type !== 'action' ? '' : cur.some((c) => c.id === cid && c.type === 'loop') ? 'Create task' : 'Send email')) ?? PRESET[type][0]) }] } : x)))
   const move = (i: number, d: -1 | 1) => { const j = i + d; if (j < 0 || j >= cur.length) return; const n = [...cur]; [n[i], n[j]] = [n[j], n[i]]; upd(n) }
   const dup = (i: number) => { const c = (s: Step): Step => ({ ...s, id: newStepId() + Math.random().toString(36).slice(2, 4), ...(s.otherwise ? { otherwise: s.otherwise.map(c) } : {}) }); upd([...cur.slice(0, i + 1), c(cur[i]), ...cur.slice(i + 1)]) }
 
@@ -138,7 +149,7 @@ export function Builder() {
   const kind = triggerKind(trg)
   return (
     <div className="fade-in">
-      <PageHeader kicker="Custom Workflow Automation" title="Workflow builder" subtitle="Pick what starts it, then chain conditions, actions, waits and approvals. Give a condition an “if no” path. Test on real-looking records before it goes live."
+      <PageHeader kicker="Custom Workflow Automation" title="Workflow builder" subtitle="Pick what starts it, then chain conditions, actions, waits, approvals and repeats. Give a condition an “if no” path, or repeat steps for each line. Test on real-looking records before it goes live."
         actions={<>{canCreate && <Button onClick={blank}><Plus size={16} />New workflow</Button>}<Button onClick={() => test()} icon="play" disabled={running >= 0 || !cur.length}>Test on sample</Button><Button variant="primary" disabled={!editable || !dirty} onClick={save}><Save size={16} />{dirty ? 'Save workflow' : 'Saved'}</Button></>} />
       {!editable && <p className="mb-4 rounded-lg bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-800 ring-1 ring-amber-200">Your role can view this workflow but not change it. Switch to Manager or Owner to edit.</p>}
       {note && <p role="status" className="fade-in mb-4 rounded-lg bg-accent-soft px-4 py-2.5 text-[13.5px] font-medium text-accent-ink">{note}</p>}
@@ -200,6 +211,19 @@ export function Builder() {
                       <button aria-label="Remove step" onClick={() => remove(s.id)} className="rounded p-1 text-faint hover:bg-red-50 hover:text-red-600"><Trash2 size={14} /></button>
                     </div>}
                   </div>
+                  {s.type === 'loop' && (
+                    <div className="ml-6 mt-3 rounded-lg border-2 border-dashed border-teal-200 bg-teal-50/40 p-3">
+                      <p className="kicker mb-2 flex items-center gap-1 !text-teal-700"><CornerDownRight size={13} />For each one, do this. Use {'{item}'}, {'{qty}'} and {'{amount}'} for that line</p>
+                      {(s.otherwise ?? []).map((b, j) => { const bo = o?.branch?.[j]; const BS = STEP_STYLE[b.type]; return (
+                        <div key={b.id} className={cn('mb-2 flex items-start gap-2 rounded-lg bg-surface p-2.5 ring-1 ring-line', bo?.state === 'fail' && 'ring-red-300')}>
+                          <div className={cn('grid h-8 w-8 shrink-0 place-items-center rounded-md ring-1 ring-inset', BS.cls)}><BS.icon size={15} /></div>
+                          <div className="min-w-0 flex-1"><StepFields s={b} n={`Repeat, step ${j + 1}`} editable={editable} onChange={(p) => patch(b.id, p)} /><OutcomeNote o={bo} /></div>
+                          <StateIcon o={bo} />
+                          {idle && <button aria-label="Remove step" onClick={() => remove(b.id)} className="rounded p-1 text-faint hover:bg-red-50 hover:text-red-600"><Trash2 size={14} /></button>}
+                        </div>) })}
+                      {idle && <div className="flex gap-2">{(['condition', 'action', 'delay', 'approval'] as StepType[]).map((t) => <button key={t} onClick={() => addBranch(s.id, t)} className={cn('flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-semibold ring-1 ring-inset', STEP_STYLE[t].cls)}><Plus size={12} />{STEP_STYLE[t].name}</button>)}</div>}
+                    </div>
+                  )}
                   {s.type === 'condition' && (s.otherwise?.length ? (
                     <div className="ml-6 mt-3 rounded-lg border-2 border-dashed border-sky-200 bg-sky-50/40 p-3">
                       <p className="kicker mb-2 flex items-center gap-1 !text-sky-700"><CornerDownRight size={13} />If no, do this instead (then stop)</p>
@@ -217,7 +241,7 @@ export function Builder() {
               </div>) })}
             {editable && (<><div className="flex justify-center py-1.5"><ArrowDown size={18} className="text-faint" /></div>
               <div className="rounded-xl border-2 border-dashed border-line2 bg-surface/70 p-3"><p className="mb-2 text-center text-xs font-semibold text-mute">Add a step</p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(Object.keys(STEP_STYLE) as StepType[]).map((t) => { const St = STEP_STYLE[t]; return <button key={t} onClick={() => add(t)} className={cn('flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold ring-1 ring-inset transition hover:brightness-95', St.cls)}><Plus size={14} />{St.name}</button> })}</div></div></>)}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">{(Object.keys(STEP_STYLE) as StepType[]).map((t) => { const St = STEP_STYLE[t]; return <button key={t} onClick={() => add(t)} className={cn('flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold ring-1 ring-inset transition hover:brightness-95', St.cls)}><Plus size={14} />{St.name}</button> })}</div></div></>)}
             {verdict && <div role="status" className={cn('fade-in mt-4 rounded-lg px-4 py-3 text-center text-sm font-semibold ring-1', VERDICT[verdict].cls)}>
               {verdict === 'ok' ? '✓ Every step works for this record.' : verdict === 'branch' ? '✓ This record took the “if no” path, and every step on it works.' : verdict === 'stop' ? 'The condition stopped this record, so nothing was sent. Pick another sample to see the full path.' : 'This record would fail. Fix the step marked in red, or add a condition before it.'}
               <span className="mt-1 block text-[12.5px] font-normal">Test only: no messages were sent and no records changed.</span></div>}

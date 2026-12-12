@@ -1,10 +1,10 @@
 // Workflow automation: steps, recipes, test runs, run traces and versions. No screens here, so the builder,
 // the run log and the home can all share it without import cycles.
-import { GitBranch, Hourglass, ShieldCheck, Zap } from 'lucide-react'
+import { GitBranch, Hourglass, ShieldCheck, Zap, Repeat } from 'lucide-react'
 import { getRows, money } from '@tb/core'
 
-export type StepType = 'condition' | 'action' | 'delay' | 'approval'
-/** One box in a workflow. A condition can carry an "if no" path that runs when the answer is no. */
+export type StepType = 'condition' | 'action' | 'delay' | 'approval' | 'loop'
+/** One box in a workflow. `otherwise` is the inner lane: for a condition, the "if no" path; for a repeat (loop), the steps run once per item. */
 export type Step = { id: string; type: StepType; label: string; detail: string; otherwise?: Step[] }
 
 /** The apps a workflow can talk to: what each can start, what each can do, and how it connects. Statuses live in the integrations register. */
@@ -41,6 +41,8 @@ const CORE_ACTIONS = [{ label: 'Create task', detail: 'Assign to Sales Manager' 
 export const LOGIC_ACTIONS = [
   { label: 'Calculate value', detail: '{amount} * 1.18' }, { label: 'Format date', detail: 'Today + 7 days' }, { label: 'Look up customer in CRM', detail: 'Find {party}' },
 ]
+/** Hand the record to another saved workflow, so a shared routine (say, "send the invoice") is built once and reused. */
+export const FLOW_ACTIONS = [{ label: 'Run another workflow', detail: 'Send Zoho Books invoices on WhatsApp' }]
 export const appOfAction = (label: string) => APPS.find((a) => a.actions.some((x) => x.label === label))?.name
 export const appOfTrigger = (t: string) => APPS.find((a) => a.triggers.includes(t))?.name
 /** Workflows (rows) that use an app, by trigger or by any step, "if no" paths included. */
@@ -57,26 +59,28 @@ export const TRIGGER_GROUPS: { kind: 'app' | 'schedule' | 'webhook'; name: strin
 export const TRIGGERS = TRIGGER_GROUPS.flatMap((g) => g.items)
 export const triggerKind = (t: string) => TRIGGER_GROUPS.find((g) => g.items.includes(t))?.kind ?? 'app'
 /** Action choices for the step picker, grouped by app. */
-export const ACTION_GROUPS: { app: string; items: { label: string; detail: string }[] }[] = [{ app: 'TransformBiz', items: CORE_ACTIONS }, { app: 'Work out a value', items: LOGIC_ACTIONS }, ...APPS.filter((a) => a.actions.length).map((a) => ({ app: a.name, items: a.actions }))]
+export const ACTION_GROUPS: { app: string; items: { label: string; detail: string }[] }[] = [{ app: 'TransformBiz', items: CORE_ACTIONS }, { app: 'Work out a value', items: LOGIC_ACTIONS }, { app: 'Flow', items: FLOW_ACTIONS }, ...APPS.filter((a) => a.actions.length).map((a) => ({ app: a.name, items: a.actions }))]
 
 export const PRESET: Record<StepType, { label: string; detail: string }[]> = {
   condition: [
     { label: 'If amount is above', detail: '₹50,000' }, { label: 'If customer type is', detail: 'Distributor' }, { label: 'If days overdue exceed', detail: '15 days' },
     { label: 'Only during business hours', detail: '9 AM to 8 PM' }, { label: 'If phone number is on file', detail: 'Customer mobile' }, { label: 'If payment mode is', detail: 'COD' },
   ],
-  action: [APPS[0].actions[0], ...CORE_ACTIONS, ...LOGIC_ACTIONS, ...APPS.slice(1).flatMap((a) => a.actions), APPS[0].actions[1], APPS[0].actions[2]].filter((x, i, arr) => arr.findIndex((y) => y.label === x.label) === i),
+  action: [APPS[0].actions[0], ...CORE_ACTIONS, ...LOGIC_ACTIONS, ...FLOW_ACTIONS, ...APPS.slice(1).flatMap((a) => a.actions), APPS[0].actions[1], APPS[0].actions[2]].filter((x, i, arr) => arr.findIndex((y) => y.label === x.label) === i),
   delay: [{ label: 'Wait', detail: '24 hours' }, { label: 'Wait', detail: '3 days' }, { label: 'Wait until', detail: '9 AM next working day' }],
   approval: [{ label: 'Request approval', detail: 'L2 Director' }, { label: 'Request approval', detail: 'L1 Manager' }],
+  loop: [{ label: 'For each line item', detail: 'Lines on {name}' }, { label: 'For each row in the sheet', detail: 'Sheet: Orders, today’s rows' }, { label: 'For each open invoice of the customer', detail: 'Unpaid invoices of {party}' }],
 }
 export const STEP_STYLE: Record<StepType, { icon: any; cls: string; name: string; hint: string }> = {
   condition: { icon: GitBranch, cls: 'bg-amber-50 text-amber-700 ring-amber-200', name: 'Condition', hint: 'e.g. ₹50,000, 7 days, Distributor' },
   action: { icon: Zap, cls: 'bg-sky-50 text-sky-700 ring-sky-200', name: 'Action', hint: 'Message, person or field to set. Use {party}, {amount}…' },
   delay: { icon: Hourglass, cls: 'bg-slate-100 text-slate-600 ring-slate-200', name: 'Delay', hint: 'e.g. 24 hours, 3 days' },
   approval: { icon: ShieldCheck, cls: 'bg-violet-50 text-violet-700 ring-violet-200', name: 'Approval', hint: 'Who approves' },
+  loop: { icon: Repeat, cls: 'bg-teal-50 text-teal-700 ring-teal-200', name: 'Repeat', hint: 'Which list: lines, rows or invoices' },
 }
 /** Fields a message can pull from the record that started the run. */
 export const PLACEHOLDERS: { tag: string; label: string }[] = [
-  { tag: '{party}', label: 'Customer / party' }, { tag: '{name}', label: 'Document no.' }, { tag: '{amount}', label: 'Amount' }, { tag: '{days}', label: 'Days overdue' }, { tag: '{owner}', label: 'Your name' }, { tag: '{result}', label: 'Answer from a calculate, date or look-up step' },
+  { tag: '{party}', label: 'Customer / party' }, { tag: '{name}', label: 'Document no.' }, { tag: '{amount}', label: 'Amount' }, { tag: '{days}', label: 'Days overdue' }, { tag: '{owner}', label: 'Your name' }, { tag: '{result}', label: 'Answer from a calculate, date or look-up step' }, { tag: '{item}', label: 'Inside a repeat: the line, row or invoice' }, { tag: '{qty}', label: 'Inside a repeat: quantity' },
 ]
 export const takesText = (s: Step) => s.type === 'action' && /whatsapp|email|summary|task/i.test(s.label)
 
@@ -140,14 +144,17 @@ export const RECIPES: Recipe[] = [
   { name: 'Interest on long-overdue invoices', trigger: 'Invoice Overdue', area: 'Collections', saves: 5, apps: ['WhatsApp Business'], why: 'Past 30 days, the reminder works out interest at 18% a year for the days late and states it, so the customer sees the cost of waiting.',
     steps: [S('s1', 'condition', 'If days overdue exceed', '30 days'), S('s2', 'action', 'Calculate value', '{amount} * 18% * {days} / 365'), S('s3', 'action', 'Send WhatsApp message', 'Hello {party}, {name} for {amount} is {days} days overdue. As per our terms, interest of {result} now applies. Please pay by UPI or bank transfer.')] },
   { name: 'Follow up on new invoices before they fall due', trigger: 'Zoho Books Invoice Created', area: 'Collections', saves: 4, apps: ['Zoho Books'], why: 'Works out the due date and puts a follow-up task on it, so a polite call happens before the invoice is late.',
-    steps: [S('s1', 'action', 'Format date', 'Today + 25 days'), S('s2', 'action', 'Create task', 'Call {party} about {name} on {result}')] },
+    steps: [S('s1', 'action', 'Format date', 'Today + 25 days'), S('s2', 'action', 'Create task', 'Call {party} about {name} on {result}')] },  { name: 'Each invoice line into the stock sheet', trigger: 'Zoho Books Invoice Created', area: 'Stock', saves: 6, apps: ['Zoho Books', 'Google Sheets'], why: 'Every line on a Zoho Books invoice becomes a row in your stock-out sheet, so the stores team sees exactly what was billed.',
+    steps: [S('s1', 'loop', 'For each line item', 'Lines on {name}', [S('s1a', 'action', 'Add row to Google Sheet', 'Sheet: Stock out, {qty} × {item}')]), S('s2', 'action', 'Create task', 'Stores: pick {name} for {party}')] },
+  { name: 'Overdue chase that reuses your invoice workflow', trigger: 'Invoice Overdue', area: 'Collections', saves: 4, apps: ['WhatsApp Business', 'Zoho Books'], why: 'When a big invoice is 15 days late, it reruns your “send the invoice on WhatsApp” workflow instead of building those steps again.',
+    steps: [S('s1', 'condition', 'If days overdue exceed', '15 days'), S('s2', 'action', 'Run another workflow', 'Send Zoho Books invoices on WhatsApp'), S('s3', 'action', 'Create task', 'Accounts: call {party} about {name}')] },
 ]
 /** The live workflows in the demo, in a fixed order so seeded run history points at the right ones. */
 const SEEDED: Recipe[] = [...RECIPES.slice(0, 6), RECIPES[12], RECIPES[13], RECIPES[14], RECIPES[15]]
 export const AREAS = [...new Set(RECIPES.map((r) => r.area))]
 
 /** Sample records for a test run. Some pass every step, some stop at a condition, one fails, so the test shows what would really happen. */
-export type Sample = { label: string; name: string; party: string; amount: number; daysOverdue?: number; customerType?: string; phone?: string; email?: string; hour?: number; paymentMode?: string; result?: string }
+export type Sample = { label: string; name: string; party: string; amount: number; daysOverdue?: number; customerType?: string; phone?: string; email?: string; hour?: number; paymentMode?: string; result?: string; item?: string; qty?: number; items?: { item: string; qty?: number; amount: number }[] }
 const SAMPLES: Record<string, Sample[]> = {
   'Invoice Overdue': [
     { label: 'INV-0042 · Balaji Traders · 12 days late', name: 'INV-0042', party: 'Balaji Traders', amount: 48500, daysOverdue: 12, customerType: 'Distributor', phone: '+91 98201 44120', email: 'accounts@balajitraders.example' },
@@ -174,10 +181,10 @@ const SAMPLES: Record<string, Sample[]> = {
   ],
   'Shopify Order Placed': [
     { label: '#1187 · Prepaid ₹2,340 · Pune', name: '#1187', party: 'Ritika Sharma', amount: 2340, paymentMode: 'Prepaid', phone: '+91 98220 11870', email: 'ritika@example.com' },
-    { label: '#1188 · COD ₹1,890 · Lucknow', name: '#1188', party: 'Aman Verma', amount: 1890, paymentMode: 'COD', phone: '+91 94150 31188', email: 'aman.v@example.com' },
+    { label: '#1188 · COD ₹1,890 · Lucknow', name: '#1188', party: 'Aman Verma', amount: 1890, paymentMode: 'COD', items: [{ item: 'Cotton kurta (M)', qty: 1, amount: 1290 }, { item: 'Dupatta', qty: 1, amount: 600 }], phone: '+91 94150 31188', email: 'aman.v@example.com' },
   ],
   'Shopify Order Cancelled': [{ label: '#1179 cancelled · ₹3,120', name: '#1179', party: 'Kavya Iyer', amount: 3120, phone: '+91 99620 11790', email: 'kavya@example.com' }],
-  'Zoho Books Invoice Created': [{ label: 'INV-00918 · Star Metals · ₹86,400', name: 'INV-00918', party: 'Star Metals', amount: 86400, phone: '+91 97690 33110', email: 'accounts@starmetals.example' }],
+  'Zoho Books Invoice Created': [{ label: 'INV-00918 · Star Metals · ₹86,400', name: 'INV-00918', party: 'Star Metals', amount: 86400, items: [{ item: 'MS angle 40mm', qty: 120, amount: 50400 }, { item: 'MS flat 25mm', qty: 80, amount: 28800 }, { item: 'Cutting charges', qty: 1, amount: 7200 }], phone: '+91 97690 33110', email: 'accounts@starmetals.example' }],
   'Zoho Books Payment Recorded': [{ label: 'Prime Packaging paid ₹1,48,000 in Zoho Books', name: 'INV-00902', party: 'Prime Packaging', amount: 148000, phone: '+91 98111 20456', email: 'sales@primepack.example' }],
   'Google Sheet Row Added': [{ label: 'Row 42 in “Field visits” · Shree Agro', name: 'Visit row 42', party: 'Shree Agro', amount: 0, phone: '+91 98500 42420', email: 'shree@shreeagro.example' }],
   'Email Received (Gmail)': [{ label: 'PO email from Om Textiles with a PDF', name: 'PO OT/221', party: 'Om Textiles', amount: 126000, phone: '+91 99300 21877', email: 'om@omtextiles.example' }],
@@ -202,8 +209,10 @@ const firstNum = (s: string) => +(s.replace(/,/g, '').match(/\d+(\.\d+)?/)?.[0] 
 export const appOn = (name: string) => getRows('integrations').find((i) => i.name === name)?.status === 'Connected'
 export const tallyOn = () => appOn('Tally Prime')
 /** Put the record's values into a message. */
-export const fill = (t: string, s: Sample, owner = 'Sudarshan') => t.replace(/\{party\}/g, s.party).replace(/\{name\}/g, s.name).replace(/\{amount\}/g, money(s.amount)).replace(/\{days\}/g, String(s.daysOverdue ?? 0)).replace(/\{owner\}/g, owner).replace(/\{result\}/g, s.result ?? '{result}')
+export const fill = (t: string, s: Sample, owner = 'Sudarshan') => t.replace(/\{party\}/g, s.party).replace(/\{name\}/g, s.name).replace(/\{amount\}/g, money(s.amount)).replace(/\{days\}/g, String(s.daysOverdue ?? 0)).replace(/\{owner\}/g, owner).replace(/\{result\}/g, s.result ?? '{result}').replace(/\{item\}/g, s.item ?? '{item}').replace(/\{qty\}/g, String(s.qty ?? '{qty}'))
 
+/** The list a repeat walks through. Samples carry real-looking lines; anything else gets two plain lines so a test still shows the shape. */
+export const itemsOf = (s: Sample) => s.items?.length ? s.items : [{ item: `${s.name}, line 1`, qty: 1, amount: Math.round(s.amount * 0.6) }, { item: `${s.name}, line 2`, qty: 1, amount: s.amount - Math.round(s.amount * 0.6) }]
 export type Outcome = { state: 'ok' | 'stop' | 'fail' | 'skip' | 'branch'; text: string; fix?: string; branch?: Outcome[]; result?: string }
 
 /** Arithmetic on numbers only (+ - * / and brackets), so a formula can never run code. Returns NaN when the text isn't a sum. */
@@ -245,10 +254,20 @@ function condition(st: Step, s: Sample): { pass: boolean; val: string; wait?: bo
 }
 
 /** What one action, wait or approval does with this record, or why it can't. */
-function act(st: Step, s: Sample): Outcome {
+function act(st: Step, s: Sample, depth = 0): Outcome {
   const msg = /^template:/i.test(st.detail) ? `Hello ${s.party}, ${s.name} for ${money(s.amount)}${s.daysOverdue ? ` is ${s.daysOverdue} days overdue` : ''}. You can pay by UPI or bank transfer, or reply here to talk to us.` : fill(st.detail, s)
   if (st.type === 'delay') return { state: 'ok', text: /until/i.test(st.label) ? `Waits until ${st.detail}. Skipped in a test so you see the rest now.` : `Waits ${st.detail}. Skipped in a test so you see the rest now.` }
   if (st.type === 'approval') return { state: 'ok', text: `${st.detail} is asked to approve ${s.name}${s.amount ? ` (${money(s.amount)})` : ''}. Later steps wait for a yes; a no ends the run.` }
+  if (st.label === 'Run another workflow') {
+    const w = getRows('workflows').find((x) => String(x.name).trim().toLowerCase() === st.detail.trim().toLowerCase())
+    if (!w) return { state: 'fail', text: `No saved workflow is called “${st.detail}”.`, fix: 'Pick one from the list in this step.' }
+    if (depth >= 2) return { state: 'fail', text: `“${w.name}” would start a third workflow in a row.`, fix: 'Keep it to two levels so a loop of workflows can’t run forever.' }
+    if (w.status === 'Draft') return { state: 'fail', text: `“${w.name}” is still a draft.`, fix: 'Test it and switch it on first.' }
+    const r = simulate(parseSteps(w.stepsJson), s, depth + 1), v = verdictOf(r)
+    const bad = r.find((x) => x.state === 'fail')
+    return v === 'fail' ? { state: 'fail', text: `Runs “${w.name}”, which would fail: ${bad?.text.replace(/^Runs “[^”]+”, which would fail: /, '')}`, fix: bad?.fix ?? `Fix it in “${w.name}”.` }
+      : { state: 'ok', text: `Runs “${w.name}” with this record (${r.length} step${r.length === 1 ? '' : 's'}${v === 'stop' ? '; its own condition stops it for this record' : v === 'branch' ? '; it takes its “if no” path' : ', all go through'}).` }
+  }
   if (st.label === 'Calculate value') {
     const v = calc(raw(st.detail, s))
     if (isNaN(v)) return { state: 'fail', text: `Can’t work out “${st.detail}”.`, fix: 'Use numbers, {amount} or {days} with + − × ÷ and brackets, e.g. {amount} * 1.18 or {amount} * 2%.' }
@@ -269,7 +288,7 @@ function act(st: Step, s: Sample): Outcome {
   if (/email/i.test(L)) return s.email ? { state: 'ok', text: `Email to ${s.email}: ${d}${/attachment/i.test(L) ? ', PDF attached' : ''}.` } : { state: 'fail', text: `Can’t send: no email address for ${s.party}.`, fix: 'Add an email address to the record.' }
   if (app === 'Tally Prime') return { state: 'ok', text: `${d} for ${money(s.amount)} goes to Tally Prime.` }
   if (app === 'Zoho Books') return { state: 'ok', text: `Zoho Books: ${d}.` }
-  if (app === 'Google Sheets') return { state: 'ok', text: /add row/i.test(L) ? `New row in ${st.detail.replace(/^sheet:\s*/i, '')}: ${s.name} · ${s.party} · ${money(s.amount)}.` : /look up/i.test(L) ? `Looks up ${d}; the row’s values can be used in later steps.` : `Updates ${d}.` }
+  if (app === 'Google Sheets') return { state: 'ok', text: /add row/i.test(L) ? `New row in ${fill(st.detail.replace(/^sheet:\s*/i, ''), s)}: ${s.item ? `${s.item} on ${s.name}` : s.name} · ${s.party} · ${money(s.amount)}.` : /look up/i.test(L) ? `Looks up ${d}; the row’s values can be used in later steps.` : `Updates ${d}.` }
   if (app === 'Shopify') return { state: 'ok', text: `Shopify order ${s.name}: ${/tag/i.test(L) ? `tag added (${st.detail.replace(/^tag:\s*/i, '')})` : 'marked fulfilled, customer gets Shopify’s shipping email'}.` }
   if (/payment link/i.test(L)) return { state: 'ok', text: `${app} payment link for ${money(s.amount)} made for ${s.name}, ready to send in the next step.` }
   if (app === 'Shiprocket') return { state: 'ok', text: `Shipment for ${s.name} to ${s.party}; Shiprocket picks the courier and the tracking number comes back for later steps.` }
@@ -280,7 +299,7 @@ function act(st: Step, s: Sample): Outcome {
 }
 
 /** Work out what each step would do with the sample record, without sending anything. */
-export function simulate(steps: Step[], s: Sample): Outcome[] {
+export function simulate(steps: Step[], s: Sample, depth = 0): Outcome[] {
   const out: Outcome[] = []; let halted: string | null = null
   for (const st of steps) {
     if (halted) { out.push({ state: 'skip', text: halted }); continue }
@@ -289,12 +308,21 @@ export function simulate(steps: Step[], s: Sample): Outcome[] {
       const c = condition(st, s)
       if (c.pass) o = { state: 'ok', text: c.wait ? `${c.val}, outside ${st.detail}. It waits until opening time, then carries on.` : `Yes: ${c.val}. Carries on.` }
       else if (st.otherwise?.length) {
-        const br = simulate(st.otherwise, s)
+        const br = simulate(st.otherwise, s, depth)
         o = { state: 'branch', text: `No: ${c.val}. Takes the “if no” path instead.`, branch: br }
         halted = 'Not reached: this record took the “if no” path.'
         if (br.some((b) => b.state === 'fail')) o.state = 'fail'
       } else o = { state: 'stop', text: `No: ${c.val}. The automation stops here and does nothing more, which is right for this record.` }
-    } else { o = act(st, s); if (o.result) s = { ...s, result: o.result } }
+    } else if (st.type === 'loop') {
+      const list = itemsOf(s), body = st.otherwise ?? []
+      if (!body.length) o = { state: 'fail', text: `Nothing to repeat yet for the ${list.length} items.`, fix: 'Add at least one step inside the repeat.' }
+      else {
+        const runs = list.map((it) => simulate(body, { ...s, item: it.item, qty: it.qty, amount: it.amount }))
+        const bad = runs.findIndex((r) => r.some((x) => x.state === 'fail'))
+        o = bad >= 0 ? { state: 'fail', text: `Stopped at item ${bad + 1} of ${list.length} (${list[bad].item}).`, branch: runs[bad] }
+          : { state: 'ok', text: `Ran ${body.length} step${body.length > 1 ? 's' : ''} for each of ${list.length} items: ${list.map((it) => `${it.item} (${money(it.amount)})`).join(', ')}. The first item’s results are shown inside.`, branch: runs[0] }
+      }
+    } else { o = act(st, s, depth); if (o.result) s = { ...s, result: o.result } }
     if (o.state === 'stop' || o.state === 'fail') halted = halted ?? 'Not reached'
     out.push(o)
   }
@@ -317,16 +345,21 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     : /form/.test(t) ? 'Form Submitted' : /webhook|website order|api/.test(t) ? 'Webhook Received' : /approval/.test(t) ? 'Approval Pending' : undefined
   const parts = t.split(/,|\bthen\b|\band\b|\.|;|\bafter that\b/).map((p) => p.trim()).filter(Boolean)
   const steps: Step[] = []; const unread: string[] = []
-  const push = (type: StepType, label: string, detail: string) => steps.push({ id: newStepId() + steps.length, type, label, detail })
+  let into: Step[] | null = null, made = 0
+  const push = (type: StepType, label: string, detail: string) => { const st: Step = { id: newStepId() + made, type, label, detail }; made++; if (type === 'loop') { st.otherwise = []; steps.push(st); into = st.otherwise } else (into ?? steps).push(st) }
   for (const p of parts) {
     const num = p.replace(/,/g, '').match(/(\d+(\.\d+)?)\s*(lakh|l\b|k\b)?/)
     const n = num ? +num[1] * (num[3]?.startsWith('l') ? 100000 : num[3] === 'k' ? 1000 : 1) : 0
-    const before = steps.length
+    const before = made
     // A phrase can hold a condition and an action ("above 1 lakh, get the director's approval"): check rules first, then what to do.
     if (/(above|over|more than|greater than)/.test(p) && n && !/day|hour/.test(p)) push('condition', 'If amount is above', `₹${n.toLocaleString('en-IN')}`)
     else if (/(\d+)\s*days?/.test(p) && /overdue|late/.test(p)) push('condition', 'If days overdue exceed', `${num?.[1] ?? 7} days`)
     if (/business hours|office hours|working hours/.test(p)) push('condition', 'Only during business hours', '9 AM to 8 PM')
     if (/wait|after \d|later/.test(p) && num) push('delay', 'Wait', `${num[1]} ${/hour/.test(p) ? 'hours' : 'days'}`)
+    if (/for (each|every) (line|item|product)|each (line|item) on/.test(p)) push('loop', 'For each line item', 'Lines on {name}')
+    else if (/for (each|every) row/.test(p)) push('loop', 'For each row in the sheet', 'Sheet: Orders, today’s rows')
+    else if (/for (each|every) (open |unpaid |overdue )?invoice/.test(p)) push('loop', 'For each open invoice of the customer', 'Unpaid invoices of {party}')
+    if (/(run|start|use) (the |my |our )?[“"']?([\w ]+?)[”"']? workflow/.test(p)) { const m = p.match(/(run|start|use) (the |my |our )?[“"']?([\w ]+?)[”"']? workflow/)!, words = m[3].trim().split(/\s+/).map((x) => x.replace(/s$/, '')); const w = getRows('workflows').find((x) => words.every((wd) => String(x.name).toLowerCase().includes(wd))); push('action', 'Run another workflow', w ? String(w.name) : m[3].trim()) }
     if (/\bcod\b|cash on delivery/.test(p)) push('condition', 'If payment mode is', 'COD')
     if (/\bgst\b|tax|calculate|percent|%|discount|interest/.test(p) && !/gstr|file/.test(p)) push('action', 'Calculate value', /discount/.test(p) ? '{amount} * 90%' : /interest/.test(p) ? '{amount} * 18% * {days} / 365' : '{amount} * 1.18')
     else if (/look ?up|find (the )?customer/.test(p)) push('action', 'Look up customer in CRM', 'Find {party}')
@@ -352,7 +385,7 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     else if (/sheet|excel/.test(p)) push('action', /update|strike|remove|cancel/.test(p) ? 'Update row in Google Sheet' : 'Add row to Google Sheet', /update|strike|remove|cancel/.test(p) ? 'Sheet: Orders, find {name}' : 'Sheet: Daily log')
     else if (/webhook|post to|api/.test(p)) push('action', 'Call webhook', 'POST https://your-erp.example/hooks/transformbiz')
     else if (/mark|update|set status|crm|create (a )?(customer|lead)/.test(p)) push('action', 'Update record', /paid/.test(p) ? 'Set status = Paid' : /customer|lead|crm/.test(p) ? 'Create record in CRM' : 'Set status = In Review')
-    if (steps.length === before && (!/^(when|if|whenever|once|every|on)\b/.test(p) || p.split(' ').length > 7)) unread.push(p)
+    if (made === before && (!/^(when|if|whenever|once|every|on)\b/.test(p) || p.split(' ').length > 7)) unread.push(p)
   }
   return { trigger, steps, unread }
 }
@@ -395,6 +428,7 @@ export function traceRun(run: Record<string, any>, wf: Record<string, any> | und
     if (i === failAt) return { step: st, state: 'fail', text: `${String(run.detail).split(' · ')[0]}. ${cause!.fix}`, ms, sent: JSON.stringify({ to: sample.phone || null, record: sample.name, amount: sample.amount }), got: cause!.reply }
     if (st.type === 'condition') { const c = condition(st, sample); return { step: st, state: 'ok', text: `Checked: ${c.val}. Carried on.`, ms: 40 } }
     if (st.type === 'delay') return { step: st, state: 'ok', text: `Waited ${st.detail}.`, ms: 0 }
+    if (st.type === 'loop') { const n = itemsOf(sample).length; return { step: st, state: 'ok', text: `Repeated ${(st.otherwise ?? []).length} step${(st.otherwise ?? []).length === 1 ? '' : 's'} for each of ${n} items.`, ms: ms * n } }
     const o = act(st, { ...sample, phone: sample.phone || '+91 98000 00000' })
     if (o.result) sample = { ...sample, result: o.result }
     const done = o.state === 'ok' ? o.text.replace(/^WhatsApp to/, 'WhatsApp sent to').replace(/^Email to/, 'Email sent to').replace(/is asked to approve/, 'approved') : `${st.label}: done.`
@@ -439,7 +473,7 @@ export const EXPORT_FORMAT = 'transformbiz-workflow'
 export function exportWorkflow(w: Record<string, any>): string {
   return JSON.stringify({ format: EXPORT_FORMAT, version: 1, name: w.name, trigger: w.trigger, autoRetry: !!w.autoRetry, notifyOnFail: w.notifyOnFail ?? 'Bell only', steps: parseSteps(w.stepsJson) }, null, 2)
 }
-const TYPES: StepType[] = ['condition', 'action', 'delay', 'approval']
+const TYPES: StepType[] = ['condition', 'action', 'delay', 'approval', 'loop']
 const validStep = (x: any): boolean => !!x && TYPES.includes(x.type) && typeof x.label === 'string' && typeof x.detail === 'string' && (!x.otherwise || (Array.isArray(x.otherwise) && x.otherwise.every(validStep)))
 const clean = (x: any): Step => ({ id: newStepId(), type: x.type, label: String(x.label).slice(0, 80), detail: String(x.detail).slice(0, 600), ...(x.otherwise?.length ? { otherwise: x.otherwise.map(clean) } : {}) })
 /** Read a workflow file. Returns what to save, or why it can't be loaded. Unknown starts and steps are kept but named, so nothing is lost silently. */
@@ -449,7 +483,7 @@ export function importWorkflow(text: string): { ok: true; name: string; trigger:
   if (d?.format !== EXPORT_FORMAT || !Array.isArray(d.steps)) return { ok: false, why: 'That file wasn’t made with “Download as file” here, so it can’t be loaded.' }
   if (d.steps.length > 60 || !d.steps.every(validStep)) return { ok: false, why: 'Some steps in the file are damaged, so nothing was loaded.' }
   const steps = d.steps.map(clean), notes: string[] = []
-  const known = new Set(PRESET.action.map((a) => a.label).concat(PRESET.condition.map((c) => c.label), 'Wait', 'Wait until', 'Request approval'))
+  const known = new Set(PRESET.action.map((a) => a.label).concat(PRESET.condition.map((c) => c.label), PRESET.loop.map((c) => c.label), 'Wait', 'Wait until', 'Request approval'))
   const odd = [...new Set(flat(steps).filter((x) => !known.has(x.label)).map((x) => x.label))]
   if (odd.length) notes.push(`Steps this version doesn’t know yet: ${odd.slice(0, 3).join(', ')}. Check them before switching on.`)
   const trigger = TRIGGERS.includes(d.trigger) ? d.trigger : 'New Lead Created'
