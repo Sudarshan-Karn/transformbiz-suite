@@ -7,6 +7,7 @@ import { customers } from '@tb/modules/src/common'
 import { customerImporter } from '@tb/modules/src/crm-import'
 import { contacts } from '@tb/modules/src/crm-data'
 import { applyCustomFields } from '@tb/modules/src/crm-fields'
+import { CustomerReports } from '@tb/modules/src/crm-reports'
 
 // Sales and Payments open on their own landing pages, with key metrics, alerts and a timeline.
 sales.home = SalesDesk
@@ -19,6 +20,8 @@ if (!customers.fields.some((f) => f.key === 'tags')) customers.fields.push({ key
 applyCustomFields(customers)
 // Several people per customer (owner, buyer, accounts), each one tap away on Customer 360.
 if (!sales.entities.some((e) => e.key === 'contacts')) sales.entities.push(contacts)
+// Customer reports: top customers, sales by city, type or tag, new and lapsed customers.
+if (sales.pages && !sales.pages.some((p) => p.path === 'customer-reports')) sales.pages.push({ path: 'customer-reports', label: 'Customer reports', icon: 'trend', element: <CustomerReports /> })
 const opts = { ns: 'crm-360', modules: ALL_MODULES, suite: true, home: CrmHome }
 const App = createApp(opts)
 
