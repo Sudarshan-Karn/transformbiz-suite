@@ -6,6 +6,7 @@ import { TRIGGERS, FAILURES, APPS, RECIPES, causeOf, sampleFor, seedWorkflows, u
 import { Builder, Recipes } from './workflow-builder'
 import { RunLog } from './workflow-runs'
 import { AppsPage } from './workflow-apps'
+import { toEmployee } from './nudge'
 
 // Shared pieces live in workflow-data (no screens) and workflow-builder (builder, recipe cards); re-exported here for other modules.
 export { RECIPES, STEP_STYLE, FAILURES, retryRun, simulate, traceRun, type Recipe, type Step } from './workflow-data'
@@ -13,6 +14,7 @@ export { RecipeCards, draftFromRecipe } from './workflow-builder'
 
 const workflows: Entity = {
   key: 'workflows', label: 'Workflow', plural: 'Workflows', icon: 'workflow', description: 'Your automations, with run counts, success rates and time saved. Open one in the builder to change or test it.',
+  nudge: (r) => toEmployee(r.owner, `Workflow: ${r.name}`, `About the workflow "${r.name}" you own: it is ${String(r.status || 'live').toLowerCase()}. Please check it today and tell me if anything needs fixing or switching on.`, r.name),
   titleField: 'name', subtitleField: 'trigger', autoCode: { field: 'code', prefix: 'WF-', pad: 3 },
   actions: [
     { label: 'Pause', icon: 'clock', tone: 'slate', when: (r) => r.status === 'Active', patch: () => ({ status: 'Paused' }) },
@@ -31,6 +33,7 @@ const workflows: Entity = {
 
 const runs: Entity = {
   key: 'runs', label: 'Run', plural: 'Run History', icon: 'activity', description: 'Every execution, with outcome, reason and duration. Open the run log to see each step and the data it sent.',
+  nudge: (r) => { const w = getRows('workflows').find((x) => x.id === r.workflow); return r.status === 'Failed' && w ? toEmployee(w.owner, `Workflow failed: ${w.name}`, `The workflow "${w.name}" failed${r.record ? ` on ${r.record}` : ''}: ${String(r.detail || 'no reason given').toLowerCase()}. Please fix it and run it again today, so nothing is missed.`, w.name) : undefined },
   titleField: 'code', subtitleField: 'workflow', autoCode: { field: 'code', prefix: 'RUN-', pad: 4 }, defaultSort: { key: 'startedAt', dir: 'desc' },
   fields: [f.code('code', 'Run'), f.ref('workflow', 'Workflow', 'workflows', { required: true }), f.date('startedAt', 'Date', { required: true }), f.text('record', 'Record'), f.sel('status', 'Outcome', ['Success', 'Failed', 'Resolved', 'Running'], { tabs: true }), f.num('durationSec', 'Duration (s)'), f.text('detail', 'Detail')],
   seed: (r, get) => A(60).map((i) => {
@@ -69,7 +72,7 @@ export function workflowAlerts(): Alert[] {
   for (const r of getRows('runs').filter((r) => r.status === 'Failed' && daysBetween(r.startedAt, t) <= 14)) {
     const c = causeOf(r.detail), w = getRows('workflows').find((x) => x.id === r.workflow)
     const tried = c?.retry === 'ok' && w?.autoRetry ? ' Tried again 3 times automatically.' : ''
-    out.push({ id: `wf-fail-${r.id}`, level: c?.retry === 'ok' ? 'warn' : 'critical', title: `${wname(r.workflow)} failed: ${String(r.detail).toLowerCase()}`, detail: (c?.fix ?? '') + tried, due: r.startedAt, to: `/m/workflow/p/history?run=${r.id}` })
+    out.push({ id: `wf-fail-${r.id}`, level: c?.retry === 'ok' ? 'warn' : 'critical', title: `${wname(r.workflow)} failed: ${String(r.detail).toLowerCase()}`, detail: (c?.fix ?? '') + tried, due: r.startedAt, nudge: w ? toEmployee(w.owner, `Workflow failed: ${w.name}`, `The workflow "${w.name}" failed${r.record ? ` on ${r.record}` : ''}: ${String(r.detail).toLowerCase()}.${c?.fix ? ` ${c.fix}` : ''} Please fix it and run it again today.`, w.name) : undefined, to: `/m/workflow/p/history?run=${r.id}` })
   }
   const live = getRows('workflows').filter((w) => w.status !== 'Draft')
   for (const g of getRows('integrations').filter((i) => i.status !== 'Connected')) {

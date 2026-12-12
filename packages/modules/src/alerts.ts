@@ -1,6 +1,7 @@
 import { getRows, refLabel, moneyCompact, fmtDate, todayISO } from '@tb/core'
 import type { Alert } from '@tb/core'
 import { payProfile, planStep } from './collect'
+import { leadNudge, toCustomer, customerDuesNudge } from './nudge'
 
 /** Alerts for the Sales and Payments modules. They feed the top-bar bell and each module's landing page. */
 
@@ -21,11 +22,11 @@ export function salesAlerts(): Alert[] {
   const pending = new Set(fu.filter((f) => f.status !== 'Done').map((f) => f.lead))
   const out: Alert[] = []
   for (const l of open.filter((l) => l.stage === 'Negotiation' && !pending.has(l.id)))
-    out.push({ id: `sales-nostep-${l.id}`, level: 'critical', title: `${l.name} is in Negotiation with no next step`, detail: moneyCompact(+l.value), to: l.customer ? `/m/sales/p/customer-360?c=${l.customer}` : '/m/sales/e/leads' })
+    out.push({ id: `sales-nostep-${l.id}`, level: 'critical', title: `${l.name} is in Negotiation with no next step`, detail: moneyCompact(+l.value), nudge: leadNudge(l, 'the next step on our discussion'), to: l.customer ? `/m/sales/p/customer-360?c=${l.customer}` : '/m/sales/e/leads' })
   const slipped = open.filter((l) => l.expectedClose && l.expectedClose < today)
   if (slipped.length) out.push({ id: `sales-slipped-${today}`, level: 'critical', title: `${plural(slipped.length, 'deal')} passed the close date and still open`, detail: `${moneyCompact(sum(slipped, 'value'))} needs a new date`, to: '/m/sales/e/leads' })
   for (const q of qs.filter((q) => q.status === 'Sent' && q.validUntil && q.validUntil >= today && q.validUntil <= addDays(3)))
-    out.push({ id: `sales-quote-exp-${q.id}`, level: 'warn', title: `Quote ${q.number} to ${refLabel('customers', q.customer)} expires without an answer`, due: q.validUntil, detail: moneyCompact(+q.total), to: `/m/sales/p/customer-360?c=${q.customer}` })
+    out.push({ id: `sales-quote-exp-${q.id}`, level: 'warn', title: `Quote ${q.number} to ${refLabel('customers', q.customer)} expires without an answer`, due: q.validUntil, detail: moneyCompact(+q.total), nudge: toCustomer(q.customer, `Quotation ${q.number}`, `Our quotation ${q.number} for ${moneyCompact(+q.total)} is valid until ${fmtDate(q.validUntil)}. Shall we confirm the order before it lapses, or is there anything you would like changed?`, `Quote ${q.number} expires ${fmtDate(q.validUntil)}`), to: `/m/sales/p/customer-360?c=${q.customer}` })
   const web = open.filter((l) => l.form && (l.createdOn ?? '') >= addDays(-1) && !fu.some((f) => f.lead === l.id && f.status === 'Done'))
   if (web.length) out.push({ id: `sales-web-${today}-${web.length}`, level: 'warn', title: `${web.length} website ${web.length === 1 ? 'enquiry' : 'enquiries'} waiting for a first call`, detail: web.slice(0, 3).map((l) => l.name).join(', '), to: '/m/sales/p/web-forms' })
   const late = fu.filter((f) => f.status === 'Overdue')
@@ -47,14 +48,14 @@ export function paymentsAlerts(): Alert[] {
   const out: Alert[] = []
   for (const r of rem.filter((r) => r.promisedOn && r.promisedOn < today)) {
     const i = inv.find((x) => x.id === r.invoice); if (!i || +i.balance <= 0) continue
-    out.push({ id: `pay-broken-${r.id}`, level: 'critical', title: `${refLabel('customers', i.customer)} promised ${moneyCompact(+r.promisedAmount || +i.balance)} by ${fmtDate(r.promisedOn)} and hasn't paid`, due: r.promisedOn, to: `/m/payments/p/customer-360?c=${i.customer}` })
+    out.push({ id: `pay-broken-${r.id}`, level: 'critical', title: `${refLabel('customers', i.customer)} promised ${moneyCompact(+r.promisedAmount || +i.balance)} by ${fmtDate(r.promisedOn)} and hasn't paid`, due: r.promisedOn, nudge: toCustomer(i.customer, `Payment promised for ${fmtDate(r.promisedOn)}: invoice ${i.number}`, `You had kindly promised to pay ${moneyCompact(+r.promisedAmount || +i.balance)} against invoice ${i.number} by ${fmtDate(r.promisedOn)}, and we have not received it yet. Could you please confirm when the payment will be made? If it has already gone, please share the reference.`, `Promise of ${fmtDate(r.promisedOn)} missed`), to: `/m/payments/p/customer-360?c=${i.customer}` })
   }
   const ninety = owing.filter((i) => i.ageBucket === '90+')
-  if (ninety.length) out.push({ id: `pay-90-${today}`, level: 'critical', title: `${moneyCompact(sum(ninety, 'balance'))} is over 90 days overdue`, detail: plural(ninety.length, 'invoice'), to: '/m/payments/e/invoices' })
+  if (ninety.length) out.push({ id: `pay-90-${today}`, level: 'critical', title: `${moneyCompact(sum(ninety, 'balance'))} is over 90 days overdue`, detail: plural(ninety.length, 'invoice'), nudge: new Set(ninety.map((i) => i.customer)).size === 1 ? customerDuesNudge(ninety[0].customer) : undefined, to: '/m/payments/e/invoices' })
   for (const c of customers) {
     if (!(+c.creditLimit > 0)) continue
     const p = payProfile(c.id, inv)
-    if (p.outstanding > +c.creditLimit) out.push({ id: `pay-limit-${c.id}`, level: 'warn', title: `${c.name} is over its ${moneyCompact(+c.creditLimit)} credit limit`, detail: 'Hold new orders until it pays', to: `/m/payments/p/customer-360?c=${c.id}` })
+    if (p.outstanding > +c.creditLimit) out.push({ id: `pay-limit-${c.id}`, level: 'warn', title: `${c.name} is over its ${moneyCompact(+c.creditLimit)} credit limit`, detail: 'Hold new orders until it pays', nudge: customerDuesNudge(c.id), to: `/m/payments/p/customer-360?c=${c.id}` })
   }
   const review = bank.filter((b) => b.status !== 'Matched')
   if (review.length) out.push({ id: `pay-bank-${today}`, level: 'warn', title: `${review.length} bank ${review.length === 1 ? 'entry' : 'entries'} could not be matched to an invoice`, to: '/m/payments/e/bankTxns' })
@@ -69,7 +70,7 @@ export function paymentsAlerts(): Alert[] {
   const advUnused = (getRows('advances') as R[]).filter((a) => +a.left > 0.5 && owing.some((i) => i.customer === a.customer))
   if (advUnused.length) out.push({ id: `pay-adv-${today}`, level: 'warn', title: `${plural(advUnused.length, 'customer advance')} can be set against open invoices`, detail: `${moneyCompact(sum(advUnused, 'left'))} paid in advance while the same customers show money due`, to: '/m/payments' })
   const chq = getRows('cheques') as R[]
-  for (const q of chq.filter((q) => q.status === 'Bounced' && q.noticeBy && q.noticeBy >= today)) out.push({ id: `pay-bounce-${q.id}`, level: 'critical', title: `Cheque ${q.number} from ${refLabel('customers', q.customer)} bounced`, detail: `${moneyCompact(+q.amount)}. A Section 138 legal notice must be sent by ${fmtDate(q.noticeBy)}, 30 days from the bank memo`, due: q.noticeBy, to: '/m/payments/e/cheques' })
+  for (const q of chq.filter((q) => q.status === 'Bounced' && q.noticeBy && q.noticeBy >= today)) out.push({ id: `pay-bounce-${q.id}`, level: 'critical', title: `Cheque ${q.number} from ${refLabel('customers', q.customer)} bounced`, detail: `${moneyCompact(+q.amount)}. A Section 138 legal notice must be sent by ${fmtDate(q.noticeBy)}, 30 days from the bank memo`, due: q.noticeBy, nudge: toCustomer(q.customer, `Cheque ${q.number} returned unpaid`, `Your cheque ${q.number} for ${moneyCompact(+q.amount)} was returned unpaid by the bank. Please arrange the payment by bank transfer or UPI at the earliest and confirm once done.`, `Cheque ${q.number} bounced`), to: '/m/payments/e/cheques' })
   const toDeposit = chq.filter((q) => q.status === 'Held' && q.chequeDate <= today)
   if (toDeposit.length) out.push({ id: `pay-chq-${today}`, level: 'warn', title: `${plural(toDeposit.length, 'cheque')} to deposit today`, detail: `${moneyCompact(sum(toDeposit, 'amount'))}. Post-dated cheques that have reached their date`, to: '/m/payments/e/cheques' })
   const slow = chq.filter((q) => q.status === 'Deposited' && q.depositedOn && q.depositedOn <= addDays(-3))

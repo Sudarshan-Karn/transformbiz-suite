@@ -2,6 +2,7 @@ import type { Entity, Field, Line, Row } from '@tb/core'
 import { COMPANY_A, COMPANY_B, CITIES, NAMES, daysBetween, todayISO, makeRng, gstTotals, getRows, getEntity, money, fmtDate, SELLER } from '@tb/core'
 import { f, N, id, A } from './h'
 import { gstr1B2B, gstr1HSN, tallySales, eInvoiceJson, eWayBillJson } from './filings'
+import { invoiceNudge, customerDuesNudge, toSupplier, toEmployee } from './nudge'
 
 const phone = (r: ReturnType<typeof makeRng>) => `+91 9${r.int(100, 999)}${r.int(10, 99)}${r.int(100, 999)}`.replace(/(\d{5})(\d{5})$/, '$1 $2')
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, '')
@@ -43,6 +44,7 @@ export const refFor = (r: ReturnType<typeof makeRng>, mode: string) =>
 
 export const employees: Entity = {
   key: 'employees', label: 'Employee', plural: 'Employees', icon: 'users', description: 'Your people directory, shared across every module.',
+  nudge: (r) => toEmployee(r.id, 'Quick check-in', 'Could you please share a quick update on your priority tasks for today, and tell me if anything is holding you up?'),
   titleField: 'name', subtitleField: 'designation', autoCode: { field: 'code', prefix: 'EMP-', pad: 3 },
   fields: [
     f.code('code', 'Emp ID'), f.text('name', 'Full name', { required: true }), f.text('designation', 'Designation', { required: true }),
@@ -69,6 +71,7 @@ function payDetails(i: number, e: { name: string; salary: number; [k: string]: a
 
 export const customers: Entity = {
   key: 'customers', label: 'Customer', plural: 'Customers', icon: 'building', description: 'Every buyer in one place, shared by Sales, Billing and Payments.',
+  nudge: (r) => customerDuesNudge(r.id),
   titleField: 'name', subtitleField: 'city', autoCode: { field: 'code', prefix: 'CUS-', pad: 3 },
   fields: [
     f.code('code', 'Code'), f.text('name', 'Business name', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'), f.email('email', 'Email'),
@@ -85,6 +88,7 @@ export const customers: Entity = {
 
 export const vendors: Entity = {
   key: 'vendors', label: 'Supplier', plural: 'Suppliers', icon: 'truck', description: 'Supplier master with live performance scorecards.',
+  nudge: (r) => { const open = getRows('purchaseOrders').filter((p) => p.supplier === r.id && ['Approved', 'Ordered'].includes(p.status)); return toSupplier(r.id, open.length ? 'Our open purchase orders' : 'Purchase requirement', open.length ? `Please share the delivery status for our open order${open.length > 1 ? 's' : ''}: ${open.slice(0, 5).map((p) => `${p.number}${p.expected ? ` (expected ${fmtDate(p.expected)})` : ''}`).join(', ')}.` : 'We have a purchase requirement coming up. Please share your latest price list and current delivery times.') },
   titleField: 'name', subtitleField: 'city', autoCode: { field: 'code', prefix: 'SUP-', pad: 3 },
   fields: [
     f.code('code', 'Code'), f.text('name', 'Supplier', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'), f.email('email', 'Email'), f.text('city', 'City', { required: true }),
@@ -136,6 +140,7 @@ export const products: Entity = {
 
 export const invoices: Entity = {
   key: 'invoices', label: 'Invoice', plural: 'Invoices', icon: 'receipt', description: 'GST invoices with HSN-wise items, CGST/SGST or IGST worked out from the buyer’s state, and part payments.', printable: true,
+  nudge: invoiceNudge,
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'INV-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
   exports: [gstr1B2B, gstr1HSN, eInvoiceJson, eWayBillJson, tallySales],
   collect: (r) => {

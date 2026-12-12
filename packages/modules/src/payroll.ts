@@ -8,6 +8,7 @@ import { CUR_FY, fyOf, monthlyTds, structureOf, bothRegimes, recovered, advanceD
 import { exits, claims, reimbDue, payClaims } from './payroll-exit'
 import { revisions } from './payroll-revise'
 import { shifts, roster, holidays, shiftOf, shiftByCode, holidayOn, dayTime, toMin, hhmm, OFF, otFrom, otPayFor, latesIn, lateCut } from './payroll-time'
+import { toEmployee } from './nudge'
 
 const attendance: Entity = {
   key: 'attendance', label: 'Attendance', plural: 'Attendance', icon: 'calendar', seedAfter: ['employees', 'shifts', 'roster', 'holidays'],
@@ -40,6 +41,7 @@ const attendance: Entity = {
 
 const leaves: Entity = {
   key: 'leaves', label: 'Leave request', plural: 'Leave Requests', icon: 'briefcase', description: 'Staff apply, managers approve. Balances update automatically.',
+  nudge: (r) => toEmployee(r.employee, `Your leave request ${r.code}`, `About your ${String(r.type || '').toLowerCase()} leave request ${r.code}${r.from ? ` from ${r.from}${r.to && r.to !== r.from ? ` to ${r.to}` : ''}` : ''}: it is ${String(r.status || 'pending').toLowerCase()}. Please hand over any priority work before you go.`, r.code),
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'LV-', pad: 3 }, defaultSort: { key: 'from', dir: 'desc' }, perms: { staff: ['view', 'create'] },
   actions: [
     { label: 'Approve', icon: 'check', tone: 'green', verb: 'approved', when: (r) => r.status === 'Pending', patch: () => ({ status: 'Approved' }) },
@@ -88,6 +90,7 @@ const issuedOn = (ago: number) => { const d = new Date(); d.setDate(5); d.setMon
 
 const payroll: Entity = {
   key: 'payroll', label: 'Payslip', plural: 'Payroll Runs', icon: 'wallet', printable: true, seedAfter: ['employees', 'attendance', 'taxdecl', 'claims'], hideFrom: ['staff', 'viewer'], description: 'Auto-calculated salaries with PF, ESI, PT, TDS by tax regime and advance recovery. Visible to Owner and Manager only; staff see their own payslips under My pay.',
+  nudge: (r) => toEmployee(r.employee, `Your payslip for ${r.period}`, `Your payslip for ${r.period} is ${String(r.status || 'ready').toLowerCase()}${r.net ? `, with a net pay of ₹${Number(r.net).toLocaleString('en-IN')}` : ''}. Please check it and reply if anything looks wrong.`, `${r.code} · ${r.period}`),
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'PS-', pad: 4 }, defaultSort: { key: 'payDate', dir: 'desc' },
   exports: [bankFile, pfEcr, esiFile, registerFile],
   actions: [
@@ -221,7 +224,7 @@ export function payrollAlerts(): Alert[] {
   const noUan = getRows('employees').filter((e) => e.status !== 'Resigned' && !String(e.uan ?? '').trim())
   if (noUan.length) out.push({ id: `uan-${noUan.length}`, level: 'warn', title: `${noUan.length} ${noUan.length === 1 ? 'person has' : 'people have'} no UAN`, detail: 'Needed for the PF return', to: '/m/payroll/e/employees', module: 'Payroll' })
   const noBank = getRows('employees').filter((e) => e.status !== 'Resigned' && (!String(e.bankAccount ?? '').trim() || !String(e.ifsc ?? '').trim()))
-  if (noBank.length) out.push({ id: `bank-${noBank.length}`, level: 'warn', title: `${noBank.length} ${noBank.length === 1 ? 'person has' : 'people have'} no bank account on file`, detail: `${noBank.map((e) => e.name).slice(0, 2).join(', ')}: left out of the bank transfer file`, to: '/m/payroll/e/employees', module: 'Payroll' })
+  if (noBank.length) out.push({ nudge: noBank.length === 1 ? toEmployee(noBank[0].id, 'Bank details for your salary', 'We do not have your salary bank account on file yet. Please send your bank name, account number and IFSC code today, so your salary can be paid by bank transfer this month.') : undefined, id: `bank-${noBank.length}`, level: 'warn', title: `${noBank.length} ${noBank.length === 1 ? 'person has' : 'people have'} no bank account on file`, detail: `${noBank.map((e) => e.name).slice(0, 2).join(', ')}: left out of the bank transfer file`, to: '/m/payroll/e/employees', module: 'Payroll' })
   const switchers = getRows('taxdecl').filter((d) => d.fy === CUR_FY && (+d.saving || 0) > 0)
   if (switchers.length) out.push({ id: `regime-${switchers.length}`, level: 'info', title: `${switchers.length} ${switchers.length === 1 ? 'person' : 'people'} would pay less tax on the other regime`, detail: `₹${switchers.reduce((a, d) => a + (+d.saving || 0), 0).toLocaleString('en-IN')} a year in total`, to: '/m/payroll/p/tax', module: 'Payroll' })
   const mo = +today.slice(5, 7), proofs = getRows('taxdecl').filter((d) => d.fy === CUR_FY && d.status !== 'Verified')

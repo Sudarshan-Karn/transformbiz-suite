@@ -3,6 +3,7 @@ import { Copy, Mail, MessageCircle, QrCode, Check } from 'lucide-react'
 import { qrMatrix, qrPath } from './qr'
 import { money, SELLER } from './util'
 import { useAuth } from './auth'
+import { normPhone } from './nudge'
 
 /* UPI, WhatsApp and email links. Nothing is sent from the app: each link opens the
    customer's UPI app, or the user's own WhatsApp or mail app, with everything filled in. */
@@ -25,9 +26,8 @@ export function upiLink({ vpa, name, amount, note, ref }: { vpa: string; name?: 
 
 /** WhatsApp click-to-chat with the message typed in; the user presses send in their own WhatsApp. */
 export function waLink(phone: string | undefined, text: string) {
-  let d = String(phone ?? '').replace(/\D/g, '')
-  if (d.length === 10) d = '91' + d
-  return `https://wa.me/${d}?text=${encodeURIComponent(text)}`
+  // No usable number: wa.me without one lets the user pick the chat in WhatsApp.
+  return `https://wa.me/${normPhone(phone)}?text=${encodeURIComponent(text)}`
 }
 export function mailLink(email: string | undefined, subject: string, body: string) {
   return `mailto:${encodeURIComponent(email ?? '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`

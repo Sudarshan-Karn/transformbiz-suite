@@ -8,6 +8,7 @@ import { aggregate, cn, download, fmtDate, fmtTime, money, moneyCompact, num, to
 import { Badge, Button, Drawer, Empty, Modal, PageHeader, SearchBox } from './ui'
 import { icon as iconOf } from './icons'
 import { CollectPanel, QR, getBusinessUpi, upiLink, UPI_RE } from './paylink'
+import { MessageButton } from './nudge'
 
 const PAGE = 12
 const isNum = (f: Field) => f.type === 'money' || f.type === 'number' || f.type === 'percent'
@@ -385,6 +386,7 @@ export function EntityPage({ entity: e }: { entity: Entity }) {
         subtitle={drawer?.mode === 'view' ? e.label : drawer?.mode === 'edit' ? `Editing ${e.label.toLowerCase()}` : 'New record'}
         footer={drawer?.mode === 'view' ? (<>
           {actionsFor(drawer.row).map((a, i) => <ActBtn key={i} a={a} r={drawer.row} />)}
+          {e.nudge && <MessageButton nudge={e.nudge(rows.find((x) => x.id === drawer.row.id) ?? drawer.row)} />}
           {e.printable && <Button onClick={() => window.print()}><Printer size={15} />Print</Button>}
           {canDelete && <Button variant="danger" onClick={() => { setDel(drawer!.row); setDrawer(null) }}><Trash2 size={15} />Delete</Button>}
           {canEdit && <Button variant="primary" onClick={() => setDrawer({ mode: 'edit', row: drawer!.row })}><Pencil size={15} />Edit</Button>}

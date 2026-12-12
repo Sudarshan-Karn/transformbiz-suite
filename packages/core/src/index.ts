@@ -21,3 +21,5 @@ export { QR, CollectPanel, upiLink, waLink, mailLink, getBusinessUpi, setBusines
 export type { Collectable } from './paylink'
 export { qrMatrix } from './qr'
 export { removeRow } from './db'
+export { MessageButton, MessageDialog, composeNudge, normPhone, showPhone, okEmail, getBusinessName, setBusinessName } from './nudge'
+export type { Nudge, NudgeKind, NudgeVia } from './nudge'

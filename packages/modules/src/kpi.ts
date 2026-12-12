@@ -2,6 +2,7 @@ import type { Entity, ModuleDef, Row, Alert, Importer } from '@tb/core'
 import { getRows, getEntity, saveRow, todayISO, daysBetween } from '@tb/core'
 import { f, N, A } from './h'
 import { employees } from './common'
+import { toEmployee } from './nudge'
 
 const CATS = ['Sales', 'Finance', 'Operations', 'HR', 'Customer']
 // [name, category, unit, target, actual, previous, lowerIsBetter, formula?]
@@ -194,6 +195,7 @@ const esc = (v: any) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `
 
 const kpis: Entity = {
   key: 'kpis', label: 'KPI', plural: 'KPI Scorecard', icon: 'gauge', description: 'Every metric that matters, with targets, owners and live status.',
+  nudge: (r) => kpiNudge(r, r.status === 'On Track' ? 'due' : 'off'),
   titleField: 'name', subtitleField: 'category', autoCode: { field: 'code', prefix: 'KPI-', pad: 3 }, defaultSort: { key: 'attainment', dir: 'asc' },
   fields: [
     f.code('code', 'ID'), f.text('name', 'KPI', { required: true }), f.sel('category', 'Category', CATS, { tabs: true, required: true }), f.text('unit', 'Unit', { hideInTable: true }),
@@ -296,6 +298,7 @@ const readings: Entity = {
 
 const alerts: Entity = {
   key: 'kpiAlerts', label: 'Alert', plural: 'Automated Alerts', icon: 'bell', description: 'Auto-raised when a KPI drifts off target — before it becomes a crisis.',
+  nudge: (r) => r.status === 'Resolved' ? undefined : kpiNudge(getRows('kpis').find((k) => k.id === r.kpi), 'off', r.assignedTo),
   titleField: 'message', subtitleField: 'kpi', autoCode: { field: 'code', prefix: 'ALT-', pad: 3 }, defaultSort: { key: 'raisedOn', dir: 'desc' },
   actions: [
     { label: 'Acknowledge', icon: 'check', tone: 'blue', when: (r) => r.status === 'Open', patch: () => ({ status: 'Acknowledged' }) },
@@ -430,6 +433,7 @@ const GOALS: [string, string, number, number, number, string, number, number][] 
 
 const goals: Entity = {
   key: 'kpiGoals', label: 'Goal', plural: 'Goal Cascade', icon: 'target', description: 'Company goals split into team and personal goals, so everyone sees their share.',
+  nudge: (r) => kpiNudge(getRows('kpis').find((k) => k.id === r.kpi), 'off', r.owner),
   titleField: 'name', subtitleField: 'level', autoCode: { field: 'code', prefix: 'GOAL-', pad: 3 }, defaultSort: { key: 'code', dir: 'asc' },
   fields: [
     f.code('code', 'ID'), f.text('name', 'Goal', { required: true }), f.sel('level', 'Level', LEVELS, { tabs: true, required: true }),
@@ -508,14 +512,23 @@ export const kpi: ModuleDef = {
 }
 
 /** For the bell: open metric alerts (high and critical are urgent), numbers past their update date, and a latest reading that looks wrong. */
+/** Ask a KPI's owner to act on it: off target, or the latest number not entered yet. */
+export function kpiNudge(k: Row | undefined, why: 'off' | 'due' = 'off', who?: string) {
+  if (!k) return undefined
+  const body = why === 'due'
+    ? `The latest number for "${k.name}" has not been entered yet. Please update it today, so the scorecard stays current.`
+    : `"${k.name}" is at ${k.actual ?? '?'}${k.unit ? ` ${k.unit}` : ''} against a goal of ${k.target}${k.unit ? ` ${k.unit}` : ''}. Please share what is behind it and your plan to get it back on track this week.`
+  return toEmployee(who || k.owner, why === 'due' ? `Number needed: ${k.name}` : `KPI off target: ${k.name}`, body, k.name)
+}
+
 export function kpiAlerts(): Alert[] {
   const ks = getRows('kpis'), rd = getRows('kpiReadings')
   const seen = new Set<string>()
   const open: Alert[] = getRows('kpiAlerts').filter((a) => a.status !== 'Resolved' && !seen.has(a.message) && !!seen.add(a.message)).map((a) => ({
     id: `kpi-${a.id}`, level: a.severity === 'Critical' || a.severity === 'High' ? 'critical' : a.severity === 'Medium' ? 'warn' : 'info',
-    title: a.message, detail: ks.find((k) => k.id === a.kpi)?.category, due: a.raisedOn, to: `/m/kpi/p/explore?k=${a.kpi}`, module: 'KPI',
+    title: a.message, detail: ks.find((k) => k.id === a.kpi)?.category, due: a.raisedOn, nudge: kpiNudge(ks.find((k) => k.id === a.kpi), 'off', a.assignedTo), to: `/m/kpi/p/explore?k=${a.kpi}`, module: 'KPI',
   }))
-  const due: Alert[] = ks.flatMap((k) => { const d = dueOf(k, rd); return d && d.late > 0 ? [{ id: `kpi-due-${k.id}-${d.due}`, level: 'warn' as const, title: `${k.name} needs ${k.frequency === 'Daily' ? "today's" : k.frequency === 'Weekly' ? "this week's" : "this month's"} number`, detail: `Last entered ${d.last ?? 'never'}`, due: d.due, to: '/m/kpi?enter=1', module: 'KPI' }] : [] })
+  const due: Alert[] = ks.flatMap((k) => { const d = dueOf(k, rd); return d && d.late > 0 ? [{ id: `kpi-due-${k.id}-${d.due}`, level: 'warn' as const, title: `${k.name} needs ${k.frequency === 'Daily' ? "today's" : k.frequency === 'Weekly' ? "this week's" : "this month's"} number`, detail: `Last entered ${d.last ?? 'never'}`, due: d.due, nudge: kpiNudge(k, 'due'), to: '/m/kpi?enter=1', module: 'KPI' }] : [] })
   const odd: Alert[] = ks.flatMap((k) => { const rs = readingsOf(k.id, rd), last = rs.at(-1); return last && unusual(rs).has(last.id) ? [{ id: `kpi-odd-${last.id}`, level: 'info' as const, title: `${k.name} jumped to ${last.value}: check it was typed right`, detail: 'Far from its usual range', due: last.date, to: `/m/kpi/p/explore?k=${k.id}`, module: 'KPI' }] : [] })
   return [...open, ...due, ...odd]
 }

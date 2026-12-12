@@ -6,6 +6,7 @@ import { TONE_DOT_HEX } from './ui'
 import type { Tone } from './types'
 import { Spark, C } from './viz'
 import { icon } from './icons'
+import { MessageButton, type Nudge } from './nudge'
 
 /* ------------------------------------------------------------------ */
 /* Metric cards: the key numbers at the top of every module home       */
@@ -98,6 +99,8 @@ export interface Alert {
   to?: string
   /** module short name, shown in the suite-wide bell */
   module?: string
+  /** the customer, supplier or employee to message about it: shows a WhatsApp / email button */
+  nudge?: Nudge
 }
 
 const LEVEL: Record<AlertLevel, { color: string; label: string; rank: number }> = {
@@ -157,6 +160,7 @@ function AlertItem({ a, onDismiss, onSnooze, showModule }: { a: Alert; onDismiss
       <i className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: L.color }} aria-hidden />
       {a.to ? <Link to={a.to} className="flex min-w-0 flex-1 items-start gap-2 hover:text-accent-ink">{inner}<ArrowUpRight size={15} className="mt-0.5 shrink-0 text-faint" /></Link> : inner}
       <div className="flex shrink-0 gap-0.5 opacity-60 transition group-hover:opacity-100">
+        {a.nudge && <MessageButton nudge={a.nudge} compact />}
         <button className="rounded p-1 text-faint hover:bg-paper hover:text-ink" title="Remind me tomorrow" aria-label={`Snooze: ${a.title}`} onClick={onSnooze}><BellOff size={14} /></button>
         <button className="rounded p-1 text-faint hover:bg-paper hover:text-ink" title="Mark as handled" aria-label={`Done: ${a.title}`} onClick={onDismiss}><Check size={14} /></button>
       </div>

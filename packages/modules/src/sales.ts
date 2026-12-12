@@ -1,7 +1,7 @@
 import { salesAlerts } from './alerts'
 import { createElement } from 'react'
 import type { Entity, ModuleDef, Row } from '@tb/core'
-import { daysBetween, todayISO, refLabel, money, fmtDate } from '@tb/core'
+import { daysBetween, todayISO, refLabel, money, fmtDate, getRows } from '@tb/core'
 import { f, N, id, A } from './h'
 import { employees, customers, invoices, products, CATALOG, LINE_FIELDS, lineTotals, sampleLines } from './common'
 import { activities } from './crm-data'
@@ -15,6 +15,7 @@ import { SalesInsights } from './sales-insights'
 import { salesRules, salesTargets, salesPipelines, runPlaybook, parseStages, reopenStage, isOpen, addDays, STAGES, PROB, PIPE, LOST_REASONS, ACT_TYPES, SALES_REPS } from './sales-playbook'
 import { leadForms, SalesWebForms } from './sales-forms'
 import { COMPANY_A, COMPANY_B } from '@tb/core'
+import { leadNudge, toCustomer, toPerson } from './nudge'
 
 /** The email a customer would receive with the quotation. */
 function quoteText(q: Row) {
@@ -46,6 +47,7 @@ const LEADS = ['Shree Polymers', 'Sai Enterprises', 'Kisan Agro Foods', 'Apex Pa
 
 const leads: Entity = {
   key: 'leads', label: 'Lead', plural: 'Leads & Pipeline', icon: 'target', description: 'Drag deals across the board. Smart risk flags show which deals are going cold.',
+  nudge: (r) => leadNudge(r),
   titleField: 'name', subtitleField: 'contact', autoCode: { field: 'code', prefix: 'LD-', pad: 3 }, kanban: 'stage', defaultSort: { key: 'value', dir: 'desc' },
   actions: [
     { label: 'Mark won', icon: 'check', tone: 'green', toast: 'Deal won 🎉', when: (r) => !['Won', 'Lost'].includes(r.stage), patch: () => ({ stage: 'Won', lastActivity: todayISO() }) },
@@ -122,6 +124,7 @@ const leads: Entity = {
 
 const quotations: Entity = {
   key: 'quotations', label: 'Quotation', plural: 'Quotations', icon: 'file', printable: true, description: 'GST quotes with HSN-wise items. Convert accepted ones straight into invoices with the same items.',
+  nudge: (r) => toCustomer(r.customer, `Quotation ${r.number}`, `Following up on our quotation ${r.number} for ${money(+r.total || 0)}${r.validUntil ? `, valid until ${fmtDate(r.validUntil)}` : ''}. Shall we go ahead with the order, or is there anything you would like changed?`, `Quote ${r.number}`),
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'QT-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
   actions: [
     { label: 'Send to customer', icon: 'send', tone: 'blue', toast: 'Marked as sent (demo: nothing left your browser)', when: (r) => r.status === 'Draft',
@@ -141,6 +144,7 @@ const quotations: Entity = {
 
 const followUps: Entity = {
   key: 'followUps', label: 'Follow-up', plural: 'Follow-ups', icon: 'bell', description: 'Every call, meeting and task on a deal. Overdue ones surface automatically, and stage automations book the next one for you.',
+  nudge: (r) => leadNudge(getRows('leads').find((l) => l.id === r.lead), r.title),
   titleField: 'title', subtitleField: 'lead', defaultSort: { key: 'dueDate', dir: 'asc' },
   actions: [
     { label: 'Mark done', icon: 'check', tone: 'green', when: (r) => r.status !== 'Done', patch: () => ({ status: 'Done', doneOn: todayISO() }) },

@@ -2,6 +2,7 @@ import type { Entity, ModuleDef, Alert } from '@tb/core'
 import { daysBetween, todayISO, getRows, fmtDate } from '@tb/core'
 import { f, N, id, A } from './h'
 import { employees } from './common'
+import { taskNudge, toEmployee } from './nudge'
 
 const TASKS = ['Approve Q3 vendor payments', 'Finalise GST return filing', 'Dispatch plan for Surat bulk order', 'Hire warehouse supervisor', 'Renew factory licence', 'Resolve complaint – Shree Traders', 'Update distributor price list', 'Machine maintenance schedule', 'Quarterly stock count audit', 'Sign off marketing budget', 'Onboard new distributor – Jaipur', 'Review export documentation', 'Negotiate packaging contract', 'Close pending credit notes', 'Set up WhatsApp order desk', 'Prepare board MIS pack', 'Fix invoice template (HSN codes)', 'Safety drill – Pune plant']
 const DEPTS = ['Operations', 'Sales', 'Accounts', 'HR', 'Production', 'Warehouse']
@@ -11,6 +12,7 @@ const lvIdx = (lv: string) => Math.max(0, LEVEL.indexOf(lv))
 
 const delegations: Entity = {
   key: 'delegations', label: 'Task', plural: 'Delegated Tasks', icon: 'tasks', description: 'Assign work, set approval levels and track every task to closure.',
+  nudge: (r) => ['Completed', 'Rejected'].includes(r.status) ? undefined : taskNudge(r.assignedTo, r.title, r.dueDate, r.priority === 'Urgent' || r.priority === 'High' ? `It is marked ${String(r.priority).toLowerCase()} priority.` : undefined),
   titleField: 'title', subtitleField: 'assignedTo', autoCode: { field: 'code', prefix: 'DLG-', pad: 3 }, kanban: 'status', defaultSort: { key: 'dueDate', dir: 'asc' },
   actions: [
     { label: 'Start', icon: 'play', tone: 'blue', when: (r) => r.status === 'Pending', patch: () => ({ status: 'In Progress', progress: 10 }) },
@@ -62,6 +64,7 @@ export const checklistState = (c: Record<string, any>) => {
 }
 const checklists: Entity = {
   key: 'checklists', label: 'Checklist task', plural: 'Checklists', icon: 'list', description: 'Recurring work — daily, weekly, monthly — with an on-time score for each person. Staff tick their own items.',
+  nudge: (r) => taskNudge(r.doer, r.task, undefined, `It repeats ${String(r.frequency || '').toLowerCase()} and is ${r.state === 'Due' ? 'due now' : 'done for this cycle'}. Your on-time score is ${r.score ?? 100}%.`),
   titleField: 'task', subtitleField: 'doer', autoCode: { field: 'code', prefix: 'CHK-', pad: 3 }, defaultSort: { key: 'score', dir: 'asc' }, perms: { staff: ['view', 'edit'] },
   actions: [{ label: 'Mark done', icon: 'check', tone: 'green', verb: 'ticked off', toast: 'Ticked off for this cycle', when: (r) => r.state === 'Due', patch: (r) => ({ lastDone: todayISO(), planned: (+r.planned || 0) + 1, onTime: (+r.onTime || 0) + 1 }) }],
   fields: [
@@ -173,6 +176,7 @@ const SAMPLE_ANSWERS: Record<string, string> = {
 }
 const approvals: Entity = {
   key: 'approvals', label: 'Approval request', plural: 'Approvals', icon: 'shield', description: 'Step-by-step approvals: the amount decides how many levels sign off, and each step is kept in the trail. Staff raise requests; managers decide.',
+  nudge: (r) => { if (r.status !== 'Pending') return undefined; const d = deciderFor(r.level); return toEmployee(d?.acting, `Approval needed: ${r.title}`, `"${r.title}"${+r.amount ? ` for ₹${Number(r.amount).toLocaleString('en-IN')}` : ''} is waiting for your decision. Please approve, send back or reject it today.`, r.title) },
   titleField: 'title', subtitleField: 'requestedBy', autoCode: { field: 'code', prefix: 'APR-', pad: 3 }, defaultSort: { key: 'submittedOn', dir: 'desc' },
   actions: [
     { label: (r) => (lvIdx(r.level) < lvIdx(r.finalLevel) ? `Approve, send to ${nextLevel(r.level).slice(3)}` : 'Approve'), icon: 'check', tone: 'green', verb: 'approved', toast: 'Approved and logged in the trail', when: (r) => r.status === 'Pending' && r.chainDone !== 'Yes', patch: (r) => approveStep(r) },
@@ -316,12 +320,12 @@ export function delegationAlerts(): Alert[] {
   const out: Alert[] = []
   getRows('approvals').filter((r) => r.status === 'Pending' && r.chainDone !== 'Yes').forEach((r) => {
     const hrs = stepHours(r)
-    if (hrs >= slaOf(r)) out.push({ id: `apr-sla-${r.id}-${r.level}`, level: 'critical', title: `Decision overdue: ${r.title}`, detail: `with ${r.level.slice(3)} for ${hrs >= 48 ? `${Math.round(hrs / 24)} days` : `${hrs} hours`}, limit ${slaOf(r)} hours`, due: r.submittedOn, to: '/m/delegation/e/approvals', module: 'Delegation' })
+    if (hrs >= slaOf(r)) out.push({ id: `apr-sla-${r.id}-${r.level}`, level: 'critical', title: `Decision overdue: ${r.title}`, detail: `with ${r.level.slice(3)} for ${hrs >= 48 ? `${Math.round(hrs / 24)} days` : `${hrs} hours`}, limit ${slaOf(r)} hours`, due: r.submittedOn, nudge: toEmployee(deciderFor(r.level)?.acting, `Approval overdue: ${r.title}`, `"${r.title}"${+r.amount ? ` for ₹${Number(r.amount).toLocaleString('en-IN')}` : ''} has waited ${hrs >= 48 ? `${Math.round(hrs / 24)} days` : `${hrs} hours`} for your decision, past the ${slaOf(r)}-hour limit. Please approve, send back or reject it now.`, r.title), to: '/m/delegation/e/approvals', module: 'Delegation' })
     else if (+r.amount >= 100000) out.push({ id: `apr-big-${r.id}`, level: 'warn', title: `Large request waiting: ${r.title}`, detail: `₹${Number(r.amount).toLocaleString('en-IN')}`, due: r.submittedOn, to: '/m/delegation/e/approvals', module: 'Delegation' })
   })
   getRows('delegations').filter((t) => !['Completed', 'Approved', 'Rejected'].includes(t.status) && t.dueDate && t.dueDate < today).forEach((t) => {
     const late = daysBetween(t.dueDate, today)
-    out.push({ id: `task-late-${t.id}`, level: late > 7 ? 'critical' : 'warn', title: `${t.title} is ${late} days late`, detail: name(t.assignedTo), due: t.dueDate, to: '/m/delegation/e/delegations', module: 'Delegation' })
+    out.push({ id: `task-late-${t.id}`, level: late > 7 ? 'critical' : 'warn', title: `${t.title} is ${late} days late`, detail: name(t.assignedTo), due: t.dueDate, nudge: taskNudge(t.assignedTo, t.title, t.dueDate), to: '/m/delegation/e/delegations', module: 'Delegation' })
   })
   getRows('approvers').filter((a) => isAway(a, today)).forEach((a) => {
     const waiting = getRows('approvals').filter((r) => r.status === 'Pending' && r.level === a.level).length

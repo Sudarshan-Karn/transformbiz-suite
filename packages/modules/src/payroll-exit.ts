@@ -4,6 +4,7 @@ import { getRows, patchRow, todayISO, daysBetween } from '@tb/core'
 import { f, A } from './h'
 import { leaveBalance, recovered } from './payroll-tax'
 import { addDays } from './payroll-time'
+import { toEmployee } from './nudge'
 
 const basicOf = (salary: number) => Math.round((+salary || 0) * 0.5 / 100) * 100
 /** Two working days after the last day (Sundays skipped): when the Code on Wages wants the final dues paid. */
@@ -37,6 +38,7 @@ export function settlement(x: Row) {
 
 export const exits: Entity = {
   key: 'exits', label: 'Exit', plural: 'Exits & Settlement', icon: 'send', seedAfter: ['employees', 'loans', 'leaves', 'payroll'], hideFrom: ['staff', 'viewer'], printable: true,
+  nudge: (r) => toEmployee(r.employee, `Your full and final settlement ${r.code}`, `About your full and final settlement${r.lastDay ? ` after your last day on ${r.lastDay}` : ''}: it is ${String(r.status || 'in progress').toLowerCase()}. Please complete your handover and return company assets, so we can settle it on time.`, r.code),
   description: 'Full and final settlement for people leaving: salary to the last day, leave encashment and gratuity, less notice shortfall and open advances. Prints the settlement with a relieving and experience letter.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'FNF-', pad: 3 }, defaultSort: { key: 'lastDay', dir: 'asc' },
   actions: [{ label: 'Mark settled', icon: 'check', tone: 'green', verb: 'settled', when: (r) => r.status === 'Ready to settle', patch: () => ({ status: 'Settled', settledOn: todayISO() }) }],
@@ -59,6 +61,7 @@ export const payClaims = (emp: string, payDate: string) => getRows('claims').fil
 
 export const claims: Entity = {
   key: 'claims', label: 'Expense claim', plural: 'Expense Claims', icon: 'receipt', seedAfter: ['employees'], perms: { staff: ['view', 'create'] },
+  nudge: (r) => toEmployee(r.employee, `Your expense claim ${r.code}`, `About your expense claim ${r.code}${r.amount ? ` for ₹${Number(r.amount).toLocaleString('en-IN')}` : ''}: it is ${String(r.status || 'submitted').toLowerCase()}.${r.status === 'Submitted' ? ' Please send the bill or receipt if you have not attached it.' : ''}`, r.code),
   description: 'Staff claim travel, fuel, food and other expenses from their own login. Approved claims are paid with the next salary, outside PF, ESI and TDS.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'CLM-', pad: 3 }, defaultSort: { key: 'date', dir: 'desc' },
   actions: [

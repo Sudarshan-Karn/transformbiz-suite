@@ -106,6 +106,8 @@ export interface Entity {
   defaultSort?: { key: string; dir: 'asc' | 'desc' }
   /** money still to collect on a record: shows a UPI QR, a payment link and WhatsApp / email buttons in its drawer and on the print */
   collect?: (r: Row) => import('./paylink').Collectable | null
+  /** who to message about this record (customer, supplier or employee): adds a WhatsApp / email button to its drawer */
+  nudge?: (r: Row) => import('./nudge').Nudge | null | undefined
   /** bring rows in from a file the user picks, e.g. a bank statement CSV */
   importer?: Importer
   /** summary chips above the table */

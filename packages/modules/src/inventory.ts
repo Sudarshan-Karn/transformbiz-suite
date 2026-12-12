@@ -9,6 +9,7 @@ import { SummaryPage } from './inventory-summary'
 import { f, N, id, A } from './h'
 import { products, vendors, CATALOG, PERISHABLE } from './common'
 import { purchaseOrders } from './procurement'
+import { toSupplier } from './nudge'
 
 export const LOC = ['Mumbai WH', 'Delhi WH', 'Pune Plant']
 /** Catalogue items that have not sold in months in the sample data, so slow stock shows up. */
@@ -183,10 +184,17 @@ export function paceMap(ps: Row[], mv: Row[]) {
   return m
 }
 /** What needs the stock room today. Feeds the top-bar bell and the alerts panel on the stock room. */
+/** The supplier who last supplied an item, from its purchase orders, so a reorder can be asked for. */
+function lastSupplier(pos: Row[], p: Row) {
+  const mine = pos.filter((o) => o.supplier && (o.product === p.id || String(o.items).toLowerCase().startsWith(String(p.name).toLowerCase()))).sort((a, b) => String(b.date).localeCompare(String(a.date)))
+  return mine[0]?.supplier as string | undefined
+}
+const reorderNudge = (pos: Row[], p: Row) => toSupplier(lastSupplier(pos, p), `Purchase requirement: ${p.name}`, `We need to reorder ${p.name}${p.sku ? ` (${p.sku})` : ''}. Please confirm your current price, the quantity you can supply and the earliest delivery date.`, `${p.name}: ${+p.stock || 0} left`)
+
 export function inventoryAlerts(): Alert[] {
   const ps = getRows('products'), pos = getRows('purchaseOrders'), t = todayISO(), pace = paceMap(ps, getRows('stockMovements')), out: Alert[] = []
-  for (const p of ps.filter((p) => p.status === 'Out of Stock' && !openPOFor(pos, p))) out.push({ id: `inv-out-${p.id}`, level: 'critical', title: `${p.name} is out of stock and nothing is on order`, detail: p.location, to: '/m/inventory#reorder' })
-  for (const p of ps.filter((p) => p.status === 'Low Stock' && !openPOFor(pos, p))) { const c = pace.get(p.id)?.cover; if (c !== null && c !== undefined && c <= 7) out.push({ id: `inv-low-${p.id}`, level: 'warn', title: `${p.name} runs out in about ${c} day${c === 1 ? '' : 's'}`, detail: `${p.stock} left, reorder at ${p.reorderLevel}`, to: '/m/inventory#reorder' }) }
+  for (const p of ps.filter((p) => p.status === 'Out of Stock' && !openPOFor(pos, p))) out.push({ id: `inv-out-${p.id}`, level: 'critical', title: `${p.name} is out of stock and nothing is on order`, detail: p.location, nudge: reorderNudge(pos, p), to: '/m/inventory#reorder' })
+  for (const p of ps.filter((p) => p.status === 'Low Stock' && !openPOFor(pos, p))) { const c = pace.get(p.id)?.cover; if (c !== null && c !== undefined && c <= 7) out.push({ id: `inv-low-${p.id}`, level: 'warn', title: `${p.name} runs out in about ${c} day${c === 1 ? '' : 's'}`, detail: `${p.stock} left, reorder at ${p.reorderLevel}`, nudge: reorderNudge(pos, p), to: '/m/inventory#reorder' }) }
   for (const s of getRows('stockLevels').filter((s) => s.expiryStatus === 'Expired').slice(0, 3)) out.push({ id: `inv-exp-${s.id}`, level: 'critical', title: `Batch ${s.batch} of ${ps.find((p) => p.id === s.product)?.name ?? 'an item'} has expired`, detail: `expired ${fmtDate(s.expiry)}, move it out of saleable stock`, to: '/m/inventory/e/stockLevels' })
   for (const s of getRows('stockLevels').filter((s) => s.expiryStatus === 'Expiring').slice(0, 2)) out.push({ id: `inv-soon-${s.id}`, level: 'info', title: `Sell batch ${s.batch} first`, detail: ps.find((p) => p.id === s.product)?.name, due: s.expiry, to: '/m/inventory/e/stockLevels' })
   for (const x of getRows('transfers').filter((x) => x.status === 'In transit' && x.dispatched && daysBetween(x.dispatched, t) > 5)) out.push({ id: `inv-trf-${x.id}`, level: 'warn', title: `${x.code} has been on the road ${daysBetween(x.dispatched, t)} days`, detail: `${x.qty} ${ps.find((p) => p.id === x.product)?.name ?? ''}, ${x.from} to ${x.to}. Check with ${x.to}.`, to: '/m/inventory/e/transfers' })

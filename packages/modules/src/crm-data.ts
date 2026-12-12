@@ -1,6 +1,7 @@
 import type { Entity } from '@tb/core'
 import { todayISO, NAMES } from '@tb/core'
 import { f, N, A } from './h'
+import { toPerson } from './nudge'
 
 const NOTES: Record<string, string[]> = {
   Call: ['Asked for revised rates on bulk order', 'Confirmed delivery for next week', 'Accounts head on leave, call back Monday', 'Discussed credit terms, wants 45 days'],
@@ -38,6 +39,7 @@ const ph = (r: { int: (a: number, b: number) => number }) => `+91 9${r.int(100, 
 /** Everyone you deal with at a customer: the owner, the buyer, the accounts person. Each can be called or messaged from Customer 360. */
 export const contacts: Entity = {
   key: 'contacts', label: 'Contact', plural: 'Contacts', icon: 'users', description: 'The people at each customer: who decides, who buys and who pays. Call or message any of them from the Customer 360 page.',
+  nudge: (r) => toPerson(r, 'customer', 'Following up', 'I wanted to follow up with you. Is there anything you need from us at the moment, or a good time to talk this week?', r.role || r.name),
   titleField: 'name', subtitleField: 'customer', defaultSort: { key: 'name', dir: 'asc' },
   fields: [
     f.text('name', 'Name', { required: true }), f.ref('customer', 'Customer', 'customers', { required: true }),
