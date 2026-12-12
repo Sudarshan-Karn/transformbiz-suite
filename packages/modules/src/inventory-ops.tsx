@@ -5,11 +5,11 @@ import { Page, Nothing, Mini, useDesk, plural, type R } from './desk'
 import { locationStock, LOC } from './inventory'
 
 /** Stock per location, recomputed when products, transfers or movements change. */
-function useWhere() {
+export function useWhere() {
   const ps = useRows('products'), trf = useRows('transfers'), mv = useRows('stockMovements')
   return useMemo(() => locationStock(ps, trf, mv), [ps, trf, mv])
 }
-const LocPicker = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+export const LocPicker = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
   <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Location">
     {LOC.map((l) => <button key={l} role="radio" aria-checked={value === l} onClick={() => onChange(l)} className={`rounded-full border px-3 py-1 text-[12.5px] font-medium transition ${value === l ? 'border-ink bg-ink text-paper' : 'border-line2 bg-surface hover:border-ink'}`}>{l}</button>)}
   </div>
