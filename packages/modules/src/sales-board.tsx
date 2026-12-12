@@ -6,7 +6,7 @@ import { useRows, refLabel, Link, PageHeader, Button, Modal, C, moneyCompact, fm
 import { PROB, SALES_REPS, isOpen, weighted, addDays, pipeStages } from './sales-playbook'
 import { useSales, DealDrawer, LostModal, StepModal, stepsOf, dueLabel, dueTone, typeMark, firstName, sum, plural, Avatar, type R } from './sales-ui'
 
-const SOURCES = ['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer']
+const SOURCES = ['Website', 'Referral', 'IndiaMART', 'TradeIndia', 'JustDial', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer']
 
 export function DealBoard() {
   const ls = useRows('leads'), fu = useRows('followUps'), pipes = useRows('salesPipelines')
@@ -60,6 +60,7 @@ export function DealBoard() {
           )
         })}
         {can('salesPipelines') && <Link to="/m/sales/e/salesPipelines" className="ml-1 text-[12.5px] text-mute underline hover:text-accent-ink">Add or change pipelines</Link>}
+        {can('leads', 'create') && <Link to="/m/sales/e/leads" className="ml-1 text-[12.5px] text-mute underline hover:text-accent-ink">Import leads from IndiaMART or a sheet</Link>}
       </div>
 
       {(noStep.length > 0 || rotting.length > 0) && (

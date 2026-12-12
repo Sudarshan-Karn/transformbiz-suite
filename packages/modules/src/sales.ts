@@ -9,6 +9,7 @@ import { Customer360 } from './crm360'
 import { DealBoard } from './sales-board'
 import { SalesForecast } from './sales-forecast'
 import { salesTemplates } from './sales-templates'
+import { dealsImport } from './sales-import'
 import { SalesActivities } from './sales-activities'
 import { SalesInsights } from './sales-insights'
 import { salesRules, salesTargets, salesPipelines, runPlaybook, parseStages, reopenStage, isOpen, addDays, STAGES, PROB, PIPE, LOST_REASONS, ACT_TYPES, SALES_REPS } from './sales-playbook'
@@ -22,7 +23,7 @@ function quoteText(q: Row) {
   return `Subject: Quotation ${q.number ?? ''} from TransformBiz Demo Pvt. Ltd.\n\nDear ${refLabel('customers', q.customer)} team,\n\nThank you for your enquiry. Our quotation:\n\n${items}\n\nTaxable value ${money(t.amount)}, ${tax}, total ${money(t.total)}.${q.validUntil ? ` Prices are valid until ${fmtDate(q.validUntil)}.` : ''}\n\nRegards,\nSales, TransformBiz Demo Pvt. Ltd.`
 }
 
-const SOURCES = ['Website', 'Referral', 'IndiaMART', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer']
+const SOURCES = ['Website', 'Referral', 'IndiaMART', 'TradeIndia', 'JustDial', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer', 'Spreadsheet import']
 const lostForm = {
   title: (r: Row) => `Why was ${r.name} lost?`, submit: 'Mark lost', note: 'The reason feeds the "Why we lose" chart on the Insights page.',
   fields: [{ key: 'lostReason', label: 'Reason', type: 'select' as const, options: LOST_REASONS, required: true }, { key: 'lostNote', label: 'Anything to remember (optional)', type: 'text' as const }],
@@ -58,6 +59,7 @@ const leads: Entity = {
       patch: (r, i) => ({ customer: r.customer || i.customer, lastActivity: todayISO() }) },
   ],
   afterWrite: runPlaybook,
+  importer: dealsImport,
   fields: [
     f.code('code', 'ID'), f.text('name', 'Company', { required: true }), f.text('contact', 'Contact person'), f.phone('phone', 'Phone'),
     f.sel('source', 'Source', SOURCES, { filter: true, required: true }), f.ref('customer', 'Existing customer', 'customers', { hideInTable: true, hint: 'Set for repeat business, so the deal shows on the Customer 360 page' }),
@@ -161,7 +163,7 @@ export const sales: ModuleDef = {
   id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', accent: "#C2410C", homeLabel: "Pipeline", quote: "Leads go quiet because nobody remembers to follow up.", proof: [{ big: "25–35%", label: "faster deal closure" }, { big: "+15%", label: "win rate" }],
   tagline: 'From lead to invoice on autopilot. Smart follow-ups, funnel analytics and deal-risk alerts close deals faster.',
   problem: 'Deals stuck in pipeline, lost opportunities', results: 'Close deals 25–35% faster | 15% increase in win rate',
-  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Several pipelines, each with its own stages', 'Products on deals, with a quotation made from them in one step', 'Website enquiry forms that drop leads into a pipeline with an owner and a first call booked', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'WhatsApp and email templates for each stage, filled in from the deal and logged when sent', 'Forecast by close month against the monthly target; drag a deal to move its close date'],
+  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Several pipelines, each with its own stages', 'Products on deals, with a quotation made from them in one step', 'Website enquiry forms that drop leads into a pipeline with an owner and a first call booked', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'Import leads from IndiaMART, TradeIndia, JustDial or any spreadsheet, shared out with first calls booked', 'WhatsApp and email templates for each stage, filled in from the deal and logged when sent', 'Forecast by close month against the monthly target; drag a deal to move its close date'],
   entities: [leads, quotations, invoices, followUps, salesPipelines, leadForms, salesRules, salesTargets, salesTemplates, products, activities, customers, employees],
   pages: [
     { path: 'board', label: 'Deal board', icon: 'layers', element: createElement(DealBoard) },
