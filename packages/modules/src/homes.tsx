@@ -149,11 +149,11 @@ export function DelegationHome() {
             <div className="mt-3 flex items-end justify-between"><p className="text-[12px] text-faint">Last {decided.length} decisions, in hours</p><Spark data={decided.map((r) => +r.hoursTaken)} w={120} /></div>
           </Panel>
           {can('approvals', 'edit') && (() => { const ml = morningLists(ap, emps); return ml.length ? (
-            <Panel title="Morning lists" kicker="Each approver's requests, on WhatsApp" pad={false}>
+            <Panel title="Approvers today" kicker="Who holds what · morning list on WhatsApp" pad={false}>
               <ul className="px-5">
                 {ml.map((x, i) => (
                   <Row key={x.id} last={i === ml.length - 1}>
-                    <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{x.name}</p><p className="text-[12px] text-mute">{plural(x.count, 'request')}{x.late ? <span style={{ color: C.bad }}> · {x.late} past the limit</span> : null}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{x.name}</p><p className="text-[12px] text-mute">{plural(x.count, 'request')}{x.held ? ` · ${moneyCompact(x.held)}` : ''} · oldest {x.oldest < 24 ? 'today' : `${Math.round(x.oldest / 24)}d`}{x.late ? <span style={{ color: C.bad }}> · {x.late} past the limit</span> : null}</p><p className="text-[11.5px] text-faint">{x.decided ? `${plural(x.decided, 'decision')} in the last 30 days` : 'No decisions in the last 30 days'}</p></div>
                     <a href={x.wa} target="_blank" rel="noreferrer" data-action className="border border-line2 px-2.5 py-1 text-[12.5px] font-medium text-mute transition hover:border-ink hover:text-ink">WhatsApp</a>
                     <a href={x.mail} data-action className="border border-line2 px-2.5 py-1 text-[12.5px] font-medium text-mute transition hover:border-ink hover:text-ink">Email</a>
                   </Row>

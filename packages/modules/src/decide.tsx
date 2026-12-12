@@ -16,6 +16,14 @@ export function decideMessage(r: R, emps: R[]) {
   return { text, to: d?.actingName || r.level.slice(3), wa: waLink(emp?.phone, text), mail: mailLink(emp?.email, `Approval needed: ${r.title}`, text) }
 }
 
+/** How many decisions a person made in the last 30 days, read from the request histories ("L2 Director approved by Priya Nair, ..."). */
+function decidedBy(ap: R[], name: string) {
+  const since = new Date(); since.setDate(since.getDate() - 30); const from = since.toISOString().slice(0, 10)
+  let n = 0
+  ap.forEach((r) => String(r.trail ?? '').split('\n').forEach((l) => { if (l.slice(0, 10) >= from && / (approved|rejected|sent back|agreed)/.test(l) && (l.includes(`by ${name}`) || l.includes(`(${name})`))) n++ }))
+  return n
+}
+
 /** Everyone who has something to decide today, with their list as a WhatsApp message: approvers at each level (or their cover) and the heads of departments that also agree. */
 export function morningLists(ap: R[], emps: R[]) {
   const pending = ap.filter((r) => r.status === 'Pending')
@@ -30,7 +38,7 @@ export function morningLists(ap: R[], emps: R[]) {
     const sorted = [...rows].sort((a, b) => stepHours(b) - stepHours(a))
     const lines = sorted.map((r, i) => `${i + 1}. ${r.title}${+r.amount ? `, ${money(+r.amount)}` : ''}${stepHours(r) >= slaOf(r) ? ' (past its time limit)' : ''}\n${decideUrl(r.id)}`)
     const text = `Good morning ${name.split(' ')[0]}, ${rows.length === 1 ? '1 request is' : `${rows.length} requests are`} waiting on you:\n\n${lines.join('\n\n')}\n\nEach link opens the request; approve, send back or reject in one tap.`
-    return { id, name, count: rows.length, late: sorted.filter((r) => stepHours(r) >= slaOf(r)).length, wa: waLink(emp?.phone, text), mail: mailLink(emp?.email, `${rows.length} approvals waiting on you`, text) }
+    return { id, name, count: rows.length, late: sorted.filter((r) => stepHours(r) >= slaOf(r)).length, held: rows.reduce((a, r) => a + (+r.amount || 0), 0), oldest: Math.max(0, ...rows.map((r) => stepHours(r))), decided: decidedBy(ap, name), wa: waLink(emp?.phone, text), mail: mailLink(emp?.email, `${rows.length} approvals waiting on you`, text) }
   }).sort((a, b) => b.count - a.count)
 }
 

@@ -159,6 +159,9 @@ export const sendBackStep = (r: Record<string, any>, ask: string) => ({ status: 
 export const escalateStep = (r: Record<string, any>) => ({ level: nextLevel(r.level), stepSince: todayISO(), trail: addTrail(r, `No decision from ${r.level} in ${slaOf(r)} hours, moved to ${nextLevel(r.level)}`) })
 /** Hours the request has sat at its current level. */
 export const stepHours = (r: Record<string, any>) => daysBetween(r.stepSince || r.submittedOn, todayISO()) * 24
+/** Who holds each level in the sample data; the approvers list and the sample histories both use it. */
+const headIn = (emp: Record<string, any>[], d: string) => (emp.filter((e) => e.department === d)[0] ?? emp[0])?.id as string | undefined
+const SEAT: Record<string, (emp: Record<string, any>[]) => string | undefined> = { 'L1 Manager': (e) => headIn(e, 'Operations'), 'L2 Director': (e) => headIn(e, 'Accounts'), 'L3 Owner': (e) => headIn(e, 'Sales') }
 const SAMPLE_ANSWERS: Record<string, string> = {
   'Travel advance – Delhi trade fair': 'What was it for?: Stall at the Delhi trade fair, 3 days\nPaid to: Travel desk advance\nWho else was there?: Two from sales',
   'Casual leave – 3 days': 'From: 15 Dec\nTo: 17 Dec\nWho covers your work?: Store keeper on the same shift',
@@ -196,7 +199,8 @@ const approvals: Entity = {
     f.sel('status', 'Decision', ['Pending', 'Sent back', 'Approved', 'Rejected'], { tabs: true, hideInForm: true }),
   ],
   compute: (r) => ({ finalLevel: routeFor(+r.amount || 0, r.type), cosignBy: r.status === 'Pending' || r.status === 'Sent back' || !r.status ? cosignFor(+r.amount || 0, r.type) : r.cosignBy || '', cosignStatus: r.cosignStatus || (cosignFor(+r.amount || 0, r.type) ? 'Waiting' : ''), level: r.level || 'L1 Manager', status: r.status || 'Pending', stepSince: r.stepSince || r.submittedOn }),
-  seed: (r) => {
+  seed: (r, get) => {
+    const emp = get('employees'), by = (lv: string) => { const id = SEAT[lv]?.(emp); const n = emp.find((e) => e.id === id)?.name; return n ? ` by ${n}` : '' }
     const names: [string, string, number][] = [['Travel advance – Delhi trade fair', 'Expense', 28000], ['Casual leave – 3 days', 'Leave', 0], ['Purchase of 2 forklift batteries', 'Purchase Order', 184000], ['15% discount for Balaji Exports', 'Discount', 62000], ['Hire 2 machine operators', 'Hiring', 0], ['Courier vendor settlement', 'Payment', 47500], ['CNC tooling order', 'Purchase Order', 312000], ['Diwali bonus payout', 'Payment', 240000], ['Site visit expenses', 'Expense', 9400], ['Annual maintenance contract', 'Payment', 96000], ['Extra shift overtime', 'Expense', 36000], ['Sales commission – Q3', 'Payment', 128000], ['Sick leave – 2 days', 'Leave', 0], ['New ERP subscription', 'Purchase Order', 84000], ['Price override – Apex Metals', 'Discount', 24000], ['Warehouse racking', 'Purchase Order', 156000], ['Intern stipend', 'Payment', 18000], ['Customer gift hampers', 'Expense', 22000], ['Hire accountant', 'Hiring', 0], ['Packaging machine repair', 'Expense', 41000], ['Legal consultation fee', 'Payment', 35000], ['Earned leave – 5 days', 'Leave', 0]]
     return names.map(([title, type, amount], i) => {
       const status = i < 7 ? (i === 6 ? 'Sent back' : 'Pending') : r.pick(['Approved', 'Approved', 'Approved', 'Rejected'])
@@ -207,9 +211,9 @@ const approvals: Entity = {
       // open requests may already be part-way up the chain; each earlier level signed off a day apart
       const at = open ? r.int(0, Math.min(chain.length - 1, Math.max(0, -daysBetween(todayISO(), sub)))) : chain.length - 1
       const day = (n: number) => { const d = new Date(sub + 'T12:00:00'); d.setDate(d.getDate() + n); const x = d.toISOString().slice(0, 10); return x > todayISO() ? todayISO() : x }
-      const lines = chain.slice(0, at).map((lv, k) => `${day(k)} · ${lv} approved, sent to ${chain[k + 1]}`)
-      if (!open) lines.push(`${dec.toISOString().slice(0, 10)} · ${chain[at]} ${status === 'Approved' ? 'approved, request closed' : 'rejected'}`)
-      if (status === 'Sent back') lines.push(`${day(at)} · ${chain[at]} sent back: Attach the second quote`)
+      const lines = chain.slice(0, at).map((lv, k) => `${day(k)} · ${lv} approved${by(lv)}, sent to ${chain[k + 1]}`)
+      if (!open) lines.push(`${dec.toISOString().slice(0, 10)} · ${chain[at]} ${status === 'Approved' ? `approved${by(chain[at])}, request closed` : `rejected${by(chain[at])}`}`)
+      if (status === 'Sent back') lines.push(`${day(at)} · ${chain[at]} sent back${by(chain[at])}: Attach the second quote`)
       return { title, type, amount, requestedBy: id('employees', N.employees, r), level: chain[at], finalLevel: fin, submittedOn: sub, stepSince: day(at), decidedOn: open ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status, answers: open ? SAMPLE_ANSWERS[title] ?? '' : '', cosignBy: cosignFor(amount, type), cosignStatus: cosignFor(amount, type) ? (open ? (r.chance(0.4) ? 'Agreed' : 'Waiting') : status === 'Rejected' ? 'Declined' : 'Agreed') : '', ask: status === 'Sent back' ? 'Attach the second quote' : '', reason: open ? (type === 'Leave' ? 'Family function out of town' : type === 'Hiring' ? 'Second shift starts next month' : r.pick(['Needed before the month-end dispatch', 'Cheaper of the two quotes we got', 'Agreed with the customer last week', 'Old one failed during the night shift'])) : '', trail: [`${sub} · Raised, needs ${chain.join(' → ')}`, ...lines].join('\n') }
     })
   },
