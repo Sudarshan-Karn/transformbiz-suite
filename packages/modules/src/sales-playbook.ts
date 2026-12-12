@@ -23,9 +23,9 @@ export const addDays = (n: number, from?: string) => { const d = from ? new Date
 
 /** The pipelines a demo business starts with. Owners can add more or change the stages in the Pipelines register. */
 const DEFAULT_PIPELINES = [
-  { name: 'New business', stages: 'New, Contacted, Qualified, Proposal, Negotiation', purpose: 'First orders from new buyers' },
-  { name: 'Dealers & distributors', stages: 'New, Contacted, Sample sent, Negotiation, Trial order', purpose: 'Signing up dealers: sample, terms, then a trial order' },
-  { name: 'Repeat orders', stages: 'Qualified, Proposal, Negotiation', purpose: 'Fresh orders from existing customers' },
+  { name: 'New business', stages: 'New, Contacted, Qualified, Proposal, Negotiation', purpose: 'First orders from new buyers', rotDays: 14 },
+  { name: 'Dealers & distributors', stages: 'New, Contacted, Sample sent, Negotiation, Trial order', purpose: 'Signing up dealers: sample, terms, then a trial order', rotDays: 21 },
+  { name: 'Repeat orders', stages: 'Qualified, Proposal, Negotiation', purpose: 'Fresh orders from existing customers', rotDays: 10 },
 ]
 const PIPE_KEYS = ['salesPipelines-1', 'salesPipelines-2', 'salesPipelines-3']
 export const PIPE = { newBiz: PIPE_KEYS[0], dealers: PIPE_KEYS[1], repeat: PIPE_KEYS[2] }
@@ -43,6 +43,8 @@ export function pipeStages(pipelineId?: string) {
   const st = parseStages(p?.stages)
   return st.length ? st : ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation']
 }
+/** Days without contact before a deal in this pipeline counts as going cold. */
+export const rotDaysOf = (pipelineId?: string) => +(getRows('salesPipelines').find((p) => p.id === pipelineId) ?? getRows('salesPipelines')[0])?.rotDays || 14
 export const stagesOfDeal = (l: Record<string, any>) => pipeStages(l.pipeline)
 /** Where a closed deal goes back to when it is reopened: the stage it was lost at, if its pipeline has it. */
 export const reopenStage = (l: Record<string, any>) => { const st = stagesOfDeal(l); return l.lostAt && st.includes(l.lostAt) ? l.lostAt : st[Math.min(2, st.length - 1)] }
@@ -55,9 +57,12 @@ export const salesPipelines: Entity = {
   fields: [
     f.text('name', 'Pipeline', { required: true }), f.text('purpose', 'What it is for'),
     f.text('stages', 'Stages, in order', { required: true, hint: `Separate with commas. Choose from: ${STAGES.slice(0, 7).join(', ')}` }),
+    f.num('rotDays', 'Goes cold after (days)', { hint: 'A deal with no contact for longer is flagged as going cold. Leave empty for 14 days.' }),
     f.num('count', 'Stages used', { hideInForm: true }),
   ],
   compute: (p) => ({ stages: parseStages(p.stages).join(', ') || p.stages, count: parseStages(p.stages).length }),
+  // A new limit for going cold applies to the pipeline's deals straight away.
+  afterWrite: () => getRows('leads').forEach((l) => patchRow('leads', l.id, {})),
   seed: () => DEFAULT_PIPELINES,
 }
 

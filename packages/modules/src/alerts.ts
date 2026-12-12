@@ -38,7 +38,7 @@ export function salesAlerts(): Alert[] {
     if (wonM < pace * 0.9) out.push({ id: `sales-pace-${today}`, level: 'warn', title: `Sales are ${moneyCompact(pace - wonM)} behind this month's target pace`, detail: `${moneyCompact(wonM)} won of ${moneyCompact(target)}`, to: '/m/sales/p/insights' })
   }
   const cold = open.filter((l) => l.risk === 'High')
-  if (cold.length) out.push({ id: `sales-cold-${today}`, level: 'info', title: `${moneyCompact(sum(cold, 'value'))} in ${plural(cold.length, 'deal')} has had no contact for 14+ days`, to: '/m/sales' })
+  if (cold.length) out.push({ id: `sales-cold-${today}`, level: 'info', title: `${moneyCompact(sum(cold, 'value'))} in ${plural(cold.length, 'deal')} has gone quiet for longer than its pipeline allows`, to: '/m/sales' })
   return out
 }
 

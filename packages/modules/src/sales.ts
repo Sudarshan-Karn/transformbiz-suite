@@ -12,7 +12,7 @@ import { salesTemplates } from './sales-templates'
 import { dealsImport } from './sales-import'
 import { SalesActivities } from './sales-activities'
 import { SalesInsights } from './sales-insights'
-import { salesRules, salesTargets, salesPipelines, runPlaybook, parseStages, reopenStage, isOpen, addDays, STAGES, PROB, PIPE, LOST_REASONS, ACT_TYPES, SALES_REPS } from './sales-playbook'
+import { salesRules, salesTargets, salesPipelines, runPlaybook, rotDaysOf, parseStages, reopenStage, isOpen, addDays, STAGES, PROB, PIPE, LOST_REASONS, ACT_TYPES, SALES_REPS } from './sales-playbook'
 import { leadForms, SalesWebForms } from './sales-forms'
 import { COMPANY_A, COMPANY_B } from '@tb/core'
 import { leadNudge, toCustomer, toPerson } from './nudge'
@@ -77,8 +77,8 @@ const leads: Entity = {
   compute: (l) => {
     const ls = dealLines(l), value = ls.length ? lineTotals({ ...l, lines: ls }).amount : l.value
     l = { ...l, value }
-    const open = !['Won', 'Lost'].includes(l.stage); const idle = l.lastActivity ? daysBetween(l.lastActivity, todayISO()) : 0
-    return { value, risk: !open ? 'Low' : idle > 14 ? 'High' : idle > 7 ? 'Medium' : 'Low', weighted: Math.round(((+l.value || 0) * (PROB[l.stage] ?? 0)) / 100), winFlag: l.stage === 'Won' ? 100 : 0 }
+    const open = !['Won', 'Lost'].includes(l.stage); const idle = l.lastActivity ? daysBetween(l.lastActivity, todayISO()) : 0, rot = rotDaysOf(l.pipeline)
+    return { value, risk: !open ? 'Low' : idle > rot ? 'High' : idle > rot / 2 ? 'Medium' : 'Low', weighted: Math.round(((+l.value || 0) * (PROB[l.stage] ?? 0)) / 100), winFlag: l.stage === 'Won' ? 100 : 0 }
   },
   stats: [
     { label: 'Open pipeline', agg: 'sum', field: 'value', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' }, { label: 'Weighted forecast', agg: 'sum', field: 'weighted', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money' },
@@ -167,7 +167,7 @@ export const sales: ModuleDef = {
   id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', accent: "#C2410C", homeLabel: "Pipeline", quote: "Leads go quiet because nobody remembers to follow up.", proof: [{ big: "25–35%", label: "faster deal closure" }, { big: "+15%", label: "win rate" }],
   tagline: 'From lead to invoice on autopilot. Smart follow-ups, funnel analytics and deal-risk alerts close deals faster.',
   problem: 'Deals stuck in pipeline, lost opportunities', results: 'Close deals 25–35% faster | 15% increase in win rate',
-  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Several pipelines, each with its own stages', 'Products on deals, with a quotation made from them in one step', 'Website enquiry forms that drop leads into a pipeline with an owner and a first call booked', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'Import leads from IndiaMART, TradeIndia, JustDial or any spreadsheet, shared out with first calls booked', 'Spot duplicate deals by mobile, email or company name and merge them with their steps and quotations', 'WhatsApp and email templates for each stage, filled in from the deal and logged when sent', 'Forecast by close month against the monthly target; drag a deal to move its close date'],
+  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Several pipelines, each with its own stages and its own limit for when a quiet deal is going cold', 'Products on deals, with a quotation made from them in one step', 'Website enquiry forms that drop leads into a pipeline with an owner and a first call booked', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'Import leads from IndiaMART, TradeIndia, JustDial or any spreadsheet, shared out with first calls booked', 'Spot duplicate deals by mobile, email or company name and merge them with their steps and quotations', 'WhatsApp and email templates for each stage, filled in from the deal and logged when sent', 'Forecast by close month against the monthly target; drag a deal to move its close date'],
   entities: [leads, quotations, invoices, followUps, salesPipelines, leadForms, salesRules, salesTargets, salesTemplates, products, activities, customers, employees],
   pages: [
     { path: 'board', label: 'Deal board', icon: 'layers', element: createElement(DealBoard) },
@@ -181,7 +181,7 @@ export const sales: ModuleDef = {
   dashboard: [
     { type: 'kpi', label: 'Open pipeline', entity: 'leads', agg: 'sum', field: 'value', where: (r) => !['Won', 'Lost'].includes(r.stage), format: 'money', icon: 'target', tone: 'blue', hint: 'Across all open deals' },
     { type: 'kpi', label: 'Win rate', entity: 'leads', agg: 'avg', field: 'winFlag', where: (r) => ['Won', 'Lost'].includes(r.stage), format: 'percent', icon: 'trend', tone: 'green', hint: 'Won ÷ closed deals' },
-    { type: 'kpi', label: 'Deals at risk', entity: 'leads', agg: 'count', where: (r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage), icon: 'alert', tone: 'red', hint: 'No activity for 14+ days' },
+    { type: 'kpi', label: 'Deals at risk', entity: 'leads', agg: 'count', where: (r) => r.risk === 'High' && !['Won', 'Lost'].includes(r.stage), icon: 'alert', tone: 'red', hint: 'No contact for longer than its pipeline allows' },
     { type: 'kpi', label: 'Overdue follow-ups', entity: 'followUps', agg: 'count', where: (r) => r.status === 'Overdue', icon: 'bell', tone: 'amber', hint: 'Reminders missed' },
     { type: 'chart', kind: 'hbar', title: 'Conversion funnel', subtitle: 'Pipeline value by stage', entity: 'leads', by: 'stage', agg: 'sum', field: 'value', money: true, span: 6 },
     { type: 'chart', kind: 'area', title: 'Invoiced revenue', subtitle: 'Lead-to-invoice, last 6 months', entity: 'invoices', by: 'date', bucket: 'month', agg: 'sum', field: 'total', money: true, span: 6 },

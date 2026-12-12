@@ -3,7 +3,7 @@
 import { useState, type DragEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useRows, refLabel, Link, PageHeader, Button, Modal, C, moneyCompact, fmtDate, daysBetween, todayISO } from '@tb/core'
-import { PROB, SALES_REPS, isOpen, weighted, addDays, pipeStages } from './sales-playbook'
+import { PROB, SALES_REPS, isOpen, weighted, addDays, pipeStages, rotDaysOf } from './sales-playbook'
 import { findDuplicates, DuplicatesModal } from './sales-dupes'
 import { useSales, DealDrawer, LostModal, StepModal, stepsOf, dueLabel, dueTone, typeMark, firstName, sum, plural, Avatar, type R } from './sales-ui'
 
@@ -68,7 +68,7 @@ export function DealBoard() {
       {(noStep.length > 0 || rotting.length > 0 || dupGroups.length > 0) && (
         <div className="mb-4 flex flex-wrap gap-2 text-[13px]">
           {noStep.length > 0 && <span className="rounded-full border px-3 py-1" style={{ borderColor: C.warn, color: C.warn }}>{plural(noStep.length, 'deal')} with no next step · {moneyCompact(sum(noStep, 'value'))}</span>}
-          {rotting.length > 0 && <span className="rounded-full border px-3 py-1" style={{ borderColor: C.bad, color: C.bad }}>{plural(rotting.length, 'deal')} quiet for 14+ days · {moneyCompact(sum(rotting, 'value'))}</span>}
+          {rotting.length > 0 && <span className="rounded-full border px-3 py-1" style={{ borderColor: C.bad, color: C.bad }}>{plural(rotting.length, 'deal')} gone quiet for over {rotDaysOf(pipe)} days · {moneyCompact(sum(rotting, 'value'))}</span>}
           {dupGroups.length > 0 && <button onClick={() => setDupes(true)} className="rounded-full border px-3 py-1 font-medium hover:bg-paper" style={{ borderColor: C.warn, color: C.warn }}>{plural(dupGroups.length, 'possible duplicate')} · review and merge</button>}
         </div>
       )}
@@ -106,7 +106,7 @@ export function DealBoard() {
                       ) : (
                         <button data-action onClick={(e) => { e.stopPropagation(); if (can('followUps', 'create')) setPlan(l) }} className="mt-2 w-full rounded border border-dashed px-2 py-1 text-left text-[12px] font-medium hover:bg-paper" style={{ borderColor: C.warn, color: C.warn }}>No next step · plan one</button>
                       )}
-                      {idle > 7 && <p className="mt-1.5 text-[11px]" style={{ color: edge }}>Quiet for {idle} days</p>}
+                      {l.risk !== 'Low' && <p className="mt-1.5 text-[11px]" style={{ color: edge }}>Quiet for {idle} days</p>}
                     </article>
                   )
                 })}

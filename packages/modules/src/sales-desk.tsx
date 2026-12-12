@@ -125,7 +125,7 @@ export function SalesDesk() {
           <Panel title="Where the money sits" kicker="Pipeline by stage">
             <BarRows format={moneyCompact} rows={STAGES.map((s) => { const g = ls.filter((l) => l.stage === s); return { label: s, value: sum(g, 'value'), color: s === 'Won' ? C.good : undefined, right: <>{moneyCompact(sum(g, 'value'))} <span className="text-faint">· {g.length}</span></> } })} />
           </Panel>
-          <Panel title="Going cold" kicker="No contact for 14+ days" pad={false}>
+          <Panel title="Going cold" kicker="No contact for longer than the pipeline allows" pad={false}>
             {cold.length === 0 ? <Nothing>No deals at risk.</Nothing> : (
               <ul className="px-5">
                 {cold.slice(0, 5).map((l, i, a) => (
