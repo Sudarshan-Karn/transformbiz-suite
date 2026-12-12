@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { CheckCircle2, XCircle, MinusCircle, ChevronDown, ChevronRight, CornerDownRight } from 'lucide-react'
+import { CheckCircle2, XCircle, MinusCircle, ChevronDown, ChevronRight, CornerDownRight, AlertTriangle } from 'lucide-react'
 import { Badge, Button, PageHeader, useRows, useAuth, getEntity, permsFor, saveRow, refLabel, fmtDate, daysBetween, todayISO, cn } from '@tb/core'
 import { STEP_STYLE, causeOf, retryRun, traceRun, type TraceStep } from './workflow-data'
 
@@ -8,15 +8,15 @@ const TABS = ['All', 'Failed', 'Resolved', 'Success'] as const
 const dot = (s: string) => (s === 'Failed' ? 'bg-red-600' : s === 'Resolved' ? 'bg-amber-500' : 'bg-emerald-600')
 
 function TraceRow({ t, i }: { t: TraceStep; i: number }) {
-  const [open, setOpen] = useState(t.state === 'fail')
+  const [open, setOpen] = useState(t.state === 'fail' || t.state === 'warn')
   const St = STEP_STYLE[t.step.type]
   return (
-    <li className={cn('rounded-lg border bg-surface p-3', t.state === 'fail' ? 'border-red-300' : 'border-line', t.state === 'skip' && 'opacity-50')}>
+    <li className={cn('rounded-lg border bg-surface p-3', t.state === 'fail' ? 'border-red-300' : t.state === 'warn' ? 'border-orange-300' : 'border-line', t.state === 'skip' && 'opacity-50')}>
       <div className="flex items-start gap-3">
         <div className={cn('grid h-8 w-8 shrink-0 place-items-center rounded-md ring-1 ring-inset', St.cls)}><St.icon size={15} /></div>
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-semibold leading-snug">{i + 1}. {t.step.label} <span className="font-normal text-mute">· {t.step.detail}</span></p>
-          <p className={cn('mt-0.5 text-[12.5px] leading-snug', t.state === 'fail' ? 'text-red-800' : 'text-mute')}>{t.text}</p>
+          <p className={cn('mt-0.5 text-[12.5px] leading-snug', t.state === 'fail' ? 'text-red-800' : t.state === 'warn' ? 'text-orange-800' : 'text-mute')}>{t.text}</p>
           {(t.sent || t.got) && <button onClick={() => setOpen(!open)} className="mt-1 flex items-center gap-1 text-[12px] font-medium text-accent-ink">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Data sent and reply</button>}
           {open && (t.sent || t.got) && <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
             {t.sent && <div><p className="kicker !text-[10px]">Sent</p><pre className="overflow-x-auto rounded bg-paper p-2 font-mono text-[11px] leading-snug text-ink">{t.sent}</pre></div>}
@@ -24,7 +24,7 @@ function TraceRow({ t, i }: { t: TraceStep; i: number }) {
           </div>}
         </div>
         <span className="mono shrink-0 text-[11.5px] text-faint">{t.state === 'skip' ? '' : t.ms >= 1000 ? `${(t.ms / 1000).toFixed(1)}s` : `${t.ms}ms`}</span>
-        {t.state === 'ok' ? <CheckCircle2 size={16} className="shrink-0 text-emerald-600" /> : t.state === 'fail' ? <XCircle size={16} className="shrink-0 text-red-600" /> : <MinusCircle size={16} className="shrink-0 text-faint" />}
+        {t.state === 'ok' ? <CheckCircle2 size={16} className="shrink-0 text-emerald-600" /> : t.state === 'fail' ? <XCircle size={16} className="shrink-0 text-red-600" /> : t.state === 'warn' ? <AlertTriangle size={16} className="shrink-0 text-orange-600" /> : <MinusCircle size={16} className="shrink-0 text-faint" />}
       </div>
     </li>
   )

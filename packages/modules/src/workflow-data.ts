@@ -4,8 +4,11 @@ import { GitBranch, Hourglass, ShieldCheck, Zap, Repeat } from 'lucide-react'
 import { getRows, money } from '@tb/core'
 
 export type StepType = 'condition' | 'action' | 'delay' | 'approval' | 'loop'
-/** One box in a workflow. `otherwise` is the inner lane: for a condition, the "if no" path; for a repeat (loop), the steps run once per item. */
-export type Step = { id: string; type: StepType; label: string; detail: string; otherwise?: Step[] }
+/** One box in a workflow. `otherwise` is the inner lane: for a condition, the "if no" path; for a repeat (loop), the steps run once per item.
+ *  `onFail` is what happens when an action or repeat fails: stop the run (the default) or skip that step and carry on. */
+export type Step = { id: string; type: StepType; label: string; detail: string; otherwise?: Step[]; onFail?: 'skip' }
+/** Only actions and repeats can be set to carry on; a condition, wait or approval failing means the record isn't ready. */
+export const canSkip = (s: Step) => s.type === 'action' || s.type === 'loop'
 
 /** The apps a workflow can talk to: what each can start, what each can do, and how it connects. Statuses live in the integrations register. */
 export type AppDef = { name: string; cat: string; mark: string; color: string; how: string; triggers: string[]; actions: { label: string; detail: string }[] }
@@ -112,7 +115,7 @@ export const RECIPES: Recipe[] = [
   { name: 'Month-end GST and TDS reminder', trigger: 'Month End', area: 'Accounts', saves: 3, apps: ['Gmail'], why: 'Your accountant gets the sales register and a checklist on the last day, ahead of GSTR-1 on the 11th.',
     steps: [S('s1', 'action', 'Send email', 'To: CA with sales register for {name}'), S('s2', 'action', 'Create task', 'Accounts: file GSTR-1 by the 11th')] },
   { name: 'Website orders into your sheet', trigger: 'Webhook Received', area: 'Ops', saves: 8, apps: ['Google Sheets'], why: 'Your website or Shopify posts each order here; it lands in Google Sheets and the dispatch team gets a task.',
-    steps: [S('s1', 'action', 'Add row to Google Sheet', 'Sheet: Orders'), S('s2', 'action', 'Create task', 'Dispatch: pack {name}')] },
+    steps: [{ ...S('s1', 'action', 'Add row to Google Sheet', 'Sheet: Orders'), onFail: 'skip' }, S('s2', 'action', 'Create task', 'Dispatch: pack {name}')] },
   { name: 'Weekly sales review pack', trigger: 'Every Monday at 10 AM', area: 'Sales', saves: 5, apps: ['Gmail'], why: 'Pipeline, wins and deals with no next step land in every salesperson’s inbox before the Monday meeting.',
     steps: [S('s1', 'action', 'Send email', 'To: sales team with last week’s pipeline'), S('s2', 'action', 'Create task', 'Manager: review deals with no next step')] },
   { name: 'Escalate stuck approvals', trigger: 'Approval Pending', area: 'Ops', saves: 7, apps: ['WhatsApp Business'], why: 'If nobody acts in a day, the approver gets a WhatsApp nudge and the director is looped in.',
@@ -213,7 +216,7 @@ export const fill = (t: string, s: Sample, owner = 'Sudarshan') => t.replace(/\{
 
 /** The list a repeat walks through. Samples carry real-looking lines; anything else gets two plain lines so a test still shows the shape. */
 export const itemsOf = (s: Sample) => s.items?.length ? s.items : [{ item: `${s.name}, line 1`, qty: 1, amount: Math.round(s.amount * 0.6) }, { item: `${s.name}, line 2`, qty: 1, amount: s.amount - Math.round(s.amount * 0.6) }]
-export type Outcome = { state: 'ok' | 'stop' | 'fail' | 'skip' | 'branch'; text: string; fix?: string; branch?: Outcome[]; result?: string }
+export type Outcome = { state: 'ok' | 'stop' | 'fail' | 'skip' | 'branch' | 'warn'; text: string; fix?: string; branch?: Outcome[]; result?: string }
 
 /** Arithmetic on numbers only (+ - * / and brackets), so a formula can never run code. Returns NaN when the text isn't a sum. */
 export function calc(expr: string): number {
@@ -323,12 +326,13 @@ export function simulate(steps: Step[], s: Sample, depth = 0): Outcome[] {
           : { state: 'ok', text: `Ran ${body.length} step${body.length > 1 ? 's' : ''} for each of ${list.length} items: ${list.map((it) => `${it.item} (${money(it.amount)})`).join(', ')}. The first item’s results are shown inside.`, branch: runs[0] }
       }
     } else { o = act(st, s, depth); if (o.result) s = { ...s, result: o.result } }
+    if (o.state === 'fail' && st.onFail === 'skip' && canSkip(st)) o = { ...o, state: 'warn', text: `${o.text} This step is set to carry on, so it is skipped and the rest still runs. You still get the failure alert.` }
     if (o.state === 'stop' || o.state === 'fail') halted = halted ?? 'Not reached'
     out.push(o)
   }
   return out
 }
-export const verdictOf = (res: Outcome[]) => res.some((o) => o.state === 'fail') ? 'fail' : res.some((o) => o.state === 'stop') ? 'stop' : res.some((o) => o.state === 'branch') ? 'branch' : 'ok'
+export const verdictOf = (res: Outcome[]) => res.some((o) => o.state === 'fail') ? 'fail' : res.some((o) => o.state === 'stop') ? 'stop' : res.some((o) => o.state === 'warn' || o.branch?.some((b) => b.state === 'warn')) ? 'warn' : res.some((o) => o.state === 'branch') ? 'branch' : 'ok'
 
 /** Turn a sentence like "when an invoice is 7 days overdue send a WhatsApp, wait 3 days, then email" into steps. Plain keyword matching: the owner checks the result. */
 export function describeToSteps(text: string): { trigger?: string; steps: Step[]; unread: string[] } {
@@ -343,7 +347,10 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     : /every hour|hourly/.test(t) ? 'Every Hour' : /evening|6 ?pm|end of (the )?day/.test(t) ? 'Every Day at 6 PM' : /5th|fifth/.test(t) ? 'On the 5th of Every Month'
     : /every day|daily|each morning/.test(t) ? 'Every Day at 9 AM' : /monday|weekly|every week/.test(t) ? 'Every Monday at 10 AM' : /month end|end of (the )?month/.test(t) ? 'Month End'
     : /form/.test(t) ? 'Form Submitted' : /webhook|website order|api/.test(t) ? 'Webhook Received' : /approval/.test(t) ? 'Approval Pending' : undefined
-  const parts = t.split(/,|\bthen\b|\band\b|\.|;|\bafter that\b/).map((p) => p.trim()).filter(Boolean)
+  // Phrases about failures set how steps fail; they aren't steps themselves, so take them out before splitting.
+  const body = t.replace(/\b(even )?if (it|this|that|a step|any step|the [a-z ]+?) fails?\b[^.;]*?(carry on|continue|keep going|skip it)\b/g, ' ')
+    .replace(/(carry on|continue|keep going|don.?t stop|do not stop|skip it)\b[^.;,]*?\bfails?\b/g, ' ')
+  const parts = body.split(/,|\bthen\b|\band\b|\.|;|\bafter that\b/).map((p) => p.trim()).filter(Boolean)
   const steps: Step[] = []; const unread: string[] = []
   let into: Step[] | null = null, made = 0
   const push = (type: StepType, label: string, detail: string) => { const st: Step = { id: newStepId() + made, type, label, detail }; made++; if (type === 'loop') { st.otherwise = []; steps.push(st); into = st.otherwise } else (into ?? steps).push(st) }
@@ -387,6 +394,11 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     else if (/mark|update|set status|crm|create (a )?(customer|lead)/.test(p)) push('action', 'Update record', /paid/.test(p) ? 'Set status = Paid' : /customer|lead|crm/.test(p) ? 'Create record in CRM' : 'Set status = In Review')
     if (made === before && (!/^(when|if|whenever|once|every|on)\b/.test(p) || p.split(' ').length > 7)) unread.push(p)
   }
+  // "even if the sheet fails, carry on" / "don't stop if it fails": mark the actions that phrase names, or all actions if it names none.
+  if (/(carry on|continue|keep going|don.?t stop|do not stop|skip it)[^.]*\bfail|\bfail[^.]*(carry on|continue|keep going|skip it)/.test(t)) {
+    const named = flat(steps).filter((x) => x.type === 'action' && (/sheet/.test(t) && /Sheet/.test(x.label) || /summary/.test(t) && /summary/.test(x.label) || /webhook/.test(t) && /webhook/i.test(x.label)))
+    for (const x of named.length ? named : flat(steps).filter((x) => x.type === 'action')) x.onFail = 'skip'
+  }
   return { trigger, steps, unread }
 }
 
@@ -408,7 +420,7 @@ export function retryRun(r: Record<string, any>, save: (key: string, row: Record
   return { ok: true, why: 'Retried, and the run went through.' }
 }
 
-export type TraceStep = { step: Step; state: 'ok' | 'fail' | 'skip' | 'branch'; text: string; ms: number; sent?: string; got?: string }
+export type TraceStep = { step: Step; state: 'ok' | 'fail' | 'skip' | 'branch' | 'warn'; text: string; ms: number; sent?: string; got?: string }
 /** The step-by-step log of a past run: what each step did with the record, how long it took, what went out and what came back. */
 export function traceRun(run: Record<string, any>, wf: Record<string, any> | undefined): { sample: Sample; steps: TraceStep[] } {
   const steps = parseSteps(wf?.stepsJson)
@@ -422,10 +434,11 @@ export function traceRun(run: Record<string, any>, wf: Record<string, any> | und
   let failAt = cause ? steps.findIndex((s) => cause.step.test(s.label) || (s.otherwise ?? []).some((o) => cause.step.test(o.label))) : -1
   if (cause && failAt < 0) failAt = steps.length - 1
   const total = Math.max(1, +run.durationSec || 3) * 1000
+  const carry = failAt >= 0 && steps[failAt]?.onFail === 'skip' && canSkip(steps[failAt])
   const out: TraceStep[] = steps.map((st, i) => {
     const ms = Math.round(total / Math.max(1, steps.length) * (0.6 + ((h + i * 7) % 9) / 10))
-    if (failAt >= 0 && i > failAt) return { step: st, state: 'skip', text: 'Not reached', ms: 0 }
-    if (i === failAt) return { step: st, state: 'fail', text: `${String(run.detail).split(' · ')[0]}. ${cause!.fix}`, ms, sent: JSON.stringify({ to: sample.phone || null, record: sample.name, amount: sample.amount }), got: cause!.reply }
+    if (failAt >= 0 && i > failAt && !carry) return { step: st, state: 'skip', text: 'Not reached', ms: 0 }
+    if (i === failAt) return { step: st, state: carry ? 'warn' : 'fail', text: `${String(run.detail).split(' · ')[0]}. ${carry ? 'This step is set to carry on, so the rest still ran. ' : ''}${cause!.fix}`, ms, sent: JSON.stringify({ to: sample.phone || null, record: sample.name, amount: sample.amount }), got: cause!.reply }
     if (st.type === 'condition') { const c = condition(st, sample); return { step: st, state: 'ok', text: `Checked: ${c.val}. Carried on.`, ms: 40 } }
     if (st.type === 'delay') return { step: st, state: 'ok', text: `Waited ${st.detail}.`, ms: 0 }
     if (st.type === 'loop') { const n = itemsOf(sample).length; return { step: st, state: 'ok', text: `Repeated ${(st.otherwise ?? []).length} step${(st.otherwise ?? []).length === 1 ? '' : 's'} for each of ${n} items.`, ms: ms * n } }
@@ -444,7 +457,7 @@ export function diffSteps(before: Step[], after: Step[], tb?: string, ta?: strin
   const notes: string[] = []
   if (tb && ta && tb !== ta) notes.push(`starts on “${ta}” instead of “${tb}”`)
   const bi = new Map(before.map((s) => [s.id, s]))
-  for (const s of after) { const o = bi.get(s.id); if (!o) notes.push(`added “${s.label}”`); else if (o.detail !== s.detail || o.label !== s.label) notes.push(`changed “${s.label}” to ${s.detail}`); if (o && (o.otherwise?.length ?? 0) !== (s.otherwise?.length ?? 0)) notes.push(`changed the “if no” path of “${s.label}”`) }
+  for (const s of after) { const o = bi.get(s.id); if (!o) notes.push(`added “${s.label}”`); else if (o.detail !== s.detail || o.label !== s.label) notes.push(`changed “${s.label}” to ${s.detail}`); if (o && (o.otherwise?.length ?? 0) !== (s.otherwise?.length ?? 0)) notes.push(`changed the “if no” path of “${s.label}”`); if (o && !!o.onFail !== !!s.onFail) notes.push(s.onFail ? `set “${s.label}” to carry on if it fails` : `set “${s.label}” to stop the run if it fails`) }
   for (const s of before) if (!after.some((x) => x.id === s.id)) notes.push(`removed “${s.label}”`)
   if (!notes.length && before.map((s) => s.id).join() !== after.map((s) => s.id).join()) notes.push('reordered the steps')
   return notes.length ? notes.slice(0, 3).join('; ') + (notes.length > 3 ? ` and ${notes.length - 3} more` : '') : 'no step changes'
@@ -475,7 +488,7 @@ export function exportWorkflow(w: Record<string, any>): string {
 }
 const TYPES: StepType[] = ['condition', 'action', 'delay', 'approval', 'loop']
 const validStep = (x: any): boolean => !!x && TYPES.includes(x.type) && typeof x.label === 'string' && typeof x.detail === 'string' && (!x.otherwise || (Array.isArray(x.otherwise) && x.otherwise.every(validStep)))
-const clean = (x: any): Step => ({ id: newStepId(), type: x.type, label: String(x.label).slice(0, 80), detail: String(x.detail).slice(0, 600), ...(x.otherwise?.length ? { otherwise: x.otherwise.map(clean) } : {}) })
+const clean = (x: any): Step => ({ id: newStepId(), type: x.type, label: String(x.label).slice(0, 80), detail: String(x.detail).slice(0, 600), ...(x.otherwise?.length ? { otherwise: x.otherwise.map(clean) } : {}), ...(x.onFail === 'skip' && (x.type === 'action' || x.type === 'loop') ? { onFail: 'skip' as const } : {}) })
 /** Read a workflow file. Returns what to save, or why it can't be loaded. Unknown starts and steps are kept but named, so nothing is lost silently. */
 export function importWorkflow(text: string): { ok: true; name: string; trigger: string; autoRetry: boolean; notifyOnFail: string; steps: Step[]; notes: string[] } | { ok: false; why: string } {
   let d: any

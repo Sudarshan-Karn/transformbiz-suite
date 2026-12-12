@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowDown, ArrowUp, Copy, CornerDownRight, Play, Plus, Save, Trash2, CheckCircle2, Loader2, XCircle, MinusCircle, Sparkles, History, Webhook, CalendarClock, Search } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, CornerDownRight, Play, Plus, Save, Trash2, CheckCircle2, Loader2, XCircle, MinusCircle, AlertTriangle, Sparkles, History, Webhook, CalendarClock, Search } from 'lucide-react'
 import { Badge, Button, PageHeader, saveRow, useAuth, useRows, getEntity, permsFor, cn, fmtDate, refLabel, Link } from '@tb/core'
 import {
-  PRESET, ACTION_GROUPS, STEP_STYLE, PLACEHOLDERS, TRIGGER_GROUPS, appOfAction, appOfTrigger, appOn, RECIPES, AREAS, takesText, triggerKind, newStepId, parseSteps, parseVersions, sampleFor, simulate, verdictOf, describeToSteps, diffSteps, exportWorkflow, importWorkflow,
+  PRESET, ACTION_GROUPS, STEP_STYLE, PLACEHOLDERS, TRIGGER_GROUPS, appOfAction, appOfTrigger, appOn, RECIPES, AREAS, takesText, triggerKind, newStepId, parseSteps, parseVersions, sampleFor, simulate, verdictOf, canSkip, describeToSteps, diffSteps, exportWorkflow, importWorkflow,
   type Step, type StepType, type Outcome, type Recipe, type Version,
 } from './workflow-data'
 
@@ -12,6 +12,7 @@ const VERDICT: Record<string, { text: string; cls: string }> = {
   ok: { text: 'Goes through', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
   branch: { text: 'Takes the “if no” path', cls: 'bg-sky-50 text-sky-800 ring-sky-200' },
   stop: { text: 'Stopped by a condition', cls: 'bg-amber-50 text-amber-900 ring-amber-200' },
+  warn: { text: 'Goes through, one step skipped', cls: 'bg-orange-50 text-orange-900 ring-orange-200' },
   fail: { text: 'Would fail', cls: 'bg-red-50 text-red-800 ring-red-200' },
 }
 
@@ -26,7 +27,7 @@ const mapSteps = (list: Step[], f: (s: Step) => Step | null): Step[] => list.fla
 
 function OutcomeNote({ o }: { o?: Outcome }) {
   if (!o || o.state === 'skip') return null
-  return <p className={cn('mt-2 rounded-md px-2.5 py-1.5 text-[12.5px] leading-snug', o.state === 'ok' ? 'bg-emerald-50 text-emerald-900' : o.state === 'branch' ? 'bg-sky-50 text-sky-900' : o.state === 'stop' ? 'bg-amber-50 text-amber-900' : 'bg-red-50 text-red-900')}>{o.text}{o.fix && <span className="mt-0.5 block font-medium">Fix: {o.fix}</span>}</p>
+  return <p className={cn('mt-2 rounded-md px-2.5 py-1.5 text-[12.5px] leading-snug', o.state === 'ok' ? 'bg-emerald-50 text-emerald-900' : o.state === 'branch' ? 'bg-sky-50 text-sky-900' : o.state === 'stop' ? 'bg-amber-50 text-amber-900' : o.state === 'warn' ? 'bg-orange-50 text-orange-900' : 'bg-red-50 text-red-900')}>{o.text}{o.fix && <span className="mt-0.5 block font-medium">Fix: {o.fix}</span>}</p>
 }
 function StateIcon({ o, busy }: { o?: Outcome; busy?: boolean }) {
   if (busy) return <Loader2 size={18} className="shrink-0 animate-spin text-accent" />
@@ -35,6 +36,7 @@ function StateIcon({ o, busy }: { o?: Outcome; busy?: boolean }) {
   if (o.state === 'branch') return <CornerDownRight size={18} className="shrink-0 text-sky-600" />
   if (o.state === 'fail') return <XCircle size={18} className="shrink-0 text-red-600" />
   if (o.state === 'stop') return <MinusCircle size={18} className="shrink-0 text-amber-600" />
+  if (o.state === 'warn') return <AlertTriangle size={18} className="shrink-0 text-orange-600" />
   return null
 }
 
@@ -63,6 +65,10 @@ function StepFields({ s, n, editable, onChange }: { s: Step; n: string; editable
       {s.type === 'action' && appOfAction(s.label) && !appOn(appOfAction(s.label)!) && <p className="mt-1 text-[12px] font-medium text-red-700">{appOfAction(s.label)} isn’t connected, so this step would fail. <Link to={`/m/workflow/p/apps?app=${encodeURIComponent(appOfAction(s.label)!)}`} className="underline">Connect it</Link></p>}
       {s.label === 'Run another workflow' ? <RunPicker s={s} editable={editable} onChange={onChange} /> : takesText(s) ? <textarea disabled={!editable} aria-label={`${n} message`} rows={2} className="input mt-1.5 !py-1.5 text-[13px] leading-snug" value={s.detail} placeholder={St.hint} onChange={(e) => onChange({ detail: e.target.value })} />
         : <input disabled={!editable} aria-label={`${n} detail`} className="input mt-1.5 !py-1.5 text-[13px]" value={s.detail} placeholder={St.hint} onChange={(e) => onChange({ detail: e.target.value })} />}
+      {canSkip(s) && <label className="mt-1.5 flex items-center gap-1.5 text-[12px] text-mute">If this step fails:
+        <select aria-label={`${n} if it fails`} disabled={!editable} value={s.onFail ?? 'stop'} onChange={(e) => onChange({ onFail: e.target.value === 'skip' ? 'skip' : undefined })} className={cn('rounded border border-line2 bg-paper px-1 py-0.5 text-[12px]', s.onFail && 'font-semibold text-orange-800')}>
+          <option value="stop">stop the workflow</option><option value="skip">skip it and carry on</option>
+        </select></label>}
       {takesText(s) && editable && <div className="mt-1.5 flex flex-wrap items-center gap-1"><span className="text-[11px] text-faint">Insert:</span>{PLACEHOLDERS.map((p) => <button key={p.tag} type="button" title={p.label} onClick={() => onChange({ detail: `${s.detail}${s.detail.endsWith(' ') || !s.detail ? '' : ' '}${p.tag}` })} className="rounded border border-line2 bg-paper px-1.5 py-0.5 font-mono text-[11px] text-mute hover:border-accent hover:text-accent-ink">{p.tag}</button>)}</div>}
     </>
   )
@@ -107,7 +113,7 @@ export function Builder() {
 
   const test = async (idx = si) => {
     const res = simulate(cur, samples[idx]); setResult(null)
-    for (let i = 0; i < cur.length; i++) { setRunning(i); await new Promise((r) => setTimeout(r, 320)); if (res[i].state !== 'ok') break }
+    for (let i = 0; i < cur.length; i++) { setRunning(i); await new Promise((r) => setTimeout(r, 320)); if (res[i].state !== 'ok' && res[i].state !== 'warn') break }
     setRunning(-1); setResult(res)
   }
   const testAll = () => { setMatrix(samples.map((s) => verdictOf(simulate(cur, s)))); setResult(null) }
@@ -196,7 +202,7 @@ export function Builder() {
             {cur.map((s, i) => { const St = STEP_STYLE[s.type]; const o = result?.[i]; const isRun = running === i; const idle = editable && !result && running < 0; return (
               <div key={s.id}>
                 <div className="flex justify-center py-1.5"><ArrowDown size={18} className="text-faint" /></div>
-                <div className={cn('group rounded-xl border-2 bg-surface p-4 shadow-sm transition', isRun ? 'border-accent' : o?.state === 'fail' ? 'border-red-300' : o?.state === 'stop' ? 'border-amber-300' : o?.state === 'branch' ? 'border-sky-300' : 'border-line2', o?.state === 'skip' && 'opacity-50')}>
+                <div className={cn('group rounded-xl border-2 bg-surface p-4 shadow-sm transition', isRun ? 'border-accent' : o?.state === 'fail' ? 'border-red-300' : o?.state === 'stop' ? 'border-amber-300' : o?.state === 'warn' ? 'border-orange-300' : o?.state === 'branch' ? 'border-sky-300' : 'border-line2', o?.state === 'skip' && 'opacity-50')}>
                   <div className="flex items-start gap-3">
                     <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-lg ring-1 ring-inset', St.cls)}><St.icon size={18} /></div>
                     <div className="min-w-0 flex-1"><p className="kicker">{St.name} · step {i + 1}</p>
@@ -215,7 +221,7 @@ export function Builder() {
                     <div className="ml-6 mt-3 rounded-lg border-2 border-dashed border-teal-200 bg-teal-50/40 p-3">
                       <p className="kicker mb-2 flex items-center gap-1 !text-teal-700"><CornerDownRight size={13} />For each one, do this. Use {'{item}'}, {'{qty}'} and {'{amount}'} for that line</p>
                       {(s.otherwise ?? []).map((b, j) => { const bo = o?.branch?.[j]; const BS = STEP_STYLE[b.type]; return (
-                        <div key={b.id} className={cn('mb-2 flex items-start gap-2 rounded-lg bg-surface p-2.5 ring-1 ring-line', bo?.state === 'fail' && 'ring-red-300')}>
+                        <div key={b.id} className={cn('mb-2 flex items-start gap-2 rounded-lg bg-surface p-2.5 ring-1 ring-line', bo?.state === 'fail' && 'ring-red-300', bo?.state === 'warn' && 'ring-orange-300')}>
                           <div className={cn('grid h-8 w-8 shrink-0 place-items-center rounded-md ring-1 ring-inset', BS.cls)}><BS.icon size={15} /></div>
                           <div className="min-w-0 flex-1"><StepFields s={b} n={`Repeat, step ${j + 1}`} editable={editable} onChange={(p) => patch(b.id, p)} /><OutcomeNote o={bo} /></div>
                           <StateIcon o={bo} />
@@ -228,7 +234,7 @@ export function Builder() {
                     <div className="ml-6 mt-3 rounded-lg border-2 border-dashed border-sky-200 bg-sky-50/40 p-3">
                       <p className="kicker mb-2 flex items-center gap-1 !text-sky-700"><CornerDownRight size={13} />If no, do this instead (then stop)</p>
                       {s.otherwise.map((b, j) => { const bo = o?.branch?.[j]; const BS = STEP_STYLE[b.type]; return (
-                        <div key={b.id} className={cn('mb-2 flex items-start gap-2 rounded-lg bg-surface p-2.5 ring-1 ring-line', bo?.state === 'fail' && 'ring-red-300')}>
+                        <div key={b.id} className={cn('mb-2 flex items-start gap-2 rounded-lg bg-surface p-2.5 ring-1 ring-line', bo?.state === 'fail' && 'ring-red-300', bo?.state === 'warn' && 'ring-orange-300')}>
                           <div className={cn('grid h-8 w-8 shrink-0 place-items-center rounded-md ring-1 ring-inset', BS.cls)}><BS.icon size={15} /></div>
                           <div className="min-w-0 flex-1"><StepFields s={b} n={`If no, step ${j + 1}`} editable={editable} onChange={(p) => patch(b.id, p)} /><OutcomeNote o={bo} /></div>
                           <StateIcon o={bo} />
@@ -243,7 +249,7 @@ export function Builder() {
               <div className="rounded-xl border-2 border-dashed border-line2 bg-surface/70 p-3"><p className="mb-2 text-center text-xs font-semibold text-mute">Add a step</p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">{(Object.keys(STEP_STYLE) as StepType[]).map((t) => { const St = STEP_STYLE[t]; return <button key={t} onClick={() => add(t)} className={cn('flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold ring-1 ring-inset transition hover:brightness-95', St.cls)}><Plus size={14} />{St.name}</button> })}</div></div></>)}
             {verdict && <div role="status" className={cn('fade-in mt-4 rounded-lg px-4 py-3 text-center text-sm font-semibold ring-1', VERDICT[verdict].cls)}>
-              {verdict === 'ok' ? '✓ Every step works for this record.' : verdict === 'branch' ? '✓ This record took the “if no” path, and every step on it works.' : verdict === 'stop' ? 'The condition stopped this record, so nothing was sent. Pick another sample to see the full path.' : 'This record would fail. Fix the step marked in red, or add a condition before it.'}
+              {verdict === 'ok' ? '✓ Every step works for this record.' : verdict === 'branch' ? '✓ This record took the “if no” path, and every step on it works.' : verdict === 'stop' ? 'The condition stopped this record, so nothing was sent. Pick another sample to see the full path.' : verdict === 'warn' ? 'This record goes through, but a step marked in orange would fail and be skipped. You’d get the failure alert.' : 'This record would fail. Fix the step marked in red, or add a condition before it.'}
               <span className="mt-1 block text-[12.5px] font-normal">Test only: no messages were sent and no records changed.</span></div>}
           </div>
         </div>
