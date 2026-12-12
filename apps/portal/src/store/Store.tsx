@@ -128,7 +128,7 @@ export function Store() {
         {t.items.length > 0 && <div className="mt-3 space-y-1 text-[14px]">
           {GST > 0 && <><p className="flex justify-between text-mute"><span>Subtotal</span><span className="mono">{inr(t.subtotal)}</span></p><p className="flex justify-between text-mute"><span>GST {GST}%</span><span className="mono">{inr(t.gst)}</span></p></>}
           <p className="flex items-baseline justify-between pt-1"><span className="font-semibold">Total to pay</span><span className="display mono text-[26px] font-semibold">{inr(shownTotal)}</span></p>
-          <p className="text-[12px] text-faint">One-time payment by UPI.{GST ? '' : ' GST is not added at checkout.'}</p>
+          <p className="text-[12px] text-faint">One-time payment by UPI.</p>
         </div>}
         {s.step === 'shop' && <button disabled={!t.items.length} onClick={() => set({ step: 'details' })} className="btn btn-primary mt-4 w-full justify-center !py-2.5">Checkout<ArrowRight size={15} /></button>}
       </div>

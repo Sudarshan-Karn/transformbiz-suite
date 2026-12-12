@@ -192,7 +192,6 @@ function App() {
                   : <>
                       {p.setup != null && <p>{p.from && <span className="text-[13px] text-mute">From </span>}<span className="display text-[32px] font-semibold leading-none">{inr(p.setup)}{p.setupMax ? <> to {inr(p.setupMax)}</> : null}</span> <span className="text-[13px] text-mute">{p.unit ?? 'one-time setup'}</span></p>}
                       {p.monthly != null && <p className="mt-1"><span className="display text-[22px] font-semibold">{p.setup != null ? '+ ' : ''}{inr(p.monthly)}</span> <span className="text-[13px] text-mute">a month</span></p>}
-                      <p className="mt-1 text-[11.5px] text-faint">Excluding GST</p>
                     </>}
               </div>
               {p.showModules && (

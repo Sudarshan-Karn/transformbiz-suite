@@ -1,5 +1,5 @@
 {
-  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee (setupMax makes it a range), monthly the recurring one. Set a price to null to show 'Price on consult'. modulePrices is the one-time price of each module, shown on its card and in the module showcase. Set by Sudarshan on Dec 11, 2026: 360 CRM 60,000 plus 2,500 a month; each other module 5,000 to 8,000 by how much code it carries. Dec 11 later: no monthly support charge; modules are one-time only.",
+  "_how": "Prices in rupees, no commas. No GST is added (Sudarshan, Dec 12): buyers pay the listed price. setup is the one-time fee (setupMax makes it a range), monthly the recurring one. Set a price to null to show 'Price on consult'. modulePrices is the one-time price of each module, shown on its card and in the module showcase. Set by Sudarshan on Dec 11, 2026: 360 CRM 60,000 plus 2,500 a month; each other module 5,000 to 8,000 by how much code it carries. Dec 11 later: no monthly support charge; modules are one-time only.",
   "modulePrices": {
     "delegation": 5000,
     "kpi": 5000,
