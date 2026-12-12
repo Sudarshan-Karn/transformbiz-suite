@@ -45,7 +45,8 @@ export function Customer360() {
   return (
     <div className="fade-in">
       <PageHeader kicker="360° view" title="Customer 360"
-        subtitle={`One page per customer: what they buy, what they owe, how they pay and what was said. ${atRisk.length ? `${plural(atRisk.length, 'customer')} need attention, worst first.` : 'All customers look healthy.'}`} />
+        subtitle={`One page per customer: what they buy, what they owe, how they pay and what was said. ${atRisk.length ? `${plural(atRisk.length, 'customer')} need attention, worst first.` : 'All customers look healthy.'}`}
+        actions={getEntity('customers')?.importer ? <Link className="btn btn-ghost" to="/m/sales/e/customers">Import customers</Link> : undefined} />
       <div className="grid items-start gap-5 2xl:grid-cols-[280px_minmax(0,1fr)]">
         <aside className="card overflow-hidden">
           <div className="border-b border-line p-3"><input className="input" placeholder="Find a customer…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a customer" />
