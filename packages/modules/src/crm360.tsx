@@ -77,7 +77,7 @@ export function Customer360() {
 
 function Profile({ c }: { c: R }) {
   const invoices = useRows('invoices'), payments = useRows('payments'), quotes = useRows('quotations'), leads = useRows('leads')
-  const reminders = useRows('reminders'), acts = useRows('activities'), followUps = useRows('followUps')
+  const reminders = useRows('reminders'), acts = useRows('activities'), followUps = useRows('followUps'), allPeople = useRows('contacts')
   const { can, run, flash, toast, user } = useAct()
   const p = payProfile(c.id, invoices)
   const mine = invoices.filter((i) => i.customer === c.id), ids = new Set(mine.map((i) => i.id))
@@ -94,7 +94,9 @@ function Profile({ c }: { c: R }) {
   const [dealOpen, setDealOpen] = useState(false); const [dealValue, setDealValue] = useState('')
   const [act, setAct] = useState({ type: 'Call', note: '', next: '' })
   // A call in progress: started by the Call button, ended by logging how it went.
-  const [call, setCall] = useState<null | { start: number; outcome: string; note: string; next: string }>(null)
+  const [call, setCall] = useState<null | { start: number; who: string; outcome: string; note: string; next: string }>(null)
+  const people = getEntity('contacts') ? allPeople.filter((x) => x.customer === c.id) : []
+  const [person, setPerson] = useState<null | { name: string; role: string; phone: string; email: string }>(null)
   const [, setTick] = useState(0)
   useEffect(() => { if (!call) return; const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t) }, [call])
 
@@ -128,17 +130,22 @@ function Profile({ c }: { c: R }) {
     if (act.next && open[0] && can('followUps')) run('followUps', { title: `Next step with ${c.name}`, lead: open[0].id, type: 'Call', dueDate: act.next, assignee: open[0].owner, status: 'Open' }, `Logged, and next step booked for ${fmtDate(act.next)}`)
     setAct({ type: act.type, note: '', next: '' })
   }
-  const startCall = () => { if (can('activities')) setCall({ start: Date.now(), outcome: 'Connected', note: '', next: '' }) }
+  const startCall = (who = c.contact || c.name) => { if (can('activities')) setCall({ start: Date.now(), who, outcome: 'Connected', note: '', next: '' }) }
   const secs = call ? Math.max(0, Math.floor((Date.now() - call.start) / 1000)) : 0
   const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10) }
   const pickOutcome = (o: string) => call && setCall({ ...call, outcome: o, next: call.next || (['No answer', 'Busy', 'Call back later'].includes(o) && open[0] ? tomorrow() : '') })
   const endCall = () => {
     if (!call) return
     const minutes = call.outcome === 'Connected' ? Math.max(1, Math.round(secs / 60)) : 0
-    const note = call.note.trim() || (call.outcome === 'Connected' ? `Spoke with ${c.contact || c.name}` : call.outcome)
+    const note = call.note.trim() ? `${call.note.trim()}${call.who !== (c.contact || c.name) ? ` (${call.who})` : ''}` : call.outcome === 'Connected' ? `Spoke with ${call.who}` : `${call.outcome}: ${call.who}`
     run('activities', { date: todayISO(), customer: c.id, type: 'Call', outcome: call.outcome, minutes, note, by: user?.name }, `Call logged for ${c.name}`)
     if (call.next && open[0] && can('followUps')) run('followUps', { title: `${call.outcome === 'Connected' ? 'Next step' : 'Call again'} with ${c.name}`, lead: open[0].id, type: 'Call', dueDate: call.next, assignee: open[0].owner, status: 'Open' }, `Call logged, and ${call.outcome === 'Connected' ? 'next step' : 'a retry'} booked for ${fmtDate(call.next)}`)
     setCall(null)
+  }
+  const addPerson = () => {
+    if (!person?.name.trim()) return
+    run('contacts', { customer: c.id, name: person.name.trim(), role: person.role, phone: person.phone.trim() || undefined, email: person.email.trim() || undefined }, `${person.name.trim()} added to ${c.name}`)
+    setPerson(null)
   }
   const send = () => {
     if (!modal) return
@@ -177,7 +184,7 @@ function Profile({ c }: { c: R }) {
             <p className="mt-1 text-[13px] text-mute">{[c.contact, c.phone, c.email].filter(Boolean).join(' · ')}</p>
             {c.gstin && <p className="mono mt-0.5 text-[12px] text-faint">GSTIN {c.gstin}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
-              {c.phone && <a className="btn btn-ghost !py-1.5" href={`tel:${String(c.phone).replace(/[^\d+]/g, '')}`} onClick={startCall}>Call</a>}
+              {c.phone && <a className="btn btn-ghost !py-1.5" href={`tel:${String(c.phone).replace(/[^\d+]/g, '')}`} onClick={() => startCall()}>Call</a>}
               {c.phone && <a className="btn btn-ghost !py-1.5" href={waLink(c.phone, `Hi ${c.contact || c.name},`)} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
               {c.email && <a className="btn btn-ghost !py-1.5" href={mailLink(c.email, '', `Hi ${c.contact || c.name},\n\n`)}>Email</a>}
             </div>
@@ -202,7 +209,7 @@ function Profile({ c }: { c: R }) {
       {call && (
         <section className="card p-5" aria-live="polite" style={{ borderColor: 'color-mix(in srgb, var(--accent) 35%, transparent)' }}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><p className="kicker">On a call</p><p className="display text-[20px] font-semibold">{c.contact || c.name} <span className="mono text-[16px] text-mute">{String(Math.floor(secs / 60)).padStart(2, '0')}:{String(secs % 60).padStart(2, '0')}</span></p></div>
+            <div><p className="kicker">On a call</p><p className="display text-[20px] font-semibold">{call.who} <span className="mono text-[16px] text-mute">{String(Math.floor(secs / 60)).padStart(2, '0')}:{String(secs % 60).padStart(2, '0')}</span></p></div>
             <p className="text-[12.5px] text-mute">Your phone places the call. When it ends, note how it went and log it.</p>
           </div>
           <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="How did the call go">
@@ -246,6 +253,33 @@ function Profile({ c }: { c: R }) {
           <Timeline items={events} limit={all ? 200 : 12} empty="Nothing yet. Log the first call above." />
           {events.length > 12 && <button onClick={() => setAll(!all)} className="w-full border-t border-line px-4 py-2.5 text-left text-[12.5px] font-semibold text-accent-ink hover:bg-paper">{all ? 'Show fewer' : `Show all ${events.length}`}</button>}
         </Panel>}>
+        {getEntity('contacts') && (
+          <Panel title="People" kicker={plural(people.length + (c.contact ? 1 : 0), 'person')} pad={false}
+            action={can('contacts') && !person ? <button className="text-accent-ink hover:underline" onClick={() => setPerson({ name: '', role: 'Purchase', phone: '', email: '' })}>Add a person</button> : undefined}>
+            <ul className="px-5">
+              {[...(c.contact ? [{ id: 'primary', name: c.contact, role: 'Main contact', phone: c.phone, email: c.email, note: '' }] : []), ...people].map((x, k, a) => (
+                <li key={x.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 py-3 ${k === a.length - 1 && !person ? '' : 'border-b border-line'}`}>
+                  <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{x.name} <span className="font-normal text-mute">· {x.role || 'Contact'}</span></p>{(x.note || x.phone) && <p className="truncate text-[12px] text-mute">{x.note || x.phone}</p>}</div>
+                  <div className="flex gap-1.5">
+                    {x.phone && <a className="btn btn-ghost !px-2.5 !py-1 !text-[12px]" href={`tel:${String(x.phone).replace(/[^\d+]/g, '')}`} onClick={() => startCall(x.name)}>Call</a>}
+                    {x.phone && <a className="btn btn-ghost !px-2.5 !py-1 !text-[12px]" href={waLink(x.phone, `Hi ${String(x.name).split(' ')[0]},`)} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
+                    {x.email && <a className="btn btn-ghost !px-2.5 !py-1 !text-[12px]" href={mailLink(x.email, '', `Hi ${String(x.name).split(' ')[0]},\n\n`)}>Email</a>}
+                  </div>
+                </li>))}
+              {!c.contact && people.length === 0 && !person && <li className="py-6 text-center text-[13.5px] text-mute">No people added yet.</li>}
+            </ul>
+            {person && (
+              <form onSubmit={(e) => { e.preventDefault(); addPerson() }} className="flex flex-wrap gap-2 p-3">
+                <input className="input min-w-[140px] flex-1" placeholder="Name" value={person.name} onChange={(e) => setPerson({ ...person, name: e.target.value })} aria-label="Name" autoFocus />
+                <select className="input !w-auto" value={person.role} onChange={(e) => setPerson({ ...person, role: e.target.value })} aria-label="Role">{['Owner', 'Purchase', 'Accounts', 'Operations', 'Quality', 'Other'].map((r) => <option key={r}>{r}</option>)}</select>
+                <input className="input min-w-[130px] flex-1" placeholder="Phone" inputMode="tel" value={person.phone} onChange={(e) => setPerson({ ...person, phone: e.target.value })} aria-label="Phone" />
+                <input className="input min-w-[160px] flex-1" placeholder="Email" type="email" value={person.email} onChange={(e) => setPerson({ ...person, email: e.target.value })} aria-label="Email" />
+                <Button type="button" onClick={() => setPerson(null)}>Cancel</Button>
+                <Button variant="primary" type="submit" disabled={!person.name.trim()}>Add</Button>
+              </form>
+            )}
+          </Panel>
+        )}
         <Panel title="Open invoices" kicker={owing.length ? `${moneyCompact(p.outstanding)} due` : 'All paid'} pad={false} action={getEntity('invoices') ? <Link className="text-accent-ink hover:underline" to={`/m/${getEntity('payments') ? 'payments' : 'sales'}/e/invoices`}>All invoices →</Link> : undefined}>
           {owing.length === 0 ? <p className="py-6 text-center text-[13.5px] text-mute">Nothing outstanding.</p> : (
             <ul className="px-5">

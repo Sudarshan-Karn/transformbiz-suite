@@ -1,5 +1,5 @@
 import type { Entity } from '@tb/core'
-import { todayISO } from '@tb/core'
+import { todayISO, NAMES } from '@tb/core'
 import { f, N, A } from './h'
 
 const NOTES: Record<string, string[]> = {
@@ -30,4 +30,22 @@ export const activities: Entity = {
     const call = type === 'Call' ? (r.int(0, 9) < 6 ? { outcome: 'Connected', minutes: r.int(2, 14) } : { outcome: r.pick(['No answer', 'Busy', 'Call back later']), minutes: 0 }) : {}
     return { date: r.day(-r.int(0, 70)), customer: `customers-${(i % N.customers) + 1}`, type, note: r.pick(NOTES[type]), by: r.pick(['Priya Nair', 'Rohan Mehta', 'Vikram Singh']), ...call }
   }),
+}
+
+const ROLES = ['Owner', 'Purchase', 'Accounts', 'Operations', 'Quality', 'Other']
+const ph = (r: { int: (a: number, b: number) => number }) => `+91 9${r.int(100, 999)}${r.int(10, 99)}${r.int(100, 999)}`.replace(/(\d{5})(\d{5})$/, '$1 $2')
+
+/** Everyone you deal with at a customer: the owner, the buyer, the accounts person. Each can be called or messaged from Customer 360. */
+export const contacts: Entity = {
+  key: 'contacts', label: 'Contact', plural: 'Contacts', icon: 'users', description: 'The people at each customer: who decides, who buys and who pays. Call or message any of them from the Customer 360 page.',
+  titleField: 'name', subtitleField: 'customer', defaultSort: { key: 'name', dir: 'asc' },
+  fields: [
+    f.text('name', 'Name', { required: true }), f.ref('customer', 'Customer', 'customers', { required: true }),
+    f.sel('role', 'Role', ROLES, { filter: true }), f.phone('phone', 'Phone'), f.email('email', 'Email'),
+    f.text('note', 'Good to know'),
+  ],
+  seed: (r) => A(N.customers).flatMap((i) => A(1 + (i % 2)).map((k) => {
+    const name = NAMES[(i * 3 + k * 7 + 2) % NAMES.length], role = k === 0 ? 'Accounts' : r.pick(['Purchase', 'Operations', 'Quality'])
+    return { name, customer: `customers-${i + 1}`, role, phone: ph(r), email: `${name.split(' ')[0].toLowerCase()}@example.in`, note: role === 'Accounts' ? r.pick(['Clears payments on Fridays', 'Wants invoices by email, not WhatsApp', 'Ask for the TDS certificate here']) : '' }
+  })),
 }
