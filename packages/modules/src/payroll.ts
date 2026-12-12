@@ -128,7 +128,8 @@ const taxdecl: Entity = {
   titleField: 'employee', subtitleField: 'fy', defaultSort: { key: 'fy', dir: 'desc' },
   actions: [{ label: 'Verify proofs', icon: 'check', tone: 'green', verb: 'verified', when: (r) => r.status !== 'Verified', patch: () => ({ status: 'Verified' }) }],
   fields: [f.ref('employee', 'Employee', 'employees', { required: true }), f.text('fy', 'Financial year', { required: true, hint: 'e.g. 2026-27' }), f.sel('regime', 'Tax regime', ['New', 'Old'], { filter: true, required: true }),
-    f.money('rentPaid', 'Rent paid (year)', { hideInTable: true, hint: 'For the HRA exemption, old regime only' }), f.money('sec80C', '80C: PPF, ELSS, LIC, tuition (year)', { hideInTable: true, hint: 'Employee PF is added automatically; the cap is ₹1.5 lakh' }), f.money('sec80D', '80D: health insurance (year)', { hideInTable: true }), f.money('homeLoan', 'Home loan interest (year)', { hideInTable: true }), f.money('nps', 'NPS 80CCD(1B) (year)', { hideInTable: true }),
+    f.money('rentPaid', 'Rent paid (year)', { hideInTable: true, hint: 'For the HRA exemption, old regime only' }), f.money('sec80C', '80C: PPF, ELSS, LIC, tuition (year)', { hideInTable: true, hint: 'Employee PF is added automatically; the cap is ₹1.5 lakh' }), f.money('sec80D', '80D: health insurance (year)', { hideInTable: true }), f.money('homeLoan', 'Home loan interest (year)', { hideInTable: true }),
+    f.text('landlordName', 'Landlord name', { hideInTable: true }), f.text('landlordPan', 'Landlord PAN', { hideInTable: true, hint: 'Needed on Form 12BB when rent is above ₹1 lakh a year' }), f.text('lenderName', 'Home loan lender', { hideInTable: true }), f.money('nps', 'NPS 80CCD(1B) (year)', { hideInTable: true }),
     f.calc('taxNew', 'Tax, new regime', 'money'), f.calc('taxOld', 'Tax, old regime', 'money'), f.calc('saving', 'Saves by switching', 'money'), f.sel('status', 'Proofs', ['Declared', 'Proofs submitted', 'Verified'], { tabs: true })],
   compute: (d) => {
     const e = getRows('employees').find((x) => x.id === d.employee), t = bothRegimes(structureFromSalary(e?.salary ?? 0), d)
@@ -139,7 +140,7 @@ const taxdecl: Entity = {
     const top = [...get('employees')].filter((e) => e.status !== 'Resigned').sort((a, b) => b.salary - a.salary).map((e) => e.id)
     return get('employees').filter((e) => e.status !== 'Resigned').map((e) => {
       const rank = top.indexOf(e.id), old = rank === 0 || rank === 1
-      return { employee: e.id, fy: CUR_FY, regime: old ? 'Old' : 'New', rentPaid: old || rank === 2 ? (rank + 18) * 12000 : 0, sec80C: old ? 90000 - rank * 30000 : rank === 2 ? 50000 : 0, sec80D: old ? 18000 : 0, homeLoan: rank === 1 ? 120000 : 0, nps: rank === 0 ? 50000 : 0, status: rank < 3 ? 'Proofs submitted' : rank % 3 === 0 ? 'Verified' : 'Declared' }
+      return { employee: e.id, fy: CUR_FY, regime: old ? 'Old' : 'New', rentPaid: old || rank === 2 ? (rank + 18) * 12000 : 0, sec80C: old ? 90000 - rank * 30000 : rank === 2 ? 50000 : 0, sec80D: old ? 18000 : 0, homeLoan: rank === 1 ? 120000 : 0, nps: rank === 0 ? 50000 : 0, landlordName: old || rank === 2 ? ['R. K. Malhotra', 'Sunita Iyer', 'Prakash Jain'][rank] : '', landlordPan: rank === 0 ? 'AAKPM4821Q' : '', lenderName: rank === 1 ? 'HDFC Bank' : '', status: rank < 3 ? 'Proofs submitted' : rank % 3 === 0 ? 'Verified' : 'Declared' }
     })
   },
 }

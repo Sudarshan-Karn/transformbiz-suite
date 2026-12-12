@@ -14,6 +14,7 @@ import { otFrom, latesIn, lateCut, OT_RATE, LATE_RULE, addDays, mondayOf, shiftO
 import { RosterPage, ImportPunches } from './payroll-time-pages'
 import { FnfSheet, ExitsAndClaimsPanel, MyClaims, RevisionLetter } from './payroll-exit-sheets'
 import { reimbDue } from './payroll-exit'
+import { Form12BBSheet, needsLandlordPan } from './payroll-12bb'
 
 const first = (n: string) => String(n ?? '').split(' ')[0]
 const name = (id: string) => refLabel('employees', id)
@@ -190,6 +191,8 @@ export function PayrollHome() {
   ]
   const clPend = useRows('claims').filter((c) => c.status === 'Submitted' && String(c.date) <= String(run_[0]?.payDate ?? today))
   checks.splice(6, 0, { ok: !clPend.length, text: clPend.length ? <>{plural(clPend.length, 'expense claim')} ({money(clPend.reduce((a, c) => a + (+c.amount || 0), 0))}) {clPend.length === 1 ? 'waits' : 'wait'} for approval; approved claims go out with this salary.</> : <>No expense claims are waiting{sum(run_, 'reimb') ? `: ${money(sum(run_, 'reimb'))} in claims goes out with this run` : ''}.</> })
+  const noPan = td.filter((x) => x.fy === CUR_FY && needsLandlordPan(x))
+  checks.splice(8, 0, { ok: !noPan.length, text: noPan.length ? <>{noPan.map((x) => first(name(x.employee))).join(', ')} {noPan.length === 1 ? 'claims' : 'claim'} rent above ₹1 lakh with no landlord PAN. The rules ask for it on Form 12BB, so the HRA exemption can be refused until it is added.</> : <>Every rent claim above ₹1 lakh has the landlord's PAN.</> })
   const rvPend = useRows('revisions').filter((x) => x.status === 'Proposed')
   checks.splice(7, 0, { ok: !rvPend.length, text: rvPend.length ? <>{plural(rvPend.length, 'salary revision')} {rvPend.length === 1 ? 'waits' : 'wait'} for approval; approving puts {money(rvPend.reduce((a, x) => a + (+x.arrears || 0), 0))} in arrears on this run. {more('/m/payroll/e/revisions', 'Review')}</> : <>No salary revisions are waiting{sum(run_, 'arrears') ? `: ${money(sum(run_, 'arrears'))} in arrears goes out with this run` : ''}.</> })
   const issues = checks.filter((c) => !c.ok).length
@@ -359,11 +362,11 @@ export function MyPay() {
   const { me, pick, canPick, list, user } = useMe()
   const { put, say, toast } = useDesk()
   const pr = useRows('payroll'), lv = useRows('leaves'), at = useRows('attendance'); useRows('taxdecl')
-  const [slip, setSlip] = useState<Row | null>(null), [f16, setF16] = useState(false)
+  const [slip, setSlip] = useState<Row | null>(null), [f16, setF16] = useState(false), [f12, setF12] = useState(false)
   const [leave, setLeave] = useState({ type: 'Casual', from: todayISO(), to: todayISO(), reason: '' })
   const decl = me ? declOf(me.id) : undefined
   const [d, setD] = useState<R | null>(null)
-  const form = d && d.employee === me?.id ? d : { employee: me?.id, fy: CUR_FY, regime: decl?.regime ?? 'New', rentPaid: decl?.rentPaid ?? 0, sec80C: decl?.sec80C ?? 0, sec80D: decl?.sec80D ?? 0, homeLoan: decl?.homeLoan ?? 0, nps: decl?.nps ?? 0 }
+  const form = d && d.employee === me?.id ? d : { employee: me?.id, fy: CUR_FY, regime: decl?.regime ?? 'New', rentPaid: decl?.rentPaid ?? 0, sec80C: decl?.sec80C ?? 0, sec80D: decl?.sec80D ?? 0, homeLoan: decl?.homeLoan ?? 0, nps: decl?.nps ?? 0, landlordName: decl?.landlordName ?? '', landlordPan: decl?.landlordPan ?? '', lenderName: decl?.lenderName ?? '' }
   if (!me) return <Page title="My pay" kicker="Self-service"><Nothing>Your login is not linked to an employee record yet. Ask HR to add you under Employees with the same name or email.</Nothing></Page>
 
   const slips = by(pr.filter((p) => p.employee === me.id && (p.status !== 'Draft')), (p) => -new Date(p.payDate))
@@ -377,6 +380,11 @@ export function MyPay() {
 
   const applyLeave = () => { if (leave.to < leave.from) return say('The end date is before the start date'); put('leaves', { employee: me.id, ...leave, status: 'Pending' }, 'applied'); say(`Leave request sent: ${plural(days, 'day')}`); setLeave({ ...leave, reason: '' }) }
   const saveDecl = () => { put('taxdecl', { ...(decl ?? {}), ...form, status: decl?.status === 'Verified' ? 'Proofs submitted' : decl?.status ?? 'Declared' }, decl ? 'updated' : 'declared'); setD(null); say('Declaration saved: TDS follows from the next payslip') }
+  const txt = (k: string, label: string, hint?: string, up?: boolean) => (
+    <label className="block"><span className="text-[12.5px] font-medium">{label}</span>
+      <input className="input mt-1" value={form[k] ?? ''} maxLength={up ? 10 : 60} onChange={(e) => setD({ ...form, [k]: up ? e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') : e.target.value })} />
+      {hint && <span className="mt-0.5 block text-[11.5px] text-faint">{hint}</span>}</label>
+  )
   const num = (k: string, label: string, hint?: string) => (
     <label className="block"><span className="text-[12.5px] font-medium">{label}</span>
       <input className="input mono mt-1" inputMode="numeric" value={form[k] ?? 0} onChange={(e) => setD({ ...form, [k]: +e.target.value.replace(/\D/g, '') || 0 })} />
@@ -438,13 +446,13 @@ export function MyPay() {
               <Li key={p.id} last={i === a.length - 1}>
                 <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{p.period}</p><p className="text-[12px] text-mute">Gross {money(+p.gross)}{+p.tds ? ` · TDS ${money(+p.tds)}` : ''}{+p.otPay ? ` · overtime ${money(+p.otPay)}` : ''}{+p.advance ? ` · advance ${money(+p.advance)}` : ''}{+p.reimb ? ` · claims ${money(+p.reimb)}` : ''}{+p.lopDays ? ` · ${p.lopDays} unpaid ${+p.lopDays === 1 ? 'day' : 'days'}` : ''}</p></div>
                 <p className="mono text-[14px] font-semibold">{money(+p.net)}</p>
-                <Mini onClick={() => { setF16(false); setSlip(p) }}>View</Mini>
+                <Mini onClick={() => { setF16(false); setF12(false); setSlip(p) }}>View</Mini>
               </Li>
             ))}
             {!slips.length && <Nothing>No payslips released yet.</Nothing>}
           </ul>
         </Panel>
-        <Panel title="Income tax" kicker={`FY ${CUR_FY} · declaration`} action={<button className="text-accent-ink underline-offset-2 hover:underline" onClick={() => { setSlip(null); setF16(true) }}>Form 16 →</button>}>
+        <Panel title="Income tax" kicker={`FY ${CUR_FY} · declaration`} action={<button className="text-accent-ink underline-offset-2 hover:underline" onClick={() => { setSlip(null); setF12(false); setF16(true) }}>Form 16 →</button>}>
           <div className="grid gap-3 sm:grid-cols-2">
             {(['New', 'Old'] as const).map((r) => (
               <button key={r} onClick={() => setD({ ...form, regime: r })} className={`rounded-lg border p-4 text-left transition ${choice === r ? 'border-accent bg-accent-soft/60' : 'border-line2 hover:border-ink'}`}>
@@ -455,19 +463,21 @@ export function MyPay() {
             ))}
           </div>
           <p className="mt-3 text-[12.5px]" style={{ color: both[choice].total > both[other].total ? C.warn : C.good }}>{both[choice].total > both[other].total ? `The ${other.toLowerCase()} regime would save ${money(both[choice].total - both[other].total)} a year.` : both[choice].total === both[other].total ? 'Both regimes come to the same tax.' : `You save ${money(both[other].total - both[choice].total)} a year against the ${other.toLowerCase()} regime.`}</p>
-          {choice === 'Old' && <div className="mt-4 grid gap-3 sm:grid-cols-2">{num('rentPaid', 'Rent paid this year', 'For HRA exemption')}{num('sec80C', '80C: PPF, ELSS, LIC, tuition', 'Your PF is added; cap ₹1.5 lakh')}{num('sec80D', '80D: health insurance', 'Cap ₹25,000')}{num('homeLoan', 'Home loan interest', 'Cap ₹2 lakh')}{num('nps', 'NPS 80CCD(1B)', 'Cap ₹50,000')}</div>}
+          {choice === 'Old' && <div className="mt-4 grid gap-3 sm:grid-cols-2">{num('rentPaid', 'Rent paid this year', 'For HRA exemption')}{num('sec80C', '80C: PPF, ELSS, LIC, tuition', 'Your PF is added; cap ₹1.5 lakh')}{num('sec80D', '80D: health insurance', 'Cap ₹25,000')}{num('homeLoan', 'Home loan interest', 'Cap ₹2 lakh')}{num('nps', 'NPS 80CCD(1B)', 'Cap ₹50,000')}{+form.rentPaid > 0 && txt('landlordName', 'Landlord name')}{+form.rentPaid > 0 && txt('landlordPan', 'Landlord PAN', +form.rentPaid > 100000 ? 'Needed: rent is above ₹1 lakh a year' : 'Needed only above ₹1 lakh a year', true)}{+form.homeLoan > 0 && txt('lenderName', 'Home loan lender')}</div>}
+          {choice === 'Old' && needsLandlordPan(form as Row) && <p className="mt-2 text-[12px]" style={{ color: C.warn }}>Add your landlord's PAN. For rent above ₹1 lakh a year the rules ask for it, and without it the HRA exemption can be refused.</p>}
           <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
             <Button variant="primary" onClick={saveDecl} disabled={!d && !!decl}>{decl ? 'Update declaration' : 'Submit declaration'}</Button>
             <span className="text-[12.5px] text-mute">{decl ? <>Status: <Badge value={decl.status} /></> : 'Not declared yet: TDS uses the new regime.'}</span>
+            {decl && <button className="ml-auto text-[12.5px] text-accent-ink underline-offset-2 hover:underline" onClick={() => { setSlip(null); setF16(false); setF12(true) }}>Form 12BB to sign →</button>}
           </div>
         </Panel>
       </WorkArea>
 
-      <Drawer open={!!slip || f16} onClose={() => { setSlip(null); setF16(false) }} wide title={slip ? `Payslip, ${slip.period}` : `Form 16, FY ${CUR_FY}`} subtitle={me.name}
+      <Drawer open={!!slip || f16 || f12} onClose={() => { setSlip(null); setF16(false); setF12(false) }} wide title={slip ? `Payslip, ${slip.period}` : f12 ? `Form 12BB, FY ${CUR_FY}` : `Form 16, FY ${CUR_FY}`} subtitle={me.name}
         footer={<Button variant="primary" icon="file" onClick={() => window.print()}>Print or save as PDF</Button>}>
-        <div className="-mx-4 border border-line">{slip ? <PayslipSheet p={slip} /> : f16 ? <Form16Sheet emp={me.id} /> : null}</div>
+        <div className="-mx-4 border border-line">{slip ? <PayslipSheet p={slip} /> : f16 ? <Form16Sheet emp={me.id} /> : f12 ? <Form12BBSheet emp={me.id} /> : null}</div>
       </Drawer>
-      {(slip || f16) && <PrintOnly>{slip ? <PayslipSheet p={slip} /> : <Form16Sheet emp={me.id} />}</PrintOnly>}
+      {(slip || f16 || f12) && <PrintOnly>{slip ? <PayslipSheet p={slip} /> : f12 ? <Form12BBSheet emp={me.id} /> : <Form16Sheet emp={me.id} />}</PrintOnly>}
     </Page>
   )
 }
@@ -530,6 +540,8 @@ const payslipEntity = payrollMod.entities.find((e) => e.key === 'payroll')
 if (payslipEntity) payslipEntity.print = (r) => <PayslipSheet p={r} />
 const exitEntity = payrollMod.entities.find((e) => e.key === 'exits')
 if (exitEntity) exitEntity.print = (r) => <FnfSheet x={r} />
+const declEntity = payrollMod.entities.find((e) => e.key === 'taxdecl')
+if (declEntity) { declEntity.print = (r) => <Form12BBSheet emp={String(r.employee)} decl={r} />; declEntity.printable = true }
 const revEntity = payrollMod.entities.find((e) => e.key === 'revisions')
 if (revEntity) revEntity.print = (r) => <RevisionLetter x={r} />
 payrollMod.pages = [
