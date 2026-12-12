@@ -27,7 +27,7 @@ export function PickPage() {
   const [loc, setLoc] = useState(LOC[0]), [forWhom, setForWhom] = useState('')
   const [lines, setLines] = useState<{ pid: string; qty: number }[]>([])
   const [add, setAdd] = useState(''), [addQty, setAddQty] = useState(1)
-  const [done, setDone] = useState<Record<number, boolean>>({}), [confirm, setConfirm] = useState(false)
+  const [done, setDone] = useState<Record<number, boolean>>({}), [confirm, setConfirm] = useState(false), [ship, setShip] = useState(true)
   const onHand = (pid: string) => Math.max(0, where.get(pid)?.at[loc] ?? 0)
 
   const plan = useMemo(() => {
@@ -66,7 +66,8 @@ export function PickPage() {
       put('stockMovements', { date: todayISO(), product: p.id, type: 'Outbound', qty: q, location: loc, reference: `${ref?.code ?? 'Pick'}${forWhom.trim() ? ` for ${forWhom.trim()}` : ''}`, by: user?.name, site: true })
       put('products', { ...p, stock: Math.max(0, (+p.stock || 0) - q) })
     }
-    say(`${ref?.code ?? 'Pick list'} done: ${plural(units, 'unit')} issued from ${loc}`)
+    const sh = ship ? put('shipments', { date: todayISO(), forWhom: forWhom.trim() || 'Walk-in', pick: ref?.code ?? '', location: loc, packages: 1, status: 'Packed' }, 'packed') : undefined
+    say(`${ref?.code ?? 'Pick list'} done: ${plural(units, 'unit')} issued from ${loc}${sh ? `, ${sh.code ?? 'shipment'} ready to ship` : ''}`)
     setConfirm(false); setLines([]); setForWhom(''); setDone({})
   }
 
@@ -137,6 +138,7 @@ export function PickPage() {
       <Modal open={confirm} onClose={() => setConfirm(false)} title={`Issue ${plural(units, 'unit')} from ${loc}?`}
         footer={<><Button onClick={() => setConfirm(false)}>Cancel</Button><Button variant="primary" onClick={issue}>Issue stock</Button></>}>
         <p>This takes the picked units off stock at {loc}, lowers the batch quantities shown and saves the pick list{forWhom.trim() ? ` for ${forWhom.trim()}` : ''}. It can’t be undone from here; a wrong pick is fixed with a stock count.</p>
+        {can('shipments', 'create') && <label className="mt-3 flex items-center gap-2 text-[13.5px] text-ink"><input type="checkbox" checked={ship} onChange={(e) => setShip(e.target.checked)} />Also make a shipment to pack and send</label>}
       </Modal>
     </Page>
   )

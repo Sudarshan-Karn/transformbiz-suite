@@ -112,6 +112,40 @@ const pickLists: Entity = {
   seed: () => [],
 }
 
+const CARRIERS = ['Delhivery', 'Blue Dart', 'DTDC', 'India Post', 'Own vehicle', 'Other courier']
+/** Picked goods packed and sent: carrier, tracking and whether they arrived. */
+const shipments: Entity = {
+  key: 'shipments', label: 'Shipment', plural: 'Shipments', icon: 'send', description: 'Pack picked orders, send them with a carrier and track them to delivery.',
+  titleField: 'code', subtitleField: 'forWhom', autoCode: { field: 'code', prefix: 'SHP-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' }, printable: true,
+  fields: [
+    f.code('code', 'Shipment #'), f.date('date', 'Packed on', { required: true }), f.text('forWhom', 'Ship to (customer or order)', { required: true }), f.text('pick', 'Pick list', { hideInTable: true }),
+    f.sel('location', 'From', LOC, { filter: true }), f.num('packages', 'Packages'), f.num('weight', 'Weight (kg)', { hideInTable: true }),
+    f.sel('carrier', 'Carrier', CARRIERS, { filter: true }), f.text('tracking', 'Tracking number'),
+    f.sel('status', 'Status', ['Packed', 'Shipped', 'Delivered', 'Returned'], { tabs: true, hideInForm: true }),
+    f.date('shipped', 'Shipped on', { hideInForm: true }), f.date('delivered', 'Delivered on', { hideInForm: true, hideInTable: true }), f.area('note', 'Note'),
+  ],
+  compute: (r) => ({ status: r.status || 'Packed' }),
+  stats: [{ label: 'Waiting to ship', agg: 'count', where: (r) => r.status === 'Packed' }, { label: 'On the way', agg: 'count', where: (r) => r.status === 'Shipped' }, { label: 'Delivered', agg: 'count', where: (r) => r.status === 'Delivered' }],
+  actions: [
+    { label: 'Ship', icon: 'send', tone: 'blue', verb: 'shipped', toast: 'Shipped. Mark it delivered when it arrives.', when: (r) => r.status === 'Packed',
+      form: { title: (r) => `Ship ${r.code} to ${r.forWhom}`, submit: 'Mark shipped',
+        fields: [{ key: 'carrier', label: 'Carrier', type: 'select', options: CARRIERS }, { key: 'tracking', label: 'Tracking number', type: 'text' }, { key: 'date', label: 'Shipped on', type: 'date' }],
+        defaults: (r) => ({ carrier: r.carrier || CARRIERS[0], tracking: r.tracking || '', date: todayISO() }),
+        validate: (x) => (!x.carrier ? 'Pick a carrier.' : x.carrier !== 'Own vehicle' && !String(x.tracking ?? '').trim() ? 'Enter the tracking number from the carrier.' : null) },
+      patch: (_r, x) => ({ status: 'Shipped', carrier: x.carrier, tracking: String(x.tracking ?? '').trim(), shipped: x.date || todayISO() }) },
+    { label: 'Delivered', icon: 'check', tone: 'green', verb: 'delivered', toast: 'Marked delivered', when: (r) => r.status === 'Shipped',
+      form: { title: (r) => `Delivered to ${r.forWhom}?`, submit: 'Mark delivered', fields: [{ key: 'date', label: 'Delivered on', type: 'date' }], defaults: () => ({ date: todayISO() }) },
+      patch: (_r, x) => ({ status: 'Delivered', delivered: x.date || todayISO() }) },
+    { label: 'Came back', tone: 'red', verb: 'returned', toast: 'Marked returned. Count the goods back in with a stock count.', when: (r) => r.status === 'Shipped', patch: () => ({ status: 'Returned' }) },
+  ],
+  // A week of dispatches: two still to go, two on the road (one late), the rest delivered.
+  seed: (r) => A(7).map((i) => {
+    const status = i < 2 ? 'Packed' : i < 4 ? 'Shipped' : 'Delivered', packed = -(i < 2 ? i : i === 3 ? 10 : r.int(2, 14)), carrier = r.pick(CARRIERS.slice(0, 4))
+    return { date: r.day(packed), forWhom: ['Apex Builders', 'Sharma Electricals', 'Kiran Traders', 'Metro Facilities', 'Orbit Engineering', 'Vardhman Textiles', 'Shree Packaging'][i], location: LOC[i % 3], packages: r.int(1, 6), weight: r.int(4, 80),
+      carrier: status === 'Packed' ? '' : carrier, tracking: status === 'Packed' ? '' : `${carrier.slice(0, 2).toUpperCase()}${r.int(10000000, 99999999)}`, status, shipped: status === 'Packed' ? '' : r.day(packed + 1), delivered: status === 'Delivered' ? r.day(packed + r.int(2, 4)) : '' }
+  }),
+}
+
 /** A kit or assembled item: the finished product and the parts one unit takes. Edited on the assembly page. */
 const boms: Entity = {
   key: 'boms', label: 'Kit recipe', plural: 'Kit Recipes', icon: 'layers', description: 'What goes into one unit of a kit or assembled item.',
@@ -198,6 +232,7 @@ export function inventoryAlerts(): Alert[] {
   for (const s of getRows('stockLevels').filter((s) => s.expiryStatus === 'Expired').slice(0, 3)) out.push({ id: `inv-exp-${s.id}`, level: 'critical', title: `Batch ${s.batch} of ${ps.find((p) => p.id === s.product)?.name ?? 'an item'} has expired`, detail: `expired ${fmtDate(s.expiry)}, move it out of saleable stock`, to: '/m/inventory/e/stockLevels' })
   for (const s of getRows('stockLevels').filter((s) => s.expiryStatus === 'Expiring').slice(0, 2)) out.push({ id: `inv-soon-${s.id}`, level: 'info', title: `Sell batch ${s.batch} first`, detail: ps.find((p) => p.id === s.product)?.name, due: s.expiry, to: '/m/inventory/e/stockLevels' })
   for (const x of getRows('transfers').filter((x) => x.status === 'In transit' && x.dispatched && daysBetween(x.dispatched, t) > 5)) out.push({ id: `inv-trf-${x.id}`, level: 'warn', title: `${x.code} has been on the road ${daysBetween(x.dispatched, t)} days`, detail: `${x.qty} ${ps.find((p) => p.id === x.product)?.name ?? ''}, ${x.from} to ${x.to}. Check with ${x.to}.`, to: '/m/inventory/e/transfers' })
+  for (const x of getRows('shipments').filter((x) => x.status === 'Shipped' && x.shipped && daysBetween(x.shipped, t) > 7)) out.push({ id: `inv-shp-${x.id}`, level: 'warn', title: `${x.code} to ${x.forWhom} is not delivered after ${daysBetween(x.shipped, t)} days`, detail: `${x.carrier}${x.tracking ? `, tracking ${x.tracking}` : ''}. Check with the carrier.`, to: '/m/inventory/e/shipments' })
   const slow = ps.filter((p) => +p.stock > 0 && (!pace.get(p.id)?.lastOut || daysBetween(pace.get(p.id)!.lastOut!, t) > 90))
   if (slow.length) out.push({ id: `inv-slow-${slow.length}`, level: 'info', title: `${moneyCompact(slow.reduce((a, p) => a + (+p.stockValue || 0), 0))} sits in stock that hasn’t sold in 90 days`, detail: `${slow.length} item${slow.length > 1 ? 's' : ''}`, to: '/m/inventory#slow' })
   return out
@@ -207,8 +242,8 @@ export const inventory: ModuleDef = {
   id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', accent: "#1F5F99", homeLabel: "Stock room", quote: "Either we're out of the fast movers or cash is stuck in the slow ones.", proof: [{ big: "35–40%", label: "lower inventory cost" }, { big: "Zero", label: "stockouts on tracked items" }],
   tagline: 'End stockouts and cash stuck in slow stock. Reorder alerts that raise the purchase order, scan-to-update stock, multi-location and expiry tracking.',
   problem: 'Stockouts & overstocking tying up capital', results: '35–40% cost reduction | Zero stockouts | 15–20% less wastage',
-  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Pick lists by bin, oldest expiry first', 'Stock counts that post the difference', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'ABC classes and stock ageing', 'Kits and assemblies from parts', 'Serial numbers with warranty and returns', 'Stock summary by period, opening to closing', 'Batch & expiry tracking'],
-  entities: [products, stockLevels, serials, transfers, pickLists, boms, builds, movements, purchaseOrders, vendors],
+  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Pick lists by bin, oldest expiry first', 'Pack and ship with carrier tracking', 'Stock counts that post the difference', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'ABC classes and stock ageing', 'Kits and assemblies from parts', 'Serial numbers with warranty and returns', 'Stock summary by period, opening to closing', 'Batch & expiry tracking'],
+  entities: [products, stockLevels, serials, transfers, pickLists, shipments, boms, builds, movements, purchaseOrders, vendors],
   pages: [{ path: 'pick', label: 'Pick an order', icon: 'cart', element: createElement(PickPage) }, { path: 'count', label: 'Stock count', icon: 'check', element: createElement(CountPage) }, { path: 'labels', label: 'Barcode labels', icon: 'list', element: createElement(LabelsPage) }, { path: 'abc', label: 'ABC and ageing', icon: 'chart', element: createElement(AnalysisPage) }, { path: 'assemble', label: 'Kits and assembly', icon: 'layers', element: createElement(AssemblyPage) }, { path: 'summary', label: 'Stock summary', icon: 'sheet', element: createElement(SummaryPage) }],
   alerts: inventoryAlerts,
   dashboard: [
