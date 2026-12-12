@@ -61,6 +61,7 @@ export function ProcurementHome() {
   const callOff = (a: R) => { const u = contractUse(a), q = Math.min(u.left, +a.callOffQty || u.left), row = callOffOf(a, q); put('purchaseOrders', row, `called off ${a.number} with`); say(`${num(q)} ${a.unit ?? ''} of ${a.item} called off ${a.number} at the contract rate. ${row.status === 'Draft' ? 'It waits for the owner’s approval.' : 'It’s approved: send it to the supplier next.'}`.replace('  ', ' ')) }
   const returned = by(po.filter((p) => Array.isArray(p.returns) && p.returns.length), (p) => -+new Date(p.returns[p.returns.length - 1].on))
   const owed = returned.filter((p) => p.debitNote === 'To recover')
+  const advOpen = po.filter((p) => ['Approved', 'Ordered', 'Received'].includes(p.status) && +p.advancePaid > 0)
   const settle = (p: R) => { put('purchaseOrders', { ...p, debitSettled: true }, 'settled the debit note on'); say(`Debit note on ${p.number} marked settled.`) }
   const parts = po.filter((p) => receiptOf(p) === 'Part received'), imports = po.filter((p) => isImport(p) && ['Approved', 'Ordered'].includes(p.status))
 
@@ -238,12 +239,12 @@ export function ProcurementHome() {
                         <p className="truncate text-[13.5px] font-medium">{refLabel('vendors', p.supplier)} <span className="font-normal text-faint">· bill {p.billNo} · {p.number}</span></p>
                         <p className="text-[12px] text-faint"><span style={{ color: n < 0 ? C.bad : n <= 7 ? C.warn : undefined }}>{dueText(n)}</span> · {fmtDate(p.dueOn)} · {p.terms}</p>
                       </div>
-                      <p className="mono text-right text-[13.5px] font-medium">{money(p.toPay ?? p.billTotal)}{+p.debitTotal ? <span className="block text-[11px] font-normal text-faint">after {money(+p.debitTotal)} debit note</span> : null}</p>
+                      <p className="mono text-right text-[13.5px] font-medium">{money(p.toPay ?? p.billTotal)}{+p.debitTotal || +p.advancePaid ? <span className="block text-[11px] font-normal text-faint">after {[+p.debitTotal ? `${money(+p.debitTotal)} debit note` : '', +p.advancePaid ? `${money(+p.advancePaid)} advance` : ''].filter(Boolean).join(' and ')}</span> : null}</p>
                       {can('purchaseOrders', 'edit') && <Mini onClick={() => setPay({ p, paidOn: todayISO(), mode: 'NEFT', ref: '' })}>Record payment</Mini>}
                     </Li>
                   ) })}
                 </ul>
-                <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Pay from your bank as usual, then record it here with the UTR. Bills on hold are left out until they match.</p>
+                <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Pay from your bank as usual, then record it here with the UTR. Bills on hold are left out until they match.{advOpen.length ? ` ${money(sum(advOpen, 'advancePaid'))} is already paid in advance on ${plural(advOpen.length, 'order')} not yet billed (${advOpen.map((p) => p.number).join(', ')}); it comes off those bills.` : ''}</p>
               </>
             )}
           </Panel></div>
@@ -322,7 +323,7 @@ export function ProcurementHome() {
         footer={<><Button onClick={() => setPay(null)}>Cancel</Button><Button variant="primary" onClick={savePay}>Record payment</Button></>}>
         {pay && (
           <div className="space-y-3">
-            <p className="text-[13px] text-mute">Bill {pay.p.billNo} on {pay.p.number}: <b className="mono text-ink">{money(pay.p.toPay ?? pay.p.billTotal)}</b> including GST{+pay.p.debitTotal ? ` (bill ${money(pay.p.billTotal)} less debit note ${money(+pay.p.debitTotal)})` : ''}, {dueText(dueIn(pay.p))}. This records a payment you made from your bank; nothing is paid from here.</p>
+            <p className="text-[13px] text-mute">Bill {pay.p.billNo} on {pay.p.number}: <b className="mono text-ink">{money(pay.p.toPay ?? pay.p.billTotal)}</b> including GST{+pay.p.debitTotal || +pay.p.advancePaid ? ` (bill ${money(pay.p.billTotal)} less ${[+pay.p.debitTotal ? `debit note ${money(+pay.p.debitTotal)}` : '', +pay.p.advancePaid ? `advance ${money(+pay.p.advancePaid)}` : ''].filter(Boolean).join(' and ')})` : ''}, {dueText(dueIn(pay.p))}. This records a payment you made from your bank; nothing is paid from here.</p>
             <label className="block text-[12.5px] font-semibold">Paid on<input type="date" className="input mt-1" value={pay.paidOn} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, paidOn: e.target.value })} /></label>
             <label className="block text-[12.5px] font-semibold">Mode<select className="input mt-1" value={pay.mode} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, mode: e.target.value })}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
             {pay.mode !== 'Cash' && <label className="block text-[12.5px] font-semibold">UTR / cheque no.<input className="input mt-1" value={pay.ref} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, ref: e.target.value })} /></label>}
