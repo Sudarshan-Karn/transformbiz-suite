@@ -8,6 +8,7 @@ import { activities } from './crm-data'
 import { Customer360 } from './crm360'
 import { DealBoard } from './sales-board'
 import { SalesForecast } from './sales-forecast'
+import { salesTemplates } from './sales-templates'
 import { SalesActivities } from './sales-activities'
 import { SalesInsights } from './sales-insights'
 import { salesRules, salesTargets, salesPipelines, runPlaybook, parseStages, reopenStage, isOpen, addDays, STAGES, PROB, PIPE, LOST_REASONS, ACT_TYPES, SALES_REPS } from './sales-playbook'
@@ -160,8 +161,8 @@ export const sales: ModuleDef = {
   id: 'sales', name: 'Sales Workflow Automation', short: 'Sales', icon: 'trend', accent: "#C2410C", homeLabel: "Pipeline", quote: "Leads go quiet because nobody remembers to follow up.", proof: [{ big: "25–35%", label: "faster deal closure" }, { big: "+15%", label: "win rate" }],
   tagline: 'From lead to invoice on autopilot. Smart follow-ups, funnel analytics and deal-risk alerts close deals faster.',
   problem: 'Deals stuck in pipeline, lost opportunities', results: 'Close deals 25–35% faster | 15% increase in win rate',
-  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Several pipelines, each with its own stages', 'Products on deals, with a quotation made from them in one step', 'Website enquiry forms that drop leads into a pipeline with an owner and a first call booked', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'Forecast by close month against the monthly target; drag a deal to move its close date'],
-  entities: [leads, quotations, invoices, followUps, salesPipelines, leadForms, salesRules, salesTargets, products, activities, customers, employees],
+  features: ['Deal board with stage totals, next steps on every card and won/lost drop zones', 'Several pipelines, each with its own stages', 'Products on deals, with a quotation made from them in one step', 'Website enquiry forms that drop leads into a pipeline with an owner and a first call booked', 'Stage automations that book the next step for the owner', 'Monthly targets per salesperson, win rate, sales cycle and why deals are lost', 'Customer 360: deals, quotes, invoices, payments and every call on one page', 'GST quotations that convert into invoices', 'WhatsApp and email templates for each stage, filled in from the deal and logged when sent', 'Forecast by close month against the monthly target; drag a deal to move its close date'],
+  entities: [leads, quotations, invoices, followUps, salesPipelines, leadForms, salesRules, salesTargets, salesTemplates, products, activities, customers, employees],
   pages: [
     { path: 'board', label: 'Deal board', icon: 'layers', element: createElement(DealBoard) },
     { path: 'forecast', label: 'Forecast', icon: 'trend', element: createElement(SalesForecast) },

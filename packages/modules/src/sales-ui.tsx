@@ -3,9 +3,10 @@
 import { useState, type ReactNode } from 'react'
 import {
   useRows, getRows, getEntity, save, useAuth, permsFor, refLabel, Link, Drawer, Modal, Button, Stepper, Timeline, Avatar, C,
-  waLink, money, moneyCompact, fmtDate, daysBetween, todayISO,
+  money, moneyCompact, fmtDate, daysBetween, todayISO,
 } from '@tb/core'
 import type { TimelineItem } from '@tb/core'
+import { MessageModal } from './sales-templates'
 import { LOST_REASONS, ACT_TYPES, PROB, isOpen, weighted, addDays, lastAutoStep, ruleFor, stagesOfDeal, reopenStage } from './sales-playbook'
 
 export type R = Record<string, any>
@@ -97,7 +98,7 @@ export function DealDrawer({ id, onClose }: { id: string | null; onClose: () => 
   const { can, put, say, move, toast } = useSales()
   const l = ls.find((x) => x.id === id)
   const [lost, setLost] = useState(false), [plan, setPlan] = useState<null | string>(null)
-  const [notes, setNotes] = useState<string | null>(null), [editP, setEditP] = useState(false), [quote, setQuote] = useState(false)
+  const [notes, setNotes] = useState<string | null>(null), [editP, setEditP] = useState(false), [quote, setQuote] = useState(false), [msg, setMsg] = useState(false)
   if (!l) return toast
   const open = isOpen(l), steps = stepsOf(l.id, fu), today = todayISO()
   const stg = stagesOfDeal(l), si = stg.indexOf(l.stage), next = si >= 0 && si < stg.length - 1 ? stg[si + 1] : null
@@ -127,7 +128,7 @@ export function DealDrawer({ id, onClose }: { id: string | null; onClose: () => 
     <>
       <Drawer open onClose={onClose} wide title={l.name} subtitle={`${refLabel('salesPipelines', l.pipeline)} · ${l.stage} · ${moneyCompact(+l.value)}`}
         footer={<>
-          {l.phone && <a className="btn btn-ghost" href={waLink(l.phone, `Hello ${l.contact ?? ''}, this is ${refLabel('employees', l.owner)} from TransformBiz Demo Pvt. Ltd. `)} target="_blank" rel="noreferrer">WhatsApp</a>}
+          {(l.phone || l.email) && <Button onClick={() => setMsg(true)}>Message</Button>}
           {l.customer && <Link className="btn btn-ghost" to={`/m/sales/p/customer-360?c=${l.customer}`}>Customer 360</Link>}
           {canEdit && open && <Button variant="danger" onClick={() => setLost(true)}>Lost</Button>}
           {canEdit && open && next && <Button onClick={() => move(l, next)}>Move to {next}</Button>}
@@ -181,6 +182,7 @@ export function DealDrawer({ id, onClose }: { id: string | null; onClose: () => 
       {plan !== null && <StepModal lead={l} note={plan || undefined} onClose={() => setPlan(null)} onDone={say} />}
       {editP && <ProductsModal lead={l} onClose={() => setEditP(false)} onDone={say} />}
       {quote && <QuoteModal lead={l} onClose={() => setQuote(false)} onDone={say} />}
+      {msg && <MessageModal lead={l} onClose={() => setMsg(false)} onDone={say} />}
       {toast}
     </>
   )
