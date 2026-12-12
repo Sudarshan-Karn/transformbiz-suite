@@ -5,12 +5,15 @@ import {
   moneyCompact, fmtDate, todayISO, WorkArea, useDataVersion, type TimelineItem, type Tone,
 } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, by, plural, type R } from './desk'
-import { impactOf, recordReading, attain, readingsOf, trendOf, dueOf, unusual, kpiAlerts, goalProgress } from './kpi'
+import { isAuto, impactOf, recordReading, attain, readingsOf, trendOf, dueOf, unusual, kpiAlerts, goalProgress } from './kpi'
 import { ExplorePage, TeamPage, TvPage, ReportPage, fmtK, colOf, explore } from './kpi-pages'
 import { CascadePage, TargetsPage } from './kpi-plan'
 import { BoardPage } from './kpi-board'
 import { AskPage, AskBox } from './kpi-ask-page'
 import { LibraryPage } from './kpi-library'
+import { LinkedPage } from './kpi-linked'
+import { useLinkedSync } from './kpi-sync'
+import { linkedWords } from './kpi-sources'
 
 export const KPI_PAGES = [
   { path: 'board', label: 'My dashboard', icon: 'dashboard', element: <BoardPage /> },
@@ -18,6 +21,7 @@ export const KPI_PAGES = [
   { path: 'ask', label: 'Ask your numbers', icon: 'list', element: <AskPage /> },
   { path: 'cascade', label: 'Goal cascade', icon: 'target', element: <CascadePage /> },
   { path: 'targets', label: 'Goals by month', icon: 'calendar', element: <TargetsPage /> },
+  { path: 'linked', label: 'From your modules', icon: 'plug', element: <LinkedPage /> },
   { path: 'library', label: 'Metric library', icon: 'list', element: <LibraryPage /> },
   { path: 'team', label: 'Team league table', icon: 'users', element: <TeamPage /> },
   { path: 'report', label: 'Monthly report', icon: 'file', element: <ReportPage /> },
@@ -29,13 +33,14 @@ const btn = 'btn btn-ghost'
 /** Entry rows for the "enter numbers" sheet: due and late first, calculated metrics left out. */
 function useEntry() {
   const ks = useRows('kpis'), rd = useRows('kpiReadings')
-  return useMemo(() => by(ks.filter((k) => !k.formula).map((k) => ({ k, d: dueOf(k, rd) })), (x) => -(x.d?.late ?? -99) * 100 + +x.k.attainment / 1000), [ks, rd])
+  return useMemo(() => by(ks.filter((k) => !isAuto(k)).map((k) => ({ k, d: dueOf(k, rd) })), (x) => -(x.d?.late ?? -99) * 100 + +x.k.attainment / 1000), [ks, rd])
 }
 
 export function KpiHome() {
   const allKs = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts'), gls = useRows('kpiGoals')
   const { can, put, say, toast, user } = useDesk()
   useDataVersion()
+  useLinkedSync()
   const [params, setParams] = useSearchParams()
 
   // Staff see their own numbers first; anyone who owns metrics can switch.
@@ -204,13 +209,13 @@ export function KpiHome() {
                 return (
                   <tr key={k.id}>
                     <td><Link to={explore(k.id)} className="font-medium hover:text-accent-ink">{k.name}</Link>
-                      <p className="text-[12px] text-faint">{refLabel('employees', k.owner)} · {k.formula ? 'Calculated' : k.frequency}{d && d.late > 0 ? <span style={{ color: C.warn }}> · {d.late}d late</span> : null}{odd ? <span style={{ color: C.info }}> · check last number</span> : null}</p></td>
+                      <p className="text-[12px] text-faint">{refLabel('employees', k.owner)} · {k.formula ? 'Calculated' : linkedWords(k) ?? k.frequency}{d && d.late > 0 ? <span style={{ color: C.warn }}> · {d.late}d late</span> : null}{odd ? <span style={{ color: C.info }}> · check last number</span> : null}</p></td>
                     <td className="hidden md:table-cell"><Spark data={series(k.id)} w={84} color={colOf(k.status)} /></td>
                     <td className="hidden 2xl:table-cell"><Bullet value={Math.min(+k.attainment, 120)} max={120} target={100} color={colOf(k.status)} /></td>
                     <td className="num"><span className="mono">{fmtK(k, +k.actual)}</span><p className="text-[11.5px] text-faint">goal {fmtK(k, +k.target)} · <span style={{ color: up ? C.good : C.bad }}>{up ? '▲' : '▼'}</span></p></td>
                     <td className="hidden sm:table-cell">{t ? <span className="text-[12.5px]" style={{ color: t.hitsNext ? C.good : C.bad }}>{t.onGoal ? (t.hitsNext ? 'Stays on goal' : 'May slip') : t.hitsNext ? 'Back on goal' : t.monthsToGoal ? `On goal in ~${t.monthsToGoal} mo` : 'Still short'}</span> : <span className="text-faint">—</span>}</td>
                     <td><Badge value={k.status} /></td>
-                    {canEnter && <td className="text-right">{k.formula ? <span className="text-[11.5px] text-faint">auto</span> : <Mini onClick={() => setUpd({ k, v: String(k.actual), note: '' })}>Update</Mini>}</td>}
+                    {canEnter && <td className="text-right">{isAuto(k) ? <span className="text-[11.5px] text-faint">auto</span> : <Mini onClick={() => setUpd({ k, v: String(k.actual), note: '' })}>Update</Mini>}</td>}
                   </tr>
                 )
               })}

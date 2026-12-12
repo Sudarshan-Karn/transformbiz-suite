@@ -63,7 +63,7 @@ const calcFrom = (k: Row, all: Row[]) => evalFormula(k.formula, (n) => { const s
 type Save = (entityKey: string, row: Partial<Row>) => void
 const sys: Save = (key, row) => { const e = getEntity(key); if (e) saveRow(e, row, 'Auto-calculation') }
 
-function slipAlert(k: Record<string, any>, value: number, save: Save) {
+export function slipAlert(k: Record<string, any>, value: number, save: Save) {
   const low = k.direction === 'Lower', before = attain(+k.target, +k.actual, low), after = attain(+k.target, value, low)
   if (after < amberAt(k) && before >= amberAt(k)) save('kpiAlerts', { message: `${k.name} slipped off target: ${value} ${k.unit ?? ''} against a goal of ${k.target} ${k.unit ?? ''}`.replace(/ +/g, ' ').trim(), kpi: k.id, severity: 'High', raisedOn: todayISO(), assignedTo: k.owner, status: 'Open' })
 }
@@ -77,9 +77,11 @@ export function recordReading(k: Record<string, any>, value: number, save: Save,
 /** Readings of one metric, oldest first. */
 export const readingsOf = (id: string, rd: Row[]) => rd.filter((x) => x.kpi === id).sort((a, b) => String(a.date).localeCompare(String(b.date)))
 
-/** When the next number is due: last reading plus the review cycle. Calculated metrics are never due. */
+/** Calculated from other metrics, or fetched from another module: nobody types the number in. */
+export const isAuto = (k: Record<string, any>) => !!(k.formula || k.source)
+/** When the next number is due: last reading plus the review cycle. Calculated and fetched metrics are never due. */
 export function dueOf(k: Row, rd: Row[]): { last?: string; due: string; late: number } | null {
-  if (k.formula) return null
+  if (isAuto(k)) return null
   const last = readingsOf(k.id, rd).at(-1)?.date as string | undefined
   const days = FREQ_DAYS[k.frequency] ?? 30
   const base = last ?? todayISO()
@@ -201,10 +203,11 @@ const kpis: Entity = {
     f.text('formula', 'Formula', { hideInTable: true, hint: 'Optional. Build it from other metrics, e.g. [Monthly revenue] * [Gross margin] / 100' }),
     f.text('breakdownBy', 'Split by', { hideInTable: true, hint: 'Optional. What this metric is split by, e.g. Region, Product line or Branch' }),
     f.calc('attainment', 'Attainment', 'percent'), f.calc('status', 'Status', 'select', { options: ['On Track', 'At Risk', 'Off Track'], filter: true }), f.hidden('onTrackPct', 'On-track flag'),
-    f.calc('kind', 'Source', 'select', { options: ['Entered', 'Calculated'], filter: true, hideInTable: true }),
+    f.calc('kind', 'Source', 'select', { options: ['Entered', 'Calculated', 'Fetched from a module'], filter: true, hideInTable: true }),
+    f.hidden('source', 'Fetched from', 'text'), f.hidden('period', 'Counted over', 'text'),
   ],
   actions: [{
-    label: 'Update number', icon: 'trend', tone: 'blue', when: (r) => !r.formula,
+    label: 'Update number', icon: 'trend', tone: 'blue', when: (r) => !isAuto(r),
     form: { title: (r) => `Update ${r.name}`, fields: [{ key: 'value', label: 'Latest value', type: 'number', required: true }, { key: 'note', label: 'Note (optional)', type: 'text', hint: 'What happened, so the trend makes sense later' }], defaults: (r) => ({ value: r.actual }), note: (r) => `Goal ${r.target} ${r.unit}. The current number becomes the previous one, and a slip off target raises an alert.`, submit: 'Save number', validate: (i) => (i.value === '' || i.value === undefined || isNaN(+i.value) ? 'Enter a number' : null) },
     run: (r, ctx, input) => recordReading(r, +input.value, ctx.save, input.note), toast: 'Number saved and trend updated',
   }],
@@ -212,7 +215,7 @@ const kpis: Entity = {
     let actual = k.actual
     if (k.formula) { const all = getRows('kpis'); if (all.length) { const v = calcFrom(k, all); if (v !== null) actual = v } }
     const a = attain(+k.target, +actual, k.direction === 'Lower'); const s = a >= greenAt(k) ? 'On Track' : a >= amberAt(k) ? 'At Risk' : 'Off Track'
-    return { actual, attainment: a, status: s, onTrackPct: s === 'On Track' ? 100 : 0, kind: k.formula ? 'Calculated' : 'Entered' }
+    return { actual, attainment: a, status: s, onTrackPct: s === 'On Track' ? 100 : 0, kind: k.formula ? 'Calculated' : k.source ? 'Fetched from a module' : 'Entered' }
   },
   // A source number changed: re-work every calculated metric that uses it, and keep a dated reading for its trend.
   afterWrite: (k) => {
@@ -268,7 +271,7 @@ const readings: Entity = {
   // A reading added by hand or by import that is the newest for its metric becomes the metric's current number.
   afterWrite: (x) => {
     const rd = getRows('kpiReadings'); if (!rd.some((r) => r.id === x.id)) return
-    const k = getRows('kpis').find((q) => q.id === x.kpi); if (!k || k.formula) return
+    const k = getRows('kpis').find((q) => q.id === x.kpi); if (!k || isAuto(k)) return
     const newest = rd.filter((r) => r.kpi === k.id && r.id !== x.id).every((r) => String(r.date) <= String(x.date))
     if (!newest || +x.value === +k.actual) return
     slipAlert(k, +x.value, sys)
@@ -489,7 +492,7 @@ export const kpi: ModuleDef = {
   id: 'kpi', name: 'KPI Metrics & Tracker', short: 'KPI Tracker', icon: 'gauge', accent: "#0E7C7B", homeLabel: "Scorecard", quote: "I only find out a number slipped when the month-end report arrives.", proof: [{ big: "2 weeks", label: "earlier problem detection" }, { big: "20–30%", label: "metric improvement in 3 months" }],
   tagline: 'Clear visibility into business health. Catch problems two weeks earlier with KPI dashboards and alerts.',
   problem: 'No clear view of business health until month-end', results: 'Identify issues 2 weeks earlier | 20–30% metric improvement in 3 months',
-  features: ['Every miss shown in rupees', 'Company goals shared out to teams and people', 'Goals planned month by month, scored red, amber and green', 'A dashboard each person arranges for themselves', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'A library of 44 common metrics by industry, each with a suggested goal', 'Split any metric by region, product line or branch', 'Ask your numbers plain questions, answered from the scorecard', 'Team league table, TV mode and a printable monthly report', 'Monday summary for owners, previewed before it goes'],
+  features: ['Every miss shown in rupees', 'Company goals shared out to teams and people', 'Goals planned month by month, scored red, amber and green', 'A dashboard each person arranges for themselves', 'Deep dive on each metric: trend, forecast to goal, unusual readings', 'Enter the week\'s numbers on one screen, or import a spreadsheet', 'Calculated metrics from your own formulas', 'Numbers fetched straight from Sales, Payments, Inventory and the other modules', 'A library of 44 common metrics by industry, each with a suggested goal', 'Split any metric by region, product line or branch', 'Ask your numbers plain questions, answered from the scorecard', 'Team league table, TV mode and a printable monthly report', 'Monday summary for owners, previewed before it goes'],
   entities: [kpis, readings, alerts, goals, targets, splits, employees],
   alerts: kpiAlerts,
   dashboard: [

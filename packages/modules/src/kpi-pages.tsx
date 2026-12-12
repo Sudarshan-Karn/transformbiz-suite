@@ -6,7 +6,9 @@ import {
   moneyCompact, fmtDate, todayISO, daysBetween, download, SELLER, useDataVersion,
 } from '@tb/core'
 import { Page, Mini, Nothing, useDesk, by, plural, type R } from './desk'
-import { impactOf, recordReading, readingsOf, trendOf, dueOf, unusual, refsOf, greenAt, amberAt, breakdownOf } from './kpi'
+import { useLinkedSync } from './kpi-sync'
+import { linkedWords } from './kpi-sources'
+import { isAuto, impactOf, recordReading, readingsOf, trendOf, dueOf, unusual, refsOf, greenAt, amberAt, breakdownOf } from './kpi'
 
 /** "₹112 Lakh", "24%", "4.3 /5", "58 Days". */
 export const fmtK = (k: R, v: number) => (String(k.unit).startsWith('₹') ? `₹${Number(v).toLocaleString('en-IN')}${String(k.unit).slice(1)}` : `${Number(v).toLocaleString('en-IN')}${k.unit ? (k.unit === '%' ? '%' : ' ' + k.unit) : ''}`)
@@ -56,6 +58,7 @@ export function TrendChart({ k, rs, odd, next }: { k: R; rs: R[]; odd: Set<strin
 export function ExplorePage() {
   const ks = useRows('kpis'), rd = useRows('kpiReadings'), al = useRows('kpiAlerts'), sp = useRows('kpiSplits')
   const { can, put, say, toast, user } = useDesk()
+  useLinkedSync()
   const [params, setParams] = useSearchParams()
   const k = ks.find((x) => x.id === params.get('k')) ?? by(ks, (x) => +x.attainment)[0]
   const [upd, setUpd] = useState<{ v: string; note: string } | null>(null)
@@ -86,7 +89,7 @@ export function ExplorePage() {
       <select aria-label="Pick a metric" className="input !w-auto" value={k.id} onChange={(e) => setParams({ k: e.target.value })}>
         {[...new Set(ks.map((x) => x.category))].map((c) => <optgroup key={c} label={c}>{ks.filter((x) => x.category === c).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>)}
       </select>
-      {canEdit && !k.formula && <Button variant="primary" onClick={() => setUpd({ v: String(k.actual), note: '' })}>Update number</Button>}
+      {canEdit && !isAuto(k) && <Button variant="primary" onClick={() => setUpd({ v: String(k.actual), note: '' })}>Update number</Button>}
     </>}>
       <Modal open={!!upd} onClose={() => setUpd(null)} title={`Update ${k.name}`} footer={<><Button onClick={() => setUpd(null)}>Cancel</Button><Button variant="primary" onClick={save}>Save number</Button></>}>
         <p className="mb-3 text-[12.5px] text-mute">Goal {fmtK(k, +k.target)}. A slip off target raises an alert for {refLabel('employees', k.owner)}.</p>
@@ -98,7 +101,7 @@ export function ExplorePage() {
         <input autoFocus aria-label="Note" className="input" value={noteFor?.text ?? ''} onChange={(e) => noteFor && setNoteFor({ ...noteFor, text: e.target.value })} />
       </Modal>
 
-      <Brief kicker={k.formula ? 'Calculated metric' : `${k.frequency} metric · ${refLabel('employees', k.owner)}`}>
+      <Brief kicker={k.formula ? 'Calculated metric' : `${linkedWords(k) ?? `${k.frequency} metric`} · ${refLabel('employees', k.owner)}`}>
         {k.name} is <Hl tone={k.status === 'On Track' ? 'good' : k.status === 'At Risk' ? 'warn' : 'bad'}>{fmtK(k, +k.actual)}</Hl> against a goal of {fmtK(k, +k.target)}.{' '}
         {t ? <>{t.verdict === 'Holding steady' ? 'It is holding steady.' : <>It is <Hl tone={t.improving ? 'good' : 'bad'}>{t.verdict.toLowerCase()}</Hl> by about {r1(Math.abs(t.perMonth))}{k.unit === '%' ? ' points' : ''} a month.</>}{' '}
           {t.onGoal ? (t.hitsNext ? 'At this pace it stays on goal.' : 'At this pace it may slip next month.') : t.monthsToGoal ? <>At this pace it reaches the goal in about <Hl>{plural(t.monthsToGoal, 'month')}</Hl>.</> : 'At this pace it will not reach the goal.'}</> : null}
@@ -109,7 +112,7 @@ export function ExplorePage() {
         { label: 'Now', icon: 'target', value: fmtK(k, +k.actual), tone: k.status === 'On Track' ? 'green' : k.status === 'At Risk' ? 'amber' : 'red', sub: `Goal ${fmtK(k, +k.target)} · ${k.attainment}%` },
         { label: 'Since last time', icon: 'trend', value: `${(+k.actual - +k.previous) >= 0 ? '+' : ''}${r1(+k.actual - +k.previous)}`, tone: ((+k.actual - +k.previous) * (low ? -1 : 1)) >= 0 ? 'green' : 'red', sub: `Was ${fmtK(k, +k.previous)}` },
         { label: 'Next month', icon: 'chart', value: t ? fmtK(k, t.next[0]) : '—', tone: t ? (t.hitsNext ? 'green' : 'red') : undefined, sub: t ? (t.hitsNext ? 'On goal at this pace' : 'Short of goal at this pace') : 'Needs two readings' },
-        { label: k.formula ? 'Updates' : 'Next number due', icon: 'clock', value: k.formula ? 'Auto' : d ? (d.late > 0 ? `${d.late}d late` : d.late === 0 ? 'Today' : fmtDate(d.due)) : '—', tone: d && d.late > 0 ? 'amber' : undefined, sub: k.formula ? 'When its inputs change' : `Reviewed ${String(k.frequency).toLowerCase()}` },
+        { label: isAuto(k) ? 'Updates' : 'Next number due', icon: 'clock', value: isAuto(k) ? 'Auto' : d ? (d.late > 0 ? `${d.late}d late` : d.late === 0 ? 'Today' : fmtDate(d.due)) : '—', tone: d && d.late > 0 ? 'amber' : undefined, sub: k.formula ? 'When its inputs change' : k.source ? 'When the module\'s records change' : `Reviewed ${String(k.frequency).toLowerCase()}` },
       ]} />
 
       <WorkArea aside={<>
