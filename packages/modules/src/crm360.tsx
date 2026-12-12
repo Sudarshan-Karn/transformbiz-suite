@@ -8,6 +8,8 @@ import type { TimelineItem, Row } from '@tb/core'
 import { payProfile, health, reminderText, statementText } from './collect'
 import { CALL_OUTCOMES } from './crm-data'
 import { duplicatesOf, linkedTo, mergeCustomers } from './crm-merge'
+import { loadCustomFields, saveCustomFields, fieldKey } from './crm-fields'
+import type { CustomField } from './crm-fields'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -43,6 +45,9 @@ export function Customer360() {
   const [band, setBand] = useState<'All' | 'At risk' | 'Watch' | 'Healthy'>('All')
   const [tag, setTag] = useState('')
   const [views, setViews] = useState<View[]>(loadViews)
+  const [fieldsOpen, setFieldsOpen] = useState(false)
+  const { user: me } = useAuth(), ce = getEntity('customers')
+  const canSetup = hasTags() && !!ce && !!me && permsFor(ce, me.role).includes('edit')
   const keepViews = (v: View[]) => { setViews(v); try { localStorage.setItem(VIEWS_KEY, JSON.stringify(v)) } catch { /* private mode */ } }
   const scored = useMemo(() => customers.map((c) => {
     const p = payProfile(c.id, invoices), deals = leads.filter((l) => l.customer === c.id && OPEN(l)).length
@@ -68,7 +73,8 @@ export function Customer360() {
     <div className="fade-in">
       <PageHeader kicker="360° view" title="Customer 360"
         subtitle={`One page per customer: what they buy, what they owe, how they pay and what was said. ${atRisk.length ? `${plural(atRisk.length, 'customer')} need attention, worst first.` : 'All customers look healthy.'}`}
-        actions={getEntity('customers')?.importer ? <Link className="btn btn-ghost" to="/m/sales/e/customers">Import customers</Link> : undefined} />
+        actions={<>{canSetup && <Button onClick={() => setFieldsOpen(true)}>Customer fields</Button>}{getEntity('customers')?.importer ? <Link className="btn btn-ghost" to="/m/sales/e/customers">Import customers</Link> : null}</>} />
+      {fieldsOpen && <FieldManager onClose={() => setFieldsOpen(false)} />}
       <div className="grid items-start gap-5 2xl:grid-cols-[280px_minmax(0,1fr)]">
         <aside className="card overflow-hidden">
           <div className="border-b border-line p-3"><input className="input" placeholder="Find a customer…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a customer" />
@@ -309,6 +315,7 @@ function Profile({ c }: { c: R }) {
           <Timeline items={events} limit={all ? 200 : 12} empty="Nothing yet. Log the first call above." />
           {events.length > 12 && <button onClick={() => setAll(!all)} className="w-full border-t border-line px-4 py-2.5 text-left text-[12.5px] font-semibold text-accent-ink hover:bg-paper">{all ? 'Show fewer' : `Show all ${events.length}`}</button>}
         </Panel>}>
+        {hasTags() && <CustomDetails c={c} />}
         {getEntity('contacts') && (
           <Panel title="People" kicker={plural(people.length + (c.contact ? 1 : 0), 'person')} pad={false}
             action={can('contacts') && !person ? <button className="text-accent-ink hover:underline" onClick={() => setPerson({ name: '', role: 'Purchase', phone: '', email: '' })}>Add a person</button> : undefined}>
@@ -387,5 +394,71 @@ function TagEditor({ c }: { c: R }) {
         <datalist id={`tags-${c.id}`}>{known.map((t) => <option key={t} value={t} />)}</datalist>
       </form>}
     </div>
+  )
+}
+
+/** The business's own fields for this customer, edited in place. */
+function CustomDetails({ c }: { c: R }) {
+  const { user } = useAuth(), e = getEntity('customers')
+  const defs = loadCustomFields().filter((d) => e?.fields.some((f) => f.key === d.key))
+  const [edit, setEdit] = useState<null | R>(null)
+  const canEdit = !!e && !!user && permsFor(e, user.role).includes('edit')
+  if (!defs.length) return null
+  const show = (d: CustomField, v: unknown) => (v == null || v === '' ? '—' : d.type === 'date' ? fmtDate(String(v)) : String(v))
+  return (
+    <Panel title="Details" kicker="Your own fields" action={canEdit && !edit ? <button className="text-accent-ink hover:underline" onClick={() => setEdit(Object.fromEntries(defs.map((d) => [d.key, c[d.key] ?? ''])))}>Edit</button> : undefined}>
+      {edit ? (
+        <form onSubmit={(ev) => { ev.preventDefault(); if (e && user) save(e, { ...c, ...Object.fromEntries(defs.map((d) => [d.key, d.type === 'number' && edit[d.key] !== '' ? +edit[d.key] : edit[d.key] || undefined])) }, user.name); setEdit(null) }} className="grid gap-3 sm:grid-cols-2">
+          {defs.map((d) => (
+            <label key={d.key} className="block text-[12.5px] text-mute">{d.label}
+              {d.type === 'select'
+                ? <select className="input mt-1" value={edit[d.key]} onChange={(ev) => setEdit({ ...edit, [d.key]: ev.target.value })}><option value="">—</option>{(d.options?.length ? d.options : ['Yes', 'No']).map((o) => <option key={o}>{o}</option>)}</select>
+                : <input className="input mt-1" type={d.type} value={edit[d.key]} onChange={(ev) => setEdit({ ...edit, [d.key]: ev.target.value })} />}
+            </label>))}
+          <div className="flex gap-2 sm:col-span-2"><Button type="button" onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" type="submit">Save</Button></div>
+        </form>
+      ) : (
+        <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+          {defs.map((d) => <div key={d.key}><dt className="text-[12px] text-mute">{d.label}</dt><dd className="text-[13.5px] font-medium">{show(d, c[d.key])}</dd></div>)}
+        </dl>
+      )}
+    </Panel>
+  )
+}
+
+/** Add or remove the business's own customer fields. The app reloads so the customer form picks them up. */
+function FieldManager({ onClose }: { onClose: () => void }) {
+  const [list, setList] = useState<CustomField[]>(loadCustomFields)
+  const [draft, setDraft] = useState<{ label: string; type: CustomField['type']; options: string }>({ label: '', type: 'text', options: '' })
+  const base = getEntity('customers')?.fields.filter((f) => !f.key.startsWith('cf_')).map((f) => f.key) ?? []
+  const key = fieldKey(draft.label), clash = !!draft.label.trim() && (list.some((x) => x.key === key) || base.includes(key))
+  const add = () => {
+    if (!draft.label.trim() || clash || key === 'cf_') return
+    setList([...list, { key, label: draft.label.trim(), type: draft.type, ...(draft.type === 'select' ? { options: draft.options.split(',').map((o) => o.trim()).filter(Boolean) } : {}) }])
+    setDraft({ label: '', type: 'text', options: '' })
+  }
+  const changed = JSON.stringify(list) !== JSON.stringify(loadCustomFields())
+  return (
+    <Modal open onClose={onClose} title="Your customer fields"
+      footer={<><Button onClick={onClose}>Close</Button><Button variant="primary" disabled={!changed} onClick={() => { saveCustomFields(list); window.location.reload() }}>Save and reload</Button></>}>
+      <p className="mb-3 text-[12.5px]">Add the details your business tracks, like a sales region, an account manager or a customer's anniversary. They show on every customer's page and in the customer form. Removing a field hides it; values already entered are kept.</p>
+      <ul className="mb-3 divide-y divide-line rounded-lg border border-line">
+        {list.length === 0 && <li className="p-3 text-[13px] text-mute">No fields yet.</li>}
+        {list.map((x) => (
+          <li key={x.key} className="flex items-center gap-3 p-3 text-[13px]">
+            <span className="min-w-0 flex-1"><b>{x.label}</b> <span className="text-mute">· {x.type === 'select' ? `pick from ${x.options?.join(', ') || 'Yes, No'}` : x.type}</span></span>
+            <button className="text-[12.5px] text-mute hover:text-ink" onClick={() => setList(list.filter((y) => y.key !== x.key))}>Remove</button>
+          </li>))}
+      </ul>
+      <form onSubmit={(ev) => { ev.preventDefault(); add() }} className="flex flex-wrap gap-2">
+        <input className="input min-w-[160px] flex-1" placeholder="Field name, e.g. Sales region" value={draft.label} onChange={(ev) => setDraft({ ...draft, label: ev.target.value })} aria-label="Field name" />
+        <select className="input !w-auto" value={draft.type} onChange={(ev) => setDraft({ ...draft, type: ev.target.value as CustomField['type'] })} aria-label="Field type">
+          <option value="text">Text</option><option value="number">Number</option><option value="date">Date</option><option value="select">Pick from a list</option>
+        </select>
+        {draft.type === 'select' && <input className="input min-w-[180px] flex-1" placeholder="Choices, separated by commas" value={draft.options} onChange={(ev) => setDraft({ ...draft, options: ev.target.value })} aria-label="Choices" />}
+        <Button type="submit" disabled={!draft.label.trim() || clash}>Add field</Button>
+      </form>
+      {clash && <p className="mt-2 text-[12px]" style={{ color: C.bad }}>There's already a field with that name.</p>}
+    </Modal>
   )
 }
