@@ -10,6 +10,32 @@ const STATUS = ['Pending', 'In Progress', 'Awaiting Approval', 'Approved', 'Comp
 const LEVEL = ['L1 Manager', 'L2 Director', 'L3 Owner']
 const lvIdx = (lv: string) => Math.max(0, LEVEL.indexOf(lv))
 
+/** Steps inside a task: one per line, "[x]" marks a done step. Progress follows the ticks. */
+const stepLines = (steps: unknown) => String(steps ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
+const isTicked = (l: string) => /^\[x\]/i.test(l)
+const stepText = (l: string) => l.replace(/^\[( |x)?\]\s*/i, '')
+export const nextStep = (r: Record<string, any>) => { const l = stepLines(r.steps).find((x) => !isTicked(x)); return l ? stepText(l) : undefined }
+const tickNext = (steps: unknown) => { let done = false; return stepLines(steps).map((l) => (!done && !isTicked(l) ? ((done = true), `[x] ${stepText(l)}`) : isTicked(l) ? l : `[ ] ${stepText(l)}`)).join('\n') }
+function stepProgress(t: Record<string, any>) {
+  const ls = stepLines(t.steps)
+  if (!ls.length) return { stepsDone: '' }
+  const n = ls.filter(isTicked).length
+  return { stepsDone: `${n} of ${ls.length}`, progress: ['Completed', 'Approved'].includes(t.status) ? 100 : Math.round((n / ls.length) * 100) }
+}
+const SAMPLE_STEPS: Record<string, string[]> = {
+  'Finalise GST return filing': ['Collect purchase invoices', 'Match with GSTR-2B', 'Send the working to the CA', 'File and save the acknowledgement'],
+  'Dispatch plan for Surat bulk order': ['Confirm quantities with the customer', 'Book two trucks', 'Pack and label', 'Share the LR copies'],
+  'Hire warehouse supervisor': ['Write the job post', 'Shortlist five people', 'Two rounds of interviews', 'Send the offer letter'],
+  'Renew factory licence': ['Get the fire NOC renewed', 'Fill the renewal form', 'Pay the fee', 'Collect the licence copy'],
+  'Quarterly stock count audit': ['Freeze stock movement for the day', 'Count the fast movers', 'Count the rest', 'Post the differences'],
+  'Onboard new distributor – Jaipur': ['Collect GST and KYC papers', 'Agree the price list', 'Open the account in Billing', 'First order placed'],
+}
+const seedSteps = (title: string, status: string, r: { int: (a: number, b: number) => number }) => {
+  const ss = SAMPLE_STEPS[title]; if (!ss) return ''
+  const n = ['Completed', 'Approved'].includes(status) ? ss.length : status === 'Pending' ? 0 : r.int(1, ss.length - 1)
+  return ss.map((x, i) => `${i < n ? '[x]' : '[ ]'} ${x}`).join('\n')
+}
+
 const delegations: Entity = {
   key: 'delegations', label: 'Task', plural: 'Delegated Tasks', icon: 'tasks', description: 'Assign work, set approval levels and track every task to closure.',
   nudge: (r) => ['Completed', 'Rejected'].includes(r.status) ? undefined : taskNudge(r.assignedTo, r.title, r.dueDate, r.priority === 'Urgent' || r.priority === 'High' ? `It is marked ${String(r.priority).toLowerCase()} priority.` : undefined),
@@ -19,6 +45,8 @@ const delegations: Entity = {
     { label: 'Mark complete', icon: 'check', tone: 'green', verb: 'completed', toast: 'Marked complete with your note',
       form: { title: (r) => `Complete: ${r.title}`, fields: [f.area('doneNote', 'What was done', { required: true, hint: 'One line the owner can read later, e.g. "Paid 4 vendors, ₹3.2 lakh, UTRs in the bank sheet".' })], submit: 'Mark complete', validate: (i) => (String(i.doneNote ?? '').trim().length < 3 ? 'Add a short note on what was done' : null) },
       when: (r) => ['Pending', 'In Progress', 'Awaiting Approval', 'Approved'].includes(r.status), patch: (_r, i) => ({ status: 'Completed', progress: 100, doneOn: todayISO(), doneNote: String(i.doneNote ?? '').trim() }) },
+    { label: (r) => `Done: ${String(nextStep(r) ?? '').slice(0, 34)}${String(nextStep(r) ?? '').length > 34 ? '…' : ''}`, icon: 'check', tone: 'blue', verb: 'ticked a step on', toast: 'Step ticked; progress updated',
+      when: (r) => !!nextStep(r) && !['Completed', 'Rejected'].includes(r.status), patch: (r) => ({ steps: tickNext(r.steps), status: r.status === 'Pending' ? 'In Progress' : r.status }) },
     { label: 'Reassign', icon: 'users', tone: 'slate', verb: 'reassigned', toast: 'Reassigned and logged',
       form: { title: (r) => `Reassign: ${r.title}`, fields: [f.ref('assignedTo', 'New owner', 'employees', { required: true })], defaults: (r) => ({ assignedTo: r.assignedTo }), submit: 'Reassign', validate: (i, r) => (!i.assignedTo ? 'Pick a person' : i.assignedTo === r.assignedTo ? 'Pick someone else' : null) },
       when: (r) => !['Completed', 'Rejected'].includes(r.status), patch: (_r, i) => ({ assignedTo: i.assignedTo }) },
@@ -31,9 +59,10 @@ const delegations: Entity = {
     f.sel('department', 'Department', DEPTS, { filter: true }), f.sel('priority', 'Priority', ['Low', 'Medium', 'High', 'Urgent'], { filter: true, required: true }),
     f.date('dueDate', 'Due date', { required: true }), f.sel('level', 'Approval level', LEVEL, { hideInTable: true }), f.pct('progress', 'Progress'),
     f.sel('status', 'Status', STATUS, { tabs: true, required: true }), f.date('doneOn', 'Completed on', { hideInTable: true }), f.calc('timing', 'Timing', 'select', { options: ['On Time', 'Overdue', 'Done'] }),
+    f.area('steps', 'Steps', { hideInTable: true, hint: 'One step per line. Start a line with [x] when it is done; progress follows the ticks.' }), f.calc('stepsDone', 'Steps done', 'text', { hideInTable: true }),
     f.area('doneNote', 'Completion note', { hideInForm: true, hideInTable: false }), f.date('originalDue', 'First due date', { hideInForm: true, hideInTable: true }), f.calc('revisions', 'Due date moved', 'number', { hideInTable: true }), f.text('lastReason', 'Last reason for moving', { hideInForm: true, hideInTable: true }),
   ],
-  compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time' }),
+  compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time' , ...stepProgress(t) }),
   seed: (r, get) => TASKS.map((title, i) => {
     const status = r.pick(STATUS); const done = status === 'Completed' || status === 'Approved'
     const to = id('employees', N.employees, r), dept = get('employees').find((e) => e.id === to)?.department ?? DEPTS[i % 6]
@@ -43,7 +72,7 @@ const delegations: Entity = {
     if (done) { const d = new Date(dueDate + 'T12:00:00'); d.setDate(d.getDate() + r.int(-3, 4)); doneOn = d.toISOString().slice(0, 10); if (doneOn > todayISO()) doneOn = todayISO() }
     const revisions = r.chance(0.3) ? r.int(1, 3) : 0, od = new Date(dueDate + 'T12:00:00'); od.setDate(od.getDate() - revisions * 4)
     return { title, assignedTo: to, assignedBy: `employees-${(i % 3) + 1}`, department: dept, priority: r.pick(['Low', 'Medium', 'Medium', 'High', 'Urgent']), dueDate, doneOn, level: r.pick(LEVEL), progress: done ? 100 : status === 'Pending' ? 0 : r.int(15, 85), status,
-      revisions, originalDue: revisions ? od.toISOString().slice(0, 10) : '', lastReason: revisions ? r.pick(['Waiting on vendor quote', 'Owner asked to hold', 'Material not in stock', 'Needed CA input']) : '', doneNote: done ? r.pick(['Done and shared on the group', 'Filed; copy in the shared drive', 'Closed with the customer on call', 'Checked and signed off']) : '' }
+      revisions, originalDue: revisions ? od.toISOString().slice(0, 10) : '', steps: seedSteps(title, status, r), lastReason: revisions ? r.pick(['Waiting on vendor quote', 'Owner asked to hold', 'Material not in stock', 'Needed CA input']) : '', doneNote: done ? r.pick(['Done and shared on the group', 'Filed; copy in the shared drive', 'Closed with the customer on call', 'Checked and signed off']) : '' }
   }),
 }
 
@@ -204,7 +233,10 @@ const approvals: Entity = {
   ],
   compute: (r) => ({ finalLevel: routeFor(+r.amount || 0, r.type), cosignBy: r.status === 'Pending' || r.status === 'Sent back' || !r.status ? cosignFor(+r.amount || 0, r.type) : r.cosignBy || '', cosignStatus: r.cosignStatus || (cosignFor(+r.amount || 0, r.type) ? 'Waiting' : ''), level: r.level || 'L1 Manager', status: r.status || 'Pending', stepSince: r.stepSince || r.submittedOn }),
   seed: (r, get) => {
-    const emp = get('employees'), by = (lv: string) => { const id = SEAT[lv]?.(emp); const n = emp.find((e) => e.id === id)?.name; return n ? ` by ${n}` : '' }
+    const emp = get('employees'), awayFrom = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10) })(),
+      nameOf = (id?: string) => emp.find((e) => e.id === id)?.name,
+      // the sample director is away from yesterday (see the approvers list), so recent director steps were signed by the cover
+      by = (lv: string, on = '') => { const n = nameOf(SEAT[lv]?.(emp)); if (lv === 'L2 Director' && on >= awayFrom) { const c = nameOf(headIn(emp, 'Sales')); return c && n ? ` by ${c}, covering for ${n}` : '' } return n ? ` by ${n}` : '' }
     const names: [string, string, number][] = [['Travel advance – Delhi trade fair', 'Expense', 28000], ['Casual leave – 3 days', 'Leave', 0], ['Purchase of 2 forklift batteries', 'Purchase Order', 184000], ['15% discount for Balaji Exports', 'Discount', 62000], ['Hire 2 machine operators', 'Hiring', 0], ['Courier vendor settlement', 'Payment', 47500], ['CNC tooling order', 'Purchase Order', 312000], ['Diwali bonus payout', 'Payment', 240000], ['Site visit expenses', 'Expense', 9400], ['Annual maintenance contract', 'Payment', 96000], ['Extra shift overtime', 'Expense', 36000], ['Sales commission – Q3', 'Payment', 128000], ['Sick leave – 2 days', 'Leave', 0], ['New ERP subscription', 'Purchase Order', 84000], ['Price override – Apex Metals', 'Discount', 24000], ['Warehouse racking', 'Purchase Order', 156000], ['Intern stipend', 'Payment', 18000], ['Customer gift hampers', 'Expense', 22000], ['Hire accountant', 'Hiring', 0], ['Packaging machine repair', 'Expense', 41000], ['Legal consultation fee', 'Payment', 35000], ['Earned leave – 5 days', 'Leave', 0]]
     return names.map(([title, type, amount], i) => {
       const status = i < 7 ? (i === 6 ? 'Sent back' : 'Pending') : r.pick(['Approved', 'Approved', 'Approved', 'Rejected'])
@@ -215,9 +247,9 @@ const approvals: Entity = {
       // open requests may already be part-way up the chain; each earlier level signed off a day apart
       const at = open ? r.int(0, Math.min(chain.length - 1, Math.max(0, -daysBetween(todayISO(), sub)))) : chain.length - 1
       const day = (n: number) => { const d = new Date(sub + 'T12:00:00'); d.setDate(d.getDate() + n); const x = d.toISOString().slice(0, 10); return x > todayISO() ? todayISO() : x }
-      const lines = chain.slice(0, at).map((lv, k) => `${day(k)} · ${lv} approved${by(lv)}, sent to ${chain[k + 1]}`)
-      if (!open) lines.push(`${dec.toISOString().slice(0, 10)} · ${chain[at]} ${status === 'Approved' ? `approved${by(chain[at])}, request closed` : `rejected${by(chain[at])}`}`)
-      if (status === 'Sent back') lines.push(`${day(at)} · ${chain[at]} sent back${by(chain[at])}: Attach the second quote`)
+      const lines = chain.slice(0, at).map((lv, k) => `${day(k)} · ${lv} approved${by(lv, day(k))}, sent to ${chain[k + 1]}`)
+      if (!open) lines.push(`${dec.toISOString().slice(0, 10)} · ${chain[at]} ${status === 'Approved' ? `approved${by(chain[at], dec.toISOString().slice(0, 10))}, request closed` : `rejected${by(chain[at], dec.toISOString().slice(0, 10))}`}`)
+      if (status === 'Sent back') lines.push(`${day(at)} · ${chain[at]} sent back${by(chain[at], day(at))}: Attach the second quote`)
       return { title, type, amount, requestedBy: id('employees', N.employees, r), level: chain[at], finalLevel: fin, submittedOn: sub, stepSince: day(at), decidedOn: open ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status, answers: open ? SAMPLE_ANSWERS[title] ?? '' : '', cosignBy: cosignFor(amount, type), cosignStatus: cosignFor(amount, type) ? (open ? (r.chance(0.4) ? 'Agreed' : 'Waiting') : status === 'Rejected' ? 'Declined' : 'Agreed') : '', ask: status === 'Sent back' ? 'Attach the second quote' : '', reason: open ? (type === 'Leave' ? 'Family function out of town' : type === 'Hiring' ? 'Second shift starts next month' : r.pick(['Needed before the month-end dispatch', 'Cheaper of the two quotes we got', 'Agreed with the customer last week', 'Old one failed during the night shift'])) : '', trail: [`${sub} · Raised, needs ${chain.join(' → ')}`, ...lines].join('\n') }
     })
   },
@@ -298,7 +330,7 @@ export const delegation: ModuleDef = {
   id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', accent: "#3B3FA0", homeLabel: "Decision desk", quote: "Approvals sit on someone's desk for days and nobody knows whose turn it is.", proof: [{ big: "24 hrs", label: "approvals, down from 3–5 days" }, { big: "15–20 hrs", label: "saved every month" }],
   tagline: 'Stop approval bottlenecks. Delegate tasks, route multi-level approvals and keep a complete audit trail.',
   problem: 'Approval bottlenecks blocking business operations', results: 'Reduce approval time from 3–5 days → 24 hours | Save 15–20 hrs/month',
-  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Two sign-offs at once: Accounts agrees while the chain decides', 'Your own request forms: the questions each request asks, no code', 'Morning list for each approver on WhatsApp, with notes on every request', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
+  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Two sign-offs at once: Accounts agrees while the chain decides', 'Your own request forms: the questions each request asks, no code', 'Morning list for each approver on WhatsApp, with notes on every request', 'Steps inside each task, with progress that follows the ticks', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
   entities: [delegations, checklists, approvals, approvalRules, requestForms, approvers, employees],
   alerts: delegationAlerts,
   dashboard: [

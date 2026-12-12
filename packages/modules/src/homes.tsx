@@ -204,7 +204,7 @@ export function DelegationHome() {
                 {by(overdue, (t) => +new Date(t.dueDate)).slice(0, 5).map((t, i, a) => (
                   <Row key={t.id} last={i === a.length - 1}>
                     <Avatar name={refLabel('employees', t.assignedTo)} size={28} />
-                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{t.title}</p><p className="text-[12.5px] text-mute">{refLabel('employees', t.assignedTo)} · {t.priority} priority{t.lastNudged === today ? ' · nudged today' : ''}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[14px]">{t.title}</p><p className="text-[12.5px] text-mute">{refLabel('employees', t.assignedTo)} · {t.priority} priority{t.stepsDone ? ` · ${t.stepsDone} steps done` : ''}{t.lastNudged === today ? ' · nudged today' : ''}</p></div>
                     <p className="mono shrink-0 text-[12.5px]" style={{ color: C.bad }}>{daysBetween(t.dueDate, today)}d late</p>
                     {can('delegations', 'edit') && <Mini onClick={() => nudge(t)}>Nudge</Mini>}
                   </Row>
