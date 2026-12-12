@@ -150,7 +150,7 @@ export function DelegationHome() {
           </Panel>
           <Recent events={events} />
       </>}>
-          <Panel title="Waiting for a decision" kicker={`${pending.length} open · oldest first`} action={more('/m/delegation/e/approvals', 'All approvals →')} pad={false}>
+          <Panel title="Waiting for a decision" kicker={`${pending.length} open · oldest first`} action={<span className="flex gap-4">{more('/m/delegation/p/raise', 'Raise a request')}{more('/m/delegation/e/approvals', 'All approvals →')}</span>} pad={false}>
             {pending.length === 0 ? <Nothing>All clear — every request has been decided.</Nothing> : (
               <ul className="px-5">
                 {pending.slice(0, 6).map((r, i, a) => {

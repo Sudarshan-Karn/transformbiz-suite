@@ -159,6 +159,15 @@ export const sendBackStep = (r: Record<string, any>, ask: string) => ({ status: 
 export const escalateStep = (r: Record<string, any>) => ({ level: nextLevel(r.level), stepSince: todayISO(), trail: addTrail(r, `No decision from ${r.level} in ${slaOf(r)} hours, moved to ${nextLevel(r.level)}`) })
 /** Hours the request has sat at its current level. */
 export const stepHours = (r: Record<string, any>) => daysBetween(r.stepSince || r.submittedOn, todayISO()) * 24
+const SAMPLE_ANSWERS: Record<string, string> = {
+  'Travel advance – Delhi trade fair': 'What was it for?: Stall at the Delhi trade fair, 3 days\nPaid to: Travel desk advance\nWho else was there?: Two from sales',
+  'Casual leave – 3 days': 'From: 15 Dec\nTo: 17 Dec\nWho covers your work?: Store keeper on the same shift',
+  'Purchase of 2 forklift batteries': 'Supplier: Exide Industrial dealer, Pune\nQuotes compared (how many): 2\nNeeded by: Before the month-end dispatch',
+  '15% discount for Balaji Exports': 'Customer: Balaji Exports\nNormal price: List price, 30 days credit\nWhy this customer gets it: Annual order of about 40 lakh',
+  'Hire 2 machine operators': 'Role: CNC machine operator\nMonthly salary offered: 18,000 each\nReplacing someone?: No, new second shift',
+  'Courier vendor settlement': 'Paid to: City courier vendor\nInvoice or bill number: Two November bills\nDue on: 15 Dec',
+  'CNC tooling order': 'Supplier: Tooling distributor, Rajkot\nQuotes compared (how many): 1\nNeeded by: January',
+}
 const approvals: Entity = {
   key: 'approvals', label: 'Approval request', plural: 'Approvals', icon: 'shield', description: 'Step-by-step approvals: the amount decides how many levels sign off, and each step is kept in the trail. Staff raise requests; managers decide.',
   titleField: 'title', subtitleField: 'requestedBy', autoCode: { field: 'code', prefix: 'APR-', pad: 3 }, defaultSort: { key: 'submittedOn', dir: 'desc' },
@@ -180,7 +189,7 @@ const approvals: Entity = {
     f.sel('level', 'With', LEVEL, { hideInForm: true }), f.calc('finalLevel', 'Final sign-off', 'select', { options: LEVEL, hideInTable: true }),
     f.date('submittedOn', 'Submitted on', { required: true }), f.date('stepSince', 'At this level since', { hideInForm: true, hideInTable: true }), f.date('decidedOn', 'Decided on', { hideInTable: true }), f.hidden('hoursTaken', 'Hours to decide'),
     f.calc('cosignBy', 'Also needs', 'text', { hideInTable: true }), f.sel('cosignStatus', 'Their answer', ['Waiting', 'Agreed', 'Declined'], { hideInForm: true, hideInTable: true }), f.hidden('chainDone', 'Chain signed off'),
-    f.text('ask', 'Question from approver', { hideInForm: true, hideInTable: true }), f.area('trail', 'Approval trail', { hideInForm: true }),
+    f.text('ask', 'Question from approver', { hideInForm: true, hideInTable: true }), f.area('answers', 'Form answers', { hideInTable: true, hint: 'One answer per line, e.g. "Supplier: Bharat Steels".' }), f.area('trail', 'Approval trail', { hideInForm: true }),
     f.sel('status', 'Decision', ['Pending', 'Sent back', 'Approved', 'Rejected'], { tabs: true, hideInForm: true }),
   ],
   compute: (r) => ({ finalLevel: routeFor(+r.amount || 0, r.type), cosignBy: r.status === 'Pending' || r.status === 'Sent back' || !r.status ? cosignFor(+r.amount || 0, r.type) : r.cosignBy || '', cosignStatus: r.cosignStatus || (cosignFor(+r.amount || 0, r.type) ? 'Waiting' : ''), level: r.level || 'L1 Manager', status: r.status || 'Pending', stepSince: r.stepSince || r.submittedOn }),
@@ -198,7 +207,7 @@ const approvals: Entity = {
       const lines = chain.slice(0, at).map((lv, k) => `${day(k)} · ${lv} approved, sent to ${chain[k + 1]}`)
       if (!open) lines.push(`${dec.toISOString().slice(0, 10)} · ${chain[at]} ${status === 'Approved' ? 'approved, request closed' : 'rejected'}`)
       if (status === 'Sent back') lines.push(`${day(at)} · ${chain[at]} sent back: Attach the second quote`)
-      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: chain[at], finalLevel: fin, submittedOn: sub, stepSince: day(at), decidedOn: open ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status, cosignBy: cosignFor(amount, type), cosignStatus: cosignFor(amount, type) ? (open ? (r.chance(0.4) ? 'Agreed' : 'Waiting') : status === 'Rejected' ? 'Declined' : 'Agreed') : '', ask: status === 'Sent back' ? 'Attach the second quote' : '', reason: open ? (type === 'Leave' ? 'Family function out of town' : type === 'Hiring' ? 'Second shift starts next month' : r.pick(['Needed before the month-end dispatch', 'Cheaper of the two quotes we got', 'Agreed with the customer last week', 'Old one failed during the night shift'])) : '', trail: [`${sub} · Raised, needs ${chain.join(' → ')}`, ...lines].join('\n') }
+      return { title, type, amount, requestedBy: id('employees', N.employees, r), level: chain[at], finalLevel: fin, submittedOn: sub, stepSince: day(at), decidedOn: open ? '' : dec.toISOString().slice(0, 10), hoursTaken: hrs, status, answers: open ? SAMPLE_ANSWERS[title] ?? '' : '', cosignBy: cosignFor(amount, type), cosignStatus: cosignFor(amount, type) ? (open ? (r.chance(0.4) ? 'Agreed' : 'Waiting') : status === 'Rejected' ? 'Declined' : 'Agreed') : '', ask: status === 'Sent back' ? 'Attach the second quote' : '', reason: open ? (type === 'Leave' ? 'Family function out of town' : type === 'Hiring' ? 'Second shift starts next month' : r.pick(['Needed before the month-end dispatch', 'Cheaper of the two quotes we got', 'Agreed with the customer last week', 'Old one failed during the night shift'])) : '', trail: [`${sub} · Raised, needs ${chain.join(' → ')}`, ...lines].join('\n') }
     })
   },
 }
@@ -222,6 +231,30 @@ const approvalRules: Entity = {
     return { summary: (from === 2 ? 'Always the owner' : parts.join(', ')) + co }
   },
   seed: () => TYPES.map((type) => ({ type, ...DEFAULT_RULES[type], cosign: DEFAULT_RULES[type].cosign || 'Nobody', cosignAbove: DEFAULT_RULES[type].cosignAbove ?? 0 })),
+}
+
+/** The questions each kind of request asks, set by the owner without code. One question per line; a * at the start makes it required. */
+export const DEFAULT_FORMS: Record<string, string> = {
+  Expense: '*What was it for?\n*Paid to\nWho else was there?',
+  Leave: '*From\n*To\nWho covers your work?',
+  'Purchase Order': '*Supplier\n*Quotes compared (how many)\nNeeded by',
+  Discount: '*Customer\n*Normal price\nWhy this customer gets it',
+  Hiring: '*Role\n*Monthly salary offered\nReplacing someone?',
+  Payment: '*Paid to\n*Invoice or bill number\nDue on',
+}
+export const questionsFor = (type: string) => {
+  const row = getRows('requestForms').find((x) => x.type === type)
+  return String(row?.questions ?? DEFAULT_FORMS[type] ?? '').split('\n').map((q) => q.trim()).filter(Boolean).map((q) => ({ q: q.replace(/^\*\s*/, ''), required: q.startsWith('*') }))
+}
+const requestForms: Entity = {
+  key: 'requestForms', label: 'Request form', plural: 'Request forms', icon: 'file', description: 'The questions each kind of request asks. Write one question per line, and put a * in front of the ones that must be answered. No code needed.',
+  titleField: 'type', subtitleField: 'count', autoCode: { field: 'code', prefix: 'FRM-', pad: 2 }, perms: { manager: ['view'], staff: ['view'] },
+  fields: [
+    f.code('code', 'ID'), f.sel('type', 'Request type', TYPES, { required: true }), f.area('questions', 'Questions, one per line', { required: true, hint: 'Put * in front of a question to make it required, e.g. "*Supplier".' }),
+    f.calc('count', 'Questions', 'text'),
+  ],
+  compute: (x) => { const qs = String(x.questions ?? '').split('\n').map((q) => q.trim()).filter(Boolean); return { count: `${qs.length} questions, ${qs.filter((q) => q.startsWith('*')).length} required` } },
+  seed: () => TYPES.map((type) => ({ type, questions: DEFAULT_FORMS[type] })),
 }
 
 /** Who holds each approval level and who covers for them while they are away. */
@@ -254,8 +287,8 @@ export const delegation: ModuleDef = {
   id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', accent: "#3B3FA0", homeLabel: "Decision desk", quote: "Approvals sit on someone's desk for days and nobody knows whose turn it is.", proof: [{ big: "24 hrs", label: "approvals, down from 3–5 days" }, { big: "15–20 hrs", label: "saved every month" }],
   tagline: 'Stop approval bottlenecks. Delegate tasks, route multi-level approvals and keep a complete audit trail.',
   problem: 'Approval bottlenecks blocking business operations', results: 'Reduce approval time from 3–5 days → 24 hours | Save 15–20 hrs/month',
-  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Two sign-offs at once: Accounts agrees while the chain decides', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
-  entities: [delegations, checklists, approvals, approvalRules, approvers, employees],
+  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Two sign-offs at once: Accounts agrees while the chain decides', 'Your own request forms: the questions each request asks, no code', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
+  entities: [delegations, checklists, approvals, approvalRules, requestForms, approvers, employees],
   alerts: delegationAlerts,
   dashboard: [
     { type: 'kpi', label: 'Pending approvals', entity: 'approvals', agg: 'count', where: (r) => r.status === 'Pending', icon: 'shield', tone: 'amber', hint: 'Waiting on a decision' },

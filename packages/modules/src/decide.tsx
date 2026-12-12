@@ -59,6 +59,7 @@ export function DecidePage() {
           {+r.amount ? <p className="display mt-1 text-[30px] font-semibold">{money(+r.amount)}</p> : null}
           <p className="mt-1 text-[13.5px] text-mute">Asked by {asker} on {fmtDate(r.submittedOn)}</p>
           {r.reason ? <p className="mt-2 text-[13.5px]">{r.reason}</p> : null}
+          {r.answers ? <dl className="mt-3 space-y-1 border-l-2 border-line2 pl-3 text-[13px]">{String(r.answers).split('\n').filter(Boolean).map((l: string, i: number) => { const k = l.indexOf(':'); return <div key={i}>{k > 0 ? <><dt className="inline text-mute">{l.slice(0, k)}: </dt><dd className="inline">{l.slice(k + 1).trim()}</dd></> : <dd>{l}</dd>}</div> })}</dl> : null}
           {/^https:\/\//.test(String(r.attachment ?? '')) ? <a href={r.attachment} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[13px] underline">Open the attached bill or quote</a> : null}
           <div className="mt-4"><Stepper steps={chain.map((x) => x.slice(3))} current={lv} /></div>
           {r.chainDone !== 'Yes' && <p className="mt-3 text-[13px]">With <b>{d?.actingName || r.level.slice(3)}</b>{d?.away ? <span className="text-mute">, covering for {d.holderName} until {fmtDate(d.until)}</span> : null}{lv < chain.length - 1 ? <span className="text-mute">. After that it goes to the {chain[lv + 1].slice(3).toLowerCase()}.</span> : <span className="text-mute">. This is the last sign-off.</span>}</p>}
