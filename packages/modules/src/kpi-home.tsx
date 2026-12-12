@@ -9,10 +9,12 @@ import { impactOf, recordReading, attain, readingsOf, trendOf, dueOf, unusual, k
 import { ExplorePage, TeamPage, TvPage, ReportPage, fmtK, colOf, explore } from './kpi-pages'
 import { CascadePage, TargetsPage } from './kpi-plan'
 import { BoardPage } from './kpi-board'
+import { AskPage, AskBox } from './kpi-ask-page'
 
 export const KPI_PAGES = [
   { path: 'board', label: 'My dashboard', icon: 'dashboard', element: <BoardPage /> },
   { path: 'explore', label: 'Metric deep dive', icon: 'radar', element: <ExplorePage /> },
+  { path: 'ask', label: 'Ask your numbers', icon: 'list', element: <AskPage /> },
   { path: 'cascade', label: 'Goal cascade', icon: 'target', element: <CascadePage /> },
   { path: 'targets', label: 'Goals by month', icon: 'calendar', element: <TargetsPage /> },
   { path: 'team', label: 'Team league table', icon: 'users', element: <TeamPage /> },
@@ -160,6 +162,7 @@ export function KpiHome() {
 
       <WorkArea aside={
         <Rail alerts={alerts} timeline={timeline} title="What happened lately">
+          <AskBox />
           <Panel title="Monday summary" kicker="Every week, 9 AM">
             <p className="text-[13px] text-mute">A one-minute note with the score, the misses in rupees, late numbers and who owns each one, on WhatsApp or email.</p>
             <div className="mt-3"><Button onClick={openDigest}>Preview this week's note</Button></div>
