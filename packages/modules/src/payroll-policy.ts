@@ -38,11 +38,11 @@ export const LWF: Record<string, { ee: number; er: number; months: number[]; not
   Gujarat: { ee: 6, er: 12, months: [6, 12], note: 'June and December, paid by 15 July and 15 January' },
   Delhi: { ee: 0.75, er: 2.25, months: [6, 12], note: 'June and December, paid by 15 July and 15 January' },
   'West Bengal': { ee: 3, er: 15, months: [6, 12], note: 'June and December, paid by 15 July and 15 January' },
-  'No LWF in my state': { ee: 0, er: 0, months: [], note: 'Not deducted' },
+  'Other state': { ee: 0, er: 0, months: [], note: 'Not deducted' },
 }
 const STATE_KEY = 'tb-payroll-state'
 const store = () => (typeof localStorage !== 'undefined' ? localStorage : undefined)
-export const payState = () => { const s = store()?.getItem(STATE_KEY); return s && LWF[s] ? s : 'Maharashtra' }
+export const payState = () => { let s = store()?.getItem(STATE_KEY); if (s === 'No LWF in my state') s = 'Other state'; return s && LWF[s] ? s : 'Maharashtra' }
 export const setPayState = (s: string) => { if (LWF[s]) store()?.setItem(STATE_KEY, s) }
 /** LWF shares on a payslip paid on this date (zero outside the state's deduction months). */
 export function lwfFor(payDate: string) {
@@ -50,6 +50,24 @@ export function lwfFor(payDate: string) {
   return r && r.months.includes(m) ? { ee: r.ee, er: r.er } : { ee: 0, er: 0 }
 }
 export const lwfDue = (payDate: string) => { const y = +String(payDate).slice(0, 4), m = +String(payDate).slice(5, 7); return m >= 12 ? `${y + 1}-01-15` : `${y}-${String(m + 1).padStart(2, '0')}-15` }
+
+/* ---------------- Professional tax ---------------- */
+/** Monthly professional tax by state, on that month's gross. [up to, tax] steps; the last step has no limit. feb is the February amount where the state collects more then to make up the year. */
+export const PT: Record<string, { steps: [number, number][]; feb?: number; note: string }> = {
+  Maharashtra: { steps: [[7500, 0], [10000, 175], [Infinity, 200]], feb: 300, note: 'Nil up to ₹7,500, ₹175 up to ₹10,000, then ₹200 (₹300 in February). Women earning up to ₹25,000 pay none: set their tax to zero on the payslip' },
+  Karnataka: { steps: [[24999, 0], [Infinity, 200]], feb: 300, note: 'Nil below ₹25,000, then ₹200 (₹300 in February)' },
+  Gujarat: { steps: [[11999, 0], [Infinity, 200]], note: 'Nil below ₹12,000, then ₹200' },
+  Delhi: { steps: [[Infinity, 0]], note: 'Delhi has no professional tax' },
+  'West Bengal': { steps: [[10000, 0], [15000, 110], [25000, 130], [40000, 150], [Infinity, 200]], note: 'Nil up to ₹10,000, then ₹110, ₹130, ₹150 and ₹200 above ₹40,000' },
+  'Other state': { steps: [[15000, 0], [Infinity, 200]], note: 'A simple rule of ₹200 above ₹15,000; check your state\'s own slabs' },
+}
+/** Professional tax on a payslip with this gross, paid on this date, for the state chosen in payroll. */
+export function ptFor(gross: number, payDate: string) {
+  const r = PT[payState()] ?? PT['Other state']
+  if (gross <= 0) return 0
+  const amt = r.steps.find(([upTo]) => gross <= upTo)?.[1] ?? 0
+  return amt && r.feb && String(payDate).slice(5, 7) === '02' ? r.feb : amt
+}
 
 /* ---------------- office location for phone check-in ---------------- */
 export type Office = { lat: number; lng: number; radius: number }

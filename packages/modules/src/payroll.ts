@@ -7,7 +7,7 @@ import { bankFile, esiFile, registerFile } from './payroll-files'
 import { CUR_FY, fyOf, monthlyTds, structureOf, bothRegimes, recovered, advanceDue } from './payroll-tax'
 import { exits, claims, reimbDue, payClaims } from './payroll-exit'
 import { revisions } from './payroll-revise'
-import { leavepolicy, lwfFor, lwfDue, payState } from './payroll-policy'
+import { leavepolicy, lwfFor, lwfDue, payState, ptFor } from './payroll-policy'
 import { shifts, roster, holidays, shiftOf, shiftByCode, holidayOn, dayTime, toMin, hhmm, OFF, otFrom, otPayFor, latesIn, lateCut } from './payroll-time'
 import { toEmployee } from './nudge'
 
@@ -66,7 +66,7 @@ export function split(p: Row) {
   const lop = Math.min(MONTH_DAYS, Math.max(0, +p.lopDays || 0)), fac = (MONTH_DAYS - lop) / MONTH_DAYS
   const full = (+p.basic || 0) + (+p.hra || 0) + (+p.allowances || 0)
   const basic = Math.round((+p.basic || 0) * fac), paid = Math.round(full * fac), lopCut = full - paid, otPay = otPayFor(full, +p.otHours || 0), arrears = Math.max(0, +p.arrears || 0), bonus = Math.max(0, +p.bonus || 0), gross = paid + otPay + arrears + bonus
-  const pf = Math.round(Math.min(basic, 15000) * 0.12) + Math.round(Math.max(0, +p.arrearsPf || 0) * 0.12), esiWage = gross - bonus, esi = esiWage <= 21000 ? Math.round(esiWage * 0.0075) : 0, pt = gross > 15000 ? 200 : 0
+  const pf = Math.round(Math.min(basic, 15000) * 0.12) + Math.round(Math.max(0, +p.arrearsPf || 0) * 0.12), esiWage = gross - bonus, esi = esiWage <= 21000 ? Math.round(esiWage * 0.0075) : 0, pt = ptFor(gross, String(p.payDate ?? ''))
   const tds = Math.min(Math.max(0, gross - pf - esi - pt), monthlyTds(p.employee, structureOf(p), p.payDate))
   const lw = gross > 0 ? lwfFor(String(p.payDate)) : { ee: 0, er: 0 }, lwf = lw.ee
   const advance = Math.max(0, Math.min(+p.advance || 0, gross - pf - esi - pt - tds - lwf))
@@ -178,7 +178,7 @@ const statutory: Entity = {
     return ['PF', 'ESI', 'TDS', 'Professional Tax', 'Labour Welfare Fund'].filter((type) => amounts[type] > 0).map((type) => {
       if (type === 'Labour Welfare Fund') { const pd = get('payroll').find((p) => p.period === period)?.payDate; return { type, period: `${period} · ${payState()}`, amount: Math.round(amounts[type]), dueDate: lwfDue(String(pd)), status: m > 0 ? 'Filed' : 'Pending' } }
       const due = (type === 'Professional Tax' ? new Date(d.getFullYear(), d.getMonth() + 2, 0, 12) : new Date(d.getFullYear(), d.getMonth() + 1, type === 'TDS' ? 7 : 15, 12)).toISOString().slice(0, 10)
-      return { type, period, amount: amounts[type], dueDate: due, status: m > 0 ? 'Filed' : 'Pending' }
+      return { type, period: type === 'Professional Tax' ? `${period} · ${payState()}` : period, amount: amounts[type], dueDate: due, status: m > 0 ? 'Filed' : 'Pending' }
     })
   }).concat(quarterly24Q(get('payroll'))),
 }

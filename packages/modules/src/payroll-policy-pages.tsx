@@ -4,7 +4,7 @@ import { useRows, patchRow, Panel, Brief, Hl, Badge, Button, C, money, moneyComp
 import { useDesk, Page, KeyNumbers, Mini, Nothing, plural, by } from './desk'
 import { CUR_FY } from './payroll-tax'
 import { BONUS, bonusFor, bonusRate, setBonusRate, bonusDueBy } from './payroll-bonus'
-import { LWF, payState, setPayState, office, setOffice, metres } from './payroll-policy'
+import { LWF, PT, payState, setPayState, office, setOffice, metres } from './payroll-policy'
 import { shiftOf, shiftByCode } from './payroll-time'
 
 /* ---------------- statutory bonus ---------------- */
@@ -106,9 +106,9 @@ export function StatePicker() {
   const { say } = useDesk()
   const pr = useRows('payroll')
   const [st, setSt] = useState(payState())
-  const change = (v: string) => { setPayState(v); setSt(v); pr.filter((p) => p.status === 'Draft').forEach((p) => patchRow('payroll', p.id, {})); say(`Labour Welfare Fund set for ${v}: ${LWF[v].note.toLowerCase()}`) }
+  const change = (v: string) => { setPayState(v); setSt(v); pr.filter((p) => p.status === 'Draft').forEach((p) => patchRow('payroll', p.id, {})); say(`Payroll state set to ${v}. Professional tax: ${PT[v].note.split('.')[0].toLowerCase()}. Labour Welfare Fund: ${LWF[v].note.toLowerCase()}`) }
   return (
-    <label className="flex items-center gap-1.5 text-[12px] text-mute" title={LWF[st].note}>LWF
+    <label className="flex items-center gap-1.5 text-[12px] text-mute" title={`Professional tax: ${PT[st].note}. Labour Welfare Fund: ${LWF[st].note}.`}>State
       <select className="input !h-7 !w-auto !py-0 text-[12px]" value={st} onChange={(e) => change(e.target.value)}>{Object.keys(LWF).map((k) => <option key={k}>{k}</option>)}</select>
     </label>
   )

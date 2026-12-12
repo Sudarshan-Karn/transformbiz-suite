@@ -4,6 +4,7 @@ import { getRows, patchRow, todayISO, daysBetween } from '@tb/core'
 import { f, A } from './h'
 import { leaveBalance, recovered } from './payroll-tax'
 import { addDays } from './payroll-time'
+import { ptFor } from './payroll-policy'
 import { toEmployee } from './nudge'
 
 const basicOf = (salary: number) => Math.round((+salary || 0) * 0.5 / 100) * 100
@@ -23,7 +24,7 @@ export function settlement(x: Row) {
   const served = x.resignDate ? Math.max(0, daysBetween(String(x.resignDate), last)) : +x.noticeDays || 0
   const shortDays = Math.max(0, (+x.noticeDays || 0) - served), notice = x.noticeShort === 'Waive' ? 0 : Math.round((full / 30) * shortDays)
   const advances = getRows('loans').filter((l) => l.employee === x.employee && l.status !== 'Closed').reduce((a, l) => a + Math.max(0, (+l.amount || 0) - recovered(l)), 0)
-  const pf = Math.round(Math.min(Math.round(basic * paidDays / 30), 15000) * 0.12), pt = salary > 15000 ? 200 : 0
+  const pf = Math.round(Math.min(Math.round(basic * paidDays / 30), 15000) * 0.12), pt = ptFor(salary, last)
   const lines: FnfLine[] = [
     { label: `Salary for ${paidDays} ${paidDays === 1 ? 'day' : 'days'} of the last month`, amount: salary, kind: 'pay' },
     { label: `Earned leave encashed, ${el} ${el === 1 ? 'day' : 'days'}`, amount: encash, kind: 'pay', note: 'Basic ÷ 26 per day' },

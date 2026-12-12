@@ -2,7 +2,7 @@
 // Slabs are the Finance Act 2025 ones (FY 2025-26 onward), assumed unchanged for the current year.
 import type { Row } from '@tb/core'
 import { getRows, todayISO } from '@tb/core'
-import { policies, DEFAULT_POLICIES, type Policy } from './payroll-policy'
+import { policies, DEFAULT_POLICIES, type Policy, ptFor } from './payroll-policy'
 
 /** '2026-12-11' -> '2026-27' (Indian financial year, April to March). */
 export function fyOf(d: string) { const y = +d.slice(0, 4), m = +d.slice(5, 7); const s = m >= 4 ? y : y - 1; return `${s}-${String((s + 1) % 100).padStart(2, '0')}` }
@@ -58,14 +58,15 @@ export function taxFor(regime: 'New' | 'Old', gross: number, basic: number, hra:
 }
 
 const pfOf = (basic: number) => Math.round(Math.min(basic, 15000) * 0.12)
-const ptOf = (gross: number) => (gross > 15000 ? 200 : 0)
+const ptOf = (gross: number) => ptFor(gross, '2000-01-01')
+const ptYear = (gross: number) => ptOf(gross) * 11 + ptFor(gross, '2000-02-01')
 
 /** The employee's declaration for a financial year, if any. */
 export const declOf = (emp: string, fy = CUR_FY) => getRows('taxdecl').find((d) => d.employee === emp && d.fy === fy)
 
 /** Projected tax for a full year on a monthly structure, under both regimes. */
 export function bothRegimes(s: Structure, d: Row | undefined) {
-  const gross = (s.basic + s.hra + s.allowances) * 12, pf = pfOf(s.basic) * 12, pt = ptOf(s.basic + s.hra + s.allowances) * 12
+  const gross = (s.basic + s.hra + s.allowances) * 12, pf = pfOf(s.basic) * 12, pt = ptYear(s.basic + s.hra + s.allowances)
   return { New: taxFor('New', gross, s.basic * 12, s.hra * 12, d, pf, pt), Old: taxFor('Old', gross, s.basic * 12, s.hra * 12, d, pf, pt) }
 }
 
