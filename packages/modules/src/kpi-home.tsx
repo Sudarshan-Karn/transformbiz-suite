@@ -10,6 +10,7 @@ import { ExplorePage, TeamPage, TvPage, ReportPage, fmtK, colOf, explore } from 
 import { CascadePage, TargetsPage } from './kpi-plan'
 import { BoardPage } from './kpi-board'
 import { AskPage, AskBox } from './kpi-ask-page'
+import { LibraryPage } from './kpi-library'
 
 export const KPI_PAGES = [
   { path: 'board', label: 'My dashboard', icon: 'dashboard', element: <BoardPage /> },
@@ -17,6 +18,7 @@ export const KPI_PAGES = [
   { path: 'ask', label: 'Ask your numbers', icon: 'list', element: <AskPage /> },
   { path: 'cascade', label: 'Goal cascade', icon: 'target', element: <CascadePage /> },
   { path: 'targets', label: 'Goals by month', icon: 'calendar', element: <TargetsPage /> },
+  { path: 'library', label: 'Metric library', icon: 'list', element: <LibraryPage /> },
   { path: 'team', label: 'Team league table', icon: 'users', element: <TeamPage /> },
   { path: 'report', label: 'Monthly report', icon: 'file', element: <ReportPage /> },
   { path: 'tv', label: 'TV mode', icon: 'activity', element: <TvPage /> },
