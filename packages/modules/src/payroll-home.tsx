@@ -12,7 +12,7 @@ import { bankRows, bankCsv, SALARY_ACCOUNT } from './payroll-files'
 import { useDesk, Page, KeyNumbers, Mini, Nothing, Li, more, sum, by, plural, type R } from './desk'
 import { otFrom, latesIn, lateCut, OT_RATE, LATE_RULE, addDays, mondayOf, shiftOf, shiftByCode, holidayOn, OFF, SHIFT_COLORS, otPayFor } from './payroll-time'
 import { RosterPage, ImportPunches } from './payroll-time-pages'
-import { FnfSheet, ExitsAndClaimsPanel, MyClaims } from './payroll-exit-sheets'
+import { FnfSheet, ExitsAndClaimsPanel, MyClaims, RevisionLetter } from './payroll-exit-sheets'
 import { reimbDue } from './payroll-exit'
 
 const first = (n: string) => String(n ?? '').split(' ')[0]
@@ -40,8 +40,9 @@ export function inWords(amount: number) {
 function earnings(p: Row) {
   const fac = (30 - Math.min(30, +p.lopDays || 0)) / 30, gross = +p.gross || 0
   const basic = Math.round((+p.basic || 0) * fac), hra = Math.round((+p.hra || 0) * fac)
-  const ot = +p.otPay || 0, lines = [['Basic', basic], ['House rent allowance', hra], ['Other allowances', Math.max(0, gross - ot - basic - hra)]] as [string, number][]
+  const ot = +p.otPay || 0, arr = +p.arrears || 0, lines = [['Basic', basic], ['House rent allowance', hra], ['Other allowances', Math.max(0, gross - ot - arr - basic - hra)]] as [string, number][]
   if (ot) lines.push([`Overtime, ${+p.otHours} h at ${OT_RATE}×`, ot])
+  if (arr) lines.push(['Arrears from salary revision', arr])
   return lines
 }
 
@@ -189,6 +190,8 @@ export function PayrollHome() {
   ]
   const clPend = useRows('claims').filter((c) => c.status === 'Submitted' && String(c.date) <= String(run_[0]?.payDate ?? today))
   checks.splice(6, 0, { ok: !clPend.length, text: clPend.length ? <>{plural(clPend.length, 'expense claim')} ({money(clPend.reduce((a, c) => a + (+c.amount || 0), 0))}) {clPend.length === 1 ? 'waits' : 'wait'} for approval; approved claims go out with this salary.</> : <>No expense claims are waiting{sum(run_, 'reimb') ? `: ${money(sum(run_, 'reimb'))} in claims goes out with this run` : ''}.</> })
+  const rvPend = useRows('revisions').filter((x) => x.status === 'Proposed')
+  checks.splice(7, 0, { ok: !rvPend.length, text: rvPend.length ? <>{plural(rvPend.length, 'salary revision')} {rvPend.length === 1 ? 'waits' : 'wait'} for approval; approving puts {money(rvPend.reduce((a, x) => a + (+x.arrears || 0), 0))} in arrears on this run. {more('/m/payroll/e/revisions', 'Review')}</> : <>No salary revisions are waiting{sum(run_, 'arrears') ? `: ${money(sum(run_, 'arrears'))} in arrears goes out with this run` : ''}.</> })
   const issues = checks.filter((c) => !c.ok).length
 
   const saveAll = (rows: R[], patch: (p: R) => R, msg: string, verb: string) => { rows.forEach((p) => put('payroll', patch(p), verb)); say(msg) }
@@ -525,6 +528,8 @@ const payslipEntity = payrollMod.entities.find((e) => e.key === 'payroll')
 if (payslipEntity) payslipEntity.print = (r) => <PayslipSheet p={r} />
 const exitEntity = payrollMod.entities.find((e) => e.key === 'exits')
 if (exitEntity) exitEntity.print = (r) => <FnfSheet x={r} />
+const revEntity = payrollMod.entities.find((e) => e.key === 'revisions')
+if (revEntity) revEntity.print = (r) => <RevisionLetter x={r} />
 payrollMod.pages = [
   { path: 'my-pay', label: 'My pay', icon: 'usercheck', element: <MyPay />, roles: ['owner', 'manager', 'staff'] },
   { path: 'tax', label: 'Tax & Form 16', icon: 'calc', element: <TaxPage />, roles: ['owner', 'manager'] },

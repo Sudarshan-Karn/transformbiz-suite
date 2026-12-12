@@ -4,6 +4,7 @@ import { useRows, Panel, Badge, Button, C, money, fmtDate, todayISO, SELLER, typ
 import { useDesk, Mini, Nothing, Li, more, plural, by } from './desk'
 import { settlement, reimbDue, CLAIM_TYPES } from './payroll-exit'
 import { inWords } from './payroll-home'
+import { arrearsFor } from './payroll-revise'
 
 const first = (n: string) => String(n ?? '').split(' ')[0]
 
@@ -126,5 +127,33 @@ export function MyClaims({ emp }: { emp: string }) {
       ) : <Nothing>No claims yet.</Nothing>}
       {mine.length > 4 && <p className="mt-1 text-[12px] text-mute">{plural(mine.length - 4, 'older claim')}</p>}
     </Panel>
+  )
+}
+
+/** Salary revision letter: old and new monthly CTC with the new structure, effective date and arrears. */
+export function RevisionLetter({ x }: { x: Row }) {
+  const e = useRows('employees').find((r) => r.id === x.employee); useRows('payroll')
+  const st = (s: number) => { const basic = Math.round(s * 0.5 / 100) * 100, hra = Math.round(basic * 0.4 / 100) * 100; return [['Basic', basic], ['House rent allowance', hra], ['Other allowances', Math.max(0, Math.round((s - basic - hra) / 100) * 100)]] as [string, number][] }
+  const o = st(+x.oldSalary || 0), n = st(+x.newSalary || 0), months = x.status === 'Proposed' ? arrearsFor(x).months : 0
+  const cell = 'border border-stone-300 px-3 py-1.5'
+  return (
+    <div className="mx-auto max-w-[760px] bg-white p-8 text-[13px] text-black">
+      <div className="border-b-2 border-black pb-3"><p className="text-[20px] font-bold">{SELLER.name}</p><p className="text-[12px]">{SELLER.address}</p></div>
+      <div className="mt-6 flex justify-between"><p><b>{e?.name}</b><br />{e?.code} · {e?.department}</p><p>{fmtDate(x.appliedOn || todayISO())}<br />{x.code}</p></div>
+      <p className="mt-6 font-bold uppercase tracking-wide">{x.reason === 'Promotion' ? 'Promotion and salary revision' : 'Salary revision'}</p>
+      <p className="mt-4 leading-relaxed">Dear {first(e?.name)},</p>
+      <p className="mt-3 leading-relaxed">{x.reason === 'Promotion' && x.newDesignation ? <>We are pleased to promote you to <b>{x.newDesignation}</b>. </> : <>Following your {String(x.reason).toLowerCase()}, </>}your monthly cost to company is revised from <b>{money(+x.oldSalary)}</b> to <b>{money(+x.newSalary)}</b>, an increase of {x.increase}%, with effect from <b>{fmtDate(x.effectiveFrom)}</b>.</p>
+      <table className="mt-4 w-full border-collapse">
+        <thead><tr className="bg-stone-100 text-left"><th className={cell}>Monthly</th><th className={cell + ' text-right'}>Current ₹</th><th className={cell + ' text-right'}>Revised ₹</th></tr></thead>
+        <tbody>
+          {n.map(([k, v], i) => <tr key={k}><td className={cell}>{k}</td><td className={cell + ' mono text-right'}>{money(o[i][1]).replace('₹', '')}</td><td className={cell + ' mono text-right'}>{money(v).replace('₹', '')}</td></tr>)}
+          <tr className="font-semibold"><td className={cell}>Total</td><td className={cell + ' mono text-right'}>{money(+x.oldSalary).replace('₹', '')}</td><td className={cell + ' mono text-right'}>{money(+x.newSalary).replace('₹', '')}</td></tr>
+        </tbody>
+      </table>
+      {+x.arrears > 0 && <p className="mt-3 leading-relaxed">Arrears of <b>{money(+x.arrears)}</b> ({inWords(+x.arrears)}){months ? ` for ${months} ${months === 1 ? 'month' : 'months'} already paid` : ''} will be paid with your next salary.</p>}
+      <p className="mt-3 leading-relaxed">All other terms of your employment stay the same. We thank you for your work and look forward to the year ahead.</p>
+      <div className="mt-16 w-56 border-t border-black pt-1 text-[12px]">Authorised signatory<br />{SELLER.name}</div>
+      <p className="mt-8 text-[11px] text-stone-500">Sample data from the TransformBiz demo. The signatory signs the printed copy.</p>
+    </div>
   )
 }
