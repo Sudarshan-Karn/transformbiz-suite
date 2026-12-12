@@ -29,6 +29,8 @@ export function RaisePage() {
     if (NEEDS_AMOUNT[type] && !amount) return setErr('Add the amount')
     const missing = qs.find((q, i) => q.required && !String(v[`q${i}`] ?? '').trim())
     if (missing) return setErr(`Answer: ${missing.q}`)
+    const notNum = qs.find((q, i) => q.kind === 'number' && String(v[`q${i}`] ?? '').trim() && !Number.isFinite(+String(v[`q${i}`]).replace(/[,₹\s]/g, '')))
+    if (notNum) return setErr(`${notNum.q} needs a number`)
     const answers = qs.map((q, i) => (String(v[`q${i}`] ?? '').trim() ? `${q.q}: ${String(v[`q${i}`]).trim()}` : '')).filter(Boolean).join('\n')
     const row = save(e, { title: String(v.title).trim(), type, amount, requestedBy: v.requestedBy, submittedOn: todayISO(), reason: v.reason ?? '', attachment: v.attachment ?? '', answers, trail: `${todayISO()} · Raised, needs ${steps.join(' → ')}${co ? `, and ${co} to agree` : ''}` }, user.name, 'raised')
     nav(`/m/delegation/p/decide?r=${encodeURIComponent(String(row.id))}`)
@@ -51,7 +53,9 @@ export function RaisePage() {
             {NEEDS_AMOUNT[type] !== false && <label className="block"><span className="mb-1 block text-[13px] font-medium">Amount (₹){NEEDS_AMOUNT[type] ? '' : ', if any'}</span><input className={input} inputMode="numeric" value={v.amount ?? ''} onChange={(x) => set('amount', x.target.value)} /></label>}
           </div>
           {qs.map((q, i) => (
-            <label key={`${type}-${i}`} className="block"><span className="mb-1 block text-[13px] font-medium">{q.q}{q.required ? <span className="text-mute"> *</span> : null}</span><input className={input} value={v[`q${i}`] ?? ''} onChange={(x) => set(`q${i}`, x.target.value)} /></label>
+            <label key={`${type}-${i}`} className="block"><span className="mb-1 block text-[13px] font-medium">{q.q}{q.required ? <span className="text-mute"> *</span> : null}</span>{q.kind === 'choice'
+              ? <select className={input} value={v[`q${i}`] ?? ''} onChange={(x) => set(`q${i}`, x.target.value)}><option value="">Pick one</option>{q.options.map((o) => <option key={o} value={o}>{o}</option>)}</select>
+              : <input className={input} type={q.kind === 'date' ? 'date' : 'text'} inputMode={q.kind === 'number' ? 'decimal' : undefined} value={v[`q${i}`] ?? ''} onChange={(x) => set(`q${i}`, x.target.value)} />}</label>
           ))}
           <label className="block"><span className="mb-1 block text-[13px] font-medium">Why it is needed</span><textarea rows={2} className={input} value={v.reason ?? ''} onChange={(x) => set('reason', x.target.value)} /></label>
           <label className="block"><span className="mb-1 block text-[13px] font-medium">Link to the bill, quote or photo</span><input className={input} value={v.attachment ?? ''} onChange={(x) => set('attachment', x.target.value)} placeholder="https://" /></label>
@@ -59,7 +63,7 @@ export function RaisePage() {
         <div className="mt-5 border-t border-line pt-4 text-[13px]">
           <p className="kicker mb-1.5">Who decides</p>
           <p>{steps.map((s) => { const d = deciderFor(s); return `${s.slice(3)}${d?.actingName ? ` (${d.actingName.split(' ')[0]}${d.away ? `, for ${d.holderName.split(' ')[0]}` : ''})` : ''}` }).join(' → ')}{co ? `, and ${co} agrees at the same time` : ''}.</p>
-          <p className="mt-1 text-mute">Each level has {hours} hours before it moves up.{amount ? ` Amount ${money(amount)}.` : ''} <Link to="/m/delegation/e/requestForms" className="underline">Change the questions</Link></p>
+          <p className="mt-1 text-mute">Each level has {hours} hours before it moves up.{amount ? ` Amount ${money(amount)}.` : ''} <Link to="/m/delegation/p/forms" className="underline">Change the questions</Link></p>
         </div>
         {err && <p role="alert" className="mt-3 text-[13px]" style={{ color: 'var(--bad, #b42318)' }}>{err}</p>}
         <div className="mt-4 flex gap-2"><Button variant="primary" className="flex-1 justify-center py-2.5" onClick={submit}>Send for approval</Button><Link to="/m/delegation" className="btn btn-ghost">Cancel</Link></div>

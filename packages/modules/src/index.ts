@@ -21,8 +21,9 @@ import { WorkflowHome } from './workflow-home'
 import { createElement } from 'react'
 import { DecidePage } from './decide'
 import { RaisePage } from './raise'
+import { FormBuilderPage } from './forms'
 delegation.home = DelegationHome; kpi.home = KpiHome; kpi.pages = KPI_PAGES; sales.home = SalesDesk; paymentsMod.home = CollectionsDesk
-delegation.pages = [...(delegation.pages ?? []), { path: 'decide', label: 'Decide on your phone', icon: 'phone', element: createElement(DecidePage) }, { path: 'raise', label: 'Raise a request', icon: 'send', element: createElement(RaisePage) }]
+delegation.pages = [...(delegation.pages ?? []), { path: 'decide', label: 'Decide on your phone', icon: 'phone', element: createElement(DecidePage) }, { path: 'raise', label: 'Raise a request', icon: 'send', element: createElement(RaisePage) }, { path: 'forms', label: 'Build request forms', icon: 'file', element: createElement(FormBuilderPage), roles: ['owner'] }]
 inventory.home = InventoryHome; procurement.home = ProcurementHome; payrollMod.home = PayrollHome; workflow.home = WorkflowHome
 // Each module declares the numbers it offers the KPI tracker (ModuleDef.metrics); the tracker lists every module's.
 import { SALES_METRICS } from './sales-metrics'

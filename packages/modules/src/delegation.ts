@@ -284,21 +284,33 @@ export const rulesInForce = () => TYPES.map((type) => {
 /** The questions each kind of request asks, set by the owner without code. One question per line; a * at the start makes it required. */
 export const DEFAULT_FORMS: Record<string, string> = {
   Expense: '*What was it for?\n*Paid to\nWho else was there?',
-  Leave: '*From\n*To\nWho covers your work?',
-  'Purchase Order': '*Supplier\n*Quotes compared (how many)\nNeeded by',
-  Discount: '*Customer\n*Normal price\nWhy this customer gets it',
-  Hiring: '*Role\n*Monthly salary offered\nReplacing someone?',
-  Payment: '*Paid to\n*Invoice or bill number\nDue on',
+  Leave: '*From [date]\n*To [date]\nWho covers your work?',
+  'Purchase Order': '*Supplier\n*Quotes compared (how many) [number]\nNeeded by [date]',
+  Discount: '*Customer\n*Normal price [number]\nWhy this customer gets it',
+  Hiring: '*Role\n*Monthly salary offered [number]\nReplacing someone? [Yes / No]',
+  Payment: '*Paid to\n*Invoice or bill number\nDue on [date]',
 }
-export const questionsFor = (type: string) => {
-  const row = getRows('requestForms').find((x) => x.type === type)
-  return String(row?.questions ?? DEFAULT_FORMS[type] ?? '').split('\n').map((q) => q.trim()).filter(Boolean).map((q) => ({ q: q.replace(/^\*\s*/, ''), required: q.startsWith('*') }))
+/** One question on a request form. Stored as one line of plain text so the owner can also edit it by hand:
+ *  "*Supplier" (required text), "Quantity [number]", "Needed by [date]", "Urgency [Low / Medium / High]" (pick one). */
+export type FormQuestion = { q: string; required: boolean; kind: 'text' | 'number' | 'date' | 'choice'; options: string[] }
+export function parseQuestion(line: string): FormQuestion {
+  const t = line.trim(), required = t.startsWith('*'), body = t.replace(/^\*\s*/, '')
+  const m = body.match(/^(.*?)\s*\[([^\]]*)\]\s*$/)
+  if (!m) return { q: body, required, kind: 'text', options: [] }
+  const tag = m[2].trim(), lower = tag.toLowerCase()
+  if (lower === 'number' || lower === 'date') return { q: m[1].trim(), required, kind: lower, options: [] }
+  const options = tag.split('/').map((x) => x.trim()).filter(Boolean)
+  return options.length > 1 ? { q: m[1].trim(), required, kind: 'choice', options } : { q: body, required, kind: 'text', options: [] }
 }
+export const questionLine = (x: FormQuestion) => `${x.required ? '*' : ''}${x.q.trim()}${x.kind === 'number' || x.kind === 'date' ? ` [${x.kind}]` : x.kind === 'choice' && x.options.length > 1 ? ` [${x.options.join(' / ')}]` : ''}`
+export const formText = (type: string) => String(getRows('requestForms').find((x) => x.type === type)?.questions ?? DEFAULT_FORMS[type] ?? '')
+export const questionsFor = (type: string) => formText(type).split('\n').map((q) => q.trim()).filter(Boolean).map(parseQuestion)
+
 const requestForms: Entity = {
-  key: 'requestForms', label: 'Request form', plural: 'Request forms', icon: 'file', description: 'The questions each kind of request asks. Write one question per line, and put a * in front of the ones that must be answered. No code needed.',
+  key: 'requestForms', label: 'Request form', plural: 'Request forms', icon: 'file', description: 'The questions each kind of request asks. Build them on the Build request forms page, or write one per line here: * in front makes it required, [number], [date] or [Low / High] at the end sets the answer.',
   titleField: 'type', subtitleField: 'count', autoCode: { field: 'code', prefix: 'FRM-', pad: 2 }, perms: { manager: ['view'], staff: ['view'] },
   fields: [
-    f.code('code', 'ID'), f.sel('type', 'Request type', TYPES, { required: true }), f.area('questions', 'Questions, one per line', { required: true, hint: 'Put * in front of a question to make it required, e.g. "*Supplier".' }),
+    f.code('code', 'ID'), f.sel('type', 'Request type', TYPES, { required: true }), f.area('questions', 'Questions, one per line', { required: true, hint: 'Put * in front to make it required. End with [number], [date] or choices like [Low / Medium / High], e.g. "*Urgency [Low / High]".' }),
     f.calc('count', 'Questions', 'text'),
   ],
   compute: (x) => { const qs = String(x.questions ?? '').split('\n').map((q) => q.trim()).filter(Boolean); return { count: `${qs.length} questions, ${qs.filter((q) => q.startsWith('*')).length} required` } },
@@ -335,7 +347,7 @@ export const delegation: ModuleDef = {
   id: 'delegation', name: 'Delegation System', short: 'Delegation', icon: 'tasks', accent: "#3B3FA0", homeLabel: "Decision desk", quote: "Approvals sit on someone's desk for days and nobody knows whose turn it is.", proof: [{ big: "24 hrs", label: "approvals, down from 3–5 days" }, { big: "15–20 hrs", label: "saved every month" }],
   tagline: 'Stop approval bottlenecks. Delegate tasks, route multi-level approvals and keep a complete audit trail.',
   problem: 'Approval bottlenecks blocking business operations', results: 'Reduce approval time from 3–5 days → 24 hours | Save 15–20 hrs/month',
-  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Two sign-offs at once: Accounts agrees while the chain decides', 'Your own request forms: the questions each request asks, no code', 'Morning list for each approver on WhatsApp, with notes on every request', 'Steps inside each task, with progress that follows the ticks', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
+  features: ['Step-by-step approvals by amount, each level kept in the trail', 'Set your own limits for each kind of request', 'Two sign-offs at once: Accounts agrees while the chain decides', 'Your own request forms: the questions each request asks, no code', 'Morning list for each approver on WhatsApp, with notes on every request', 'Steps inside each task, with progress that follows the ticks', 'Form builder: drag questions into order, pick text, number, date or a pick list', 'Approver away? Their backup decides, and the trail says so', 'Approve, send back or reject from a WhatsApp or email link', 'Undecided too long? It moves up a level', 'Send back with a question instead of rejecting', 'Daily, weekly and monthly checklists', 'Weekly on-time score for every person', 'WhatsApp nudges you preview before sending', 'Complete audit trail and role-based access'],
   entities: [delegations, checklists, approvals, approvalRules, requestForms, approvers, employees],
   alerts: delegationAlerts,
   dashboard: [
