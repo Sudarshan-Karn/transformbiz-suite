@@ -22,10 +22,10 @@ export const advanceUses = (invoiceId?: string) => getRows('advances').flatMap((
 /** Keep an invoice's "received" (cash and advances set against it), "adjusted" (TDS deducted + credit notes) and "debited" (debit notes) in step with what is recorded against it. */
 export function syncInvoice(invoiceId: string) {
   const inv = getRows('invoices').find((i) => i.id === invoiceId); if (!inv) return
-  const ps = getRows('payments').filter((x) => x.invoice === inv.id), cns = getRows('creditNotes').filter((x) => x.invoice === inv.id), dns = getRows('debitNotes').filter((x) => x.invoice === inv.id), uses = advanceUses(inv.id)
+  const ps = getRows('payments').filter((x) => x.invoice === inv.id), cns = getRows('creditNotes').filter((x) => x.invoice === inv.id), dns = getRows('debitNotes').filter((x) => x.invoice === inv.id), wos = getRows('writeOffs').filter((x) => x.invoice === inv.id), uses = advanceUses(inv.id)
   const paid = ps.reduce((a, x) => a + (+x.amount || 0), 0) + uses.reduce((a, x) => a + (+x.amount || 0), 0)
-  const adjusted = ps.reduce((a, x) => a + (+x.tds || 0), 0) + cns.reduce((a, x) => a + (+x.total || 0), 0), debited = dns.reduce((a, x) => a + (+x.total || 0), 0)
-  const last = [...ps, ...cns, ...uses].map((x) => x.date).sort().pop()
+  const adjusted = ps.reduce((a, x) => a + (+x.tds || 0), 0) + cns.reduce((a, x) => a + (+x.total || 0), 0) + wos.reduce((a, x) => a + (+x.amount || 0), 0), debited = dns.reduce((a, x) => a + (+x.total || 0), 0)
+  const last = [...ps, ...cns, ...wos, ...uses].map((x) => x.date).sort().pop()
   patchRow('invoices', inv.id, { paid, adjusted, debited, collectDays: paid + adjusted >= inv.total + debited - 0.5 && last ? Math.max(1, daysBetween(inv.date, last)) : undefined })
 }
 
@@ -94,6 +94,30 @@ export function receiptText(p: Row) {
   const inv = getRows('invoices').find((i) => i.id === p.invoice), c = getRows('customers').find((y) => y.id === inv?.customer)
   const bal = +(inv?.balance ?? 0)
   return `Dear ${c?.contact || c?.name || 'Sir/Madam'},\n\nThank you. We have received ${money(+p.amount)} on ${fmtDate(p.date)} by ${p.mode}${p.reference ? ` (ref ${p.reference})` : ''} against invoice ${inv?.number ?? ''}.${+p.tds > 0 ? ` TDS of ${money(+p.tds)} is noted; please share the Form 16A when it is ready.` : ''}\n\n${bal > 0.5 ? `${money(bal)} is still due on this invoice.` : 'This invoice is now fully paid.'} Receipt no. ${p.code}.\n\nRegards,\nAccounts, ${SELLER.name}`
+}
+
+/** Small balances left after a customer pays (bank charges, rounding, a short payment) and debts you give up on. Each closes the gap on the invoice without cash. */
+export const SMALL_LEFT = 500
+/** An invoice the customer has paid except for a small amount (up to ₹500 and 5% of the total). */
+export const smallLeft = (i: Row) => +i.paid > 0 && +i.balance > 0.5 && +i.balance <= SMALL_LEFT && +i.balance <= 0.05 * (+i.total || 0)
+const writeOffs: Entity = {
+  key: 'writeOffs', label: 'Write-off', plural: 'Write-offs', icon: 'scale', seedAfter: ['payments', 'creditNotes', 'debitNotes', 'advances', 'cheques'],
+  description: 'Close the small amounts customers leave unpaid, such as bank charges or rounding, and record bad debts you have given up on. The invoice shows as settled; your CA books the write-off as an expense.',
+  titleField: 'invoice', subtitleField: 'reason', defaultSort: { key: 'date', dir: 'desc' },
+  afterWrite: (w) => syncInvoice(w.invoice),
+  compute: (w) => ({ customer: getRows('invoices').find((i) => i.id === w.invoice)?.customer ?? w.customer }),
+  fields: [f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.calc('customer', 'Customer', 'ref', { ref: 'customers' }), f.date('date', 'Date', { required: true }),
+    f.money('amount', 'Amount written off', { required: true }), f.sel('reason', 'Reason', ['Bank charges', 'Rounding', 'Short payment accepted', 'Bad debt'], { required: true, filter: true, tabs: true, hint: 'Bad debt: GST already paid on the invoice is not refunded by writing it off' }),
+    f.area('note', 'Note')],
+  stats: [{ label: 'Write-offs', agg: 'count' }, { label: 'Total', agg: 'sum', field: 'amount', format: 'money' }, { label: 'Bad debts', agg: 'sum', field: 'amount', format: 'money', where: (r) => r.reason === 'Bad debt' }],
+  seed: (r, get) => {
+    // Two receipts that came in a little short, closed off as bank charges or rounding.
+    const fully = get('invoices').filter((i) => i.status === 'Paid' && +i.paid > 50000).slice(0, 2)
+    return fully.map((i, k) => { const amount = k === 0 ? 25 : 3.5; patchRow('invoices', i.id, { paid: r2(+i.paid - amount), adjusted: r2((+i.adjusted || 0) + amount) })
+      const p = get('payments').filter((x) => x.invoice === i.id).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0]
+      if (p) patchRow('payments', p.id, { amount: r2(+p.amount - amount) })
+      return { invoice: i.id, customer: i.customer, date: p?.date ?? i.date, amount, reason: k === 0 ? 'Bank charges' : 'Rounding', note: k === 0 ? 'Customer’s bank deducted its charge from the transfer.' : '' } })
+  },
 }
 
 /** Credit notes: a return, a rate difference or a discount given after the invoice. They cut what the customer owes. */
@@ -418,8 +442,8 @@ export const paymentsMod: ModuleDef = {
   id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
-  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'One payment split across several invoices, oldest due first', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices', 'Post-dated cheques: deposit reminders, clearing and bounce tracking with the 30-day notice window', 'Payment receipts sent on WhatsApp'],
-  entities: [invoices, payments, creditNotes, debitNotes, advances, cheques, reminders, repeatBilling, bank, activities, customers],
+  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'One payment split across several invoices, oldest due first', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices', 'Post-dated cheques: deposit reminders, clearing and bounce tracking with the 30-day notice window', 'Payment receipts sent on WhatsApp', 'Small leftover balances and bad debts written off in one tap'],
+  entities: [invoices, payments, creditNotes, debitNotes, advances, cheques, writeOffs, reminders, repeatBilling, bank, activities, customers],
   pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }, { path: 'ledger', label: 'Customer ledger', icon: 'sheet', element: createElement(CustomerLedger) }],
   alerts: paymentsAlerts,
   dashboard: [

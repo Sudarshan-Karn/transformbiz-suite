@@ -74,6 +74,9 @@ export function paymentsAlerts(): Alert[] {
   if (toDeposit.length) out.push({ id: `pay-chq-${today}`, level: 'warn', title: `${plural(toDeposit.length, 'cheque')} to deposit today`, detail: `${moneyCompact(sum(toDeposit, 'amount'))}. Post-dated cheques that have reached their date`, to: '/m/payments/e/cheques' })
   const slow = chq.filter((q) => q.status === 'Deposited' && q.depositedOn && q.depositedOn <= addDays(-3))
   if (slow.length) out.push({ id: `pay-chqslow-${today}`, level: 'info', title: `${plural(slow.length, 'cheque')} deposited 3 or more days ago and not yet confirmed`, detail: 'Check your bank and mark each one cleared or bounced', to: '/m/payments/e/cheques' })
+  // Paid all but a small amount (up to ₹500 and 5% of the invoice): usually bank charges or rounding to write off.
+  const small = owing.filter((i) => +i.paid > 0 && +i.balance > 0.5 && +i.balance <= 500 && +i.balance <= 0.05 * (+i.total || 0))
+  if (small.length) out.push({ id: `pay-small-${today}`, level: 'info', title: `${plural(small.length, 'invoice')} paid except for a small amount`, detail: `${moneyCompact(sum(small, 'balance'))} left in all. Write it off from the desk or ask the customer`, to: '/m/payments' })
   const soon = owing.filter((i) => i.status !== 'Overdue' && i.dueDate >= today && i.dueDate <= addDays(3))
   if (soon.length) out.push({ id: `pay-soon-${today}`, level: 'info', title: `${moneyCompact(sum(soon, 'balance'))} falls due in the next 3 days`, detail: plural(soon.length, 'invoice'), to: '/m/payments' })
   const failed = rem.filter((r) => r.status === 'Failed')

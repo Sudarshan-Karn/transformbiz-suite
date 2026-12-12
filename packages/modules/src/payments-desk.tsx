@@ -6,7 +6,7 @@ import {
 import type { TimelineItem } from '@tb/core'
 import { paymentsAlerts } from './alerts'
 import { reminderText, statementText, payProfile, expectedOn, planStep, planReminder } from './collect'
-import { repeatInvoice, nextAfterRaise, quarterOf, advanceLeft, lateInterest } from './payments'
+import { repeatInvoice, nextAfterRaise, quarterOf, advanceLeft, lateInterest, smallLeft } from './payments'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -83,6 +83,15 @@ export function CollectionsDesk() {
     const rate = String((x.i.lines ?? [])[0]?.gstRate ?? 18)
     save(e, { invoice: x.i.id, customer: x.i.customer, date: today, reason: 'Interest on late payment', taxable: x.amount, gstRate: ['0', '5', '18', '40'].includes(rate) ? rate : '18', note: `Interest at 18% a year for ${x.days} days past the due date of ${x.i.number}.` }, user.name)
     flash(`Debit note raised on ${x.i.number}. Share it with the customer from Debit Notes.`)
+  }
+
+  // Invoices paid except for a small amount (bank charges, rounding): close them with a write-off.
+  const small = owing.filter(smallLeft).sort((a, b) => +b.balance - +a.balance)
+  const writeOff = (i: R) => {
+    const e = getEntity('writeOffs'); if (!e || !user) return
+    const amount = Math.round(+i.balance * 100) / 100
+    save(e, { invoice: i.id, customer: i.customer, date: today, amount, reason: amount < 10 ? 'Rounding' : 'Bank charges', note: `Left unpaid after the customer’s payment on ${i.number}.` }, user.name)
+    flash(`${money(amount)} written off. ${i.number} now shows as paid.`)
   }
 
   // Cheques in hand: deposit the ones that have reached their date, confirm the ones in the bank, watch bounces.
@@ -204,6 +213,17 @@ export function CollectionsDesk() {
                   <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{refLabel('customers', q.customer)}</p><p className="text-[12px]" style={{ color }}>{tag}</p></div>
                   <span className="mono text-[13px]">{moneyCompact(+q.amount)}</span>
                 </Item>))}
+            </ul>
+          </Panel>}
+          {small.length > 0 && <Panel title="Small balances left" kicker={`${small.length} invoice${small.length === 1 ? '' : 's'}, ${money(sum(small, 'balance'))}`} action={more('/m/payments/e/writeOffs', 'Write-offs →')} pad={false}>
+            <ul className="px-5">
+              {small.slice(0, 4).map((i, k, a) => (
+                <Item key={i.id} last={k === a.length - 1}>
+                  <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{refLabel('customers', i.customer)}</p><p className="text-[12px] text-mute">{i.number} · paid all but this</p></div>
+                  <span className="mono text-[13px]">{money(+i.balance)}</span>
+                  {can('writeOffs') && <Mini onClick={() => writeOff(i)}>Write off</Mini>}
+                </Item>))}
+              <p className="pb-3 text-[12px] text-mute">Usually bank charges or rounding. Writing off closes the invoice; ask the customer instead if the amount matters.</p>
             </ul>
           </Panel>}
           <Panel title="Collections timeline" kicker="Latest first" pad={false} action={more('/m/payments/p/customer-360', 'Customer 360 →')}><Timeline items={events} limit={9} /></Panel>
