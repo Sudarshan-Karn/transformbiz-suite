@@ -72,19 +72,33 @@ export function LibraryPage() {
   const [ind, setInd] = useState('All')
   const [find, setFind] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [setup, setSetup] = useState<Record<string, { on: boolean; goal: string; actual: string }> | null>(null)
   const canAdd = can('kpis', 'create') && can('kpiReadings', 'create')
   const have = useMemo(() => new Map(ks.map((k) => [String(k.name).toLowerCase(), k] as const)), [ks])
   const shown = LIBRARY.filter((l) => (ind === 'All' || l.for.includes(ind)) && (!find.trim() || `${l.name} ${l.why}`.toLowerCase().includes(find.trim().toLowerCase())))
   const fresh = shown.filter((l) => !have.has(l.name.toLowerCase()))
   const cats = [...new Set(shown.map((l) => l.category))]
 
+  const addOne = (lib: Lib, goal: number, actual: number, frequency: string, owner?: string) => {
+    const k = put('kpis', { name: lib.name, category: lib.category, unit: lib.unit, direction: lib.low ? 'Lower' : 'Higher', target: goal, actual, previous: actual, frequency, owner: owner || undefined }, 'added from the library') as R | undefined
+    if (k?.id) put('kpiReadings', { kpi: k.id, date: todayISO(), value: actual, note: 'First number', by: user?.name })
+  }
   const add = () => {
     if (!draft || !num(draft.goal) || !num(draft.actual)) return
-    const { lib } = draft
-    const k = put('kpis', { name: lib.name, category: lib.category, unit: lib.unit, direction: lib.low ? 'Lower' : 'Higher', target: +draft.goal, actual: +draft.actual, previous: +draft.actual, frequency: draft.frequency, owner: draft.owner || undefined }, 'added from the library') as R | undefined
-    if (k?.id) put('kpiReadings', { kpi: k.id, date: todayISO(), value: +draft.actual, note: 'First number', by: user?.name })
-    say(`${lib.name} added to the scorecard`); setDraft(null)
+    addOne(draft.lib, +draft.goal, +draft.actual, draft.frequency, draft.owner)
+    say(`${draft.lib.name} added to the scorecard`); setDraft(null)
   }
+  // Starter set: every metric for the chosen industry that isn't on the scorecard yet, ticked, with goals filled in.
+  const starter = ind === 'All' ? [] : LIBRARY.filter((l) => l.for.includes(ind) && !have.has(l.name.toLowerCase()))
+  const openSetup = () => setSetup(Object.fromEntries(starter.map((l) => [l.name, { on: true, goal: String(l.goal), actual: '' }])))
+  const picked = setup ? starter.filter((l) => setup[l.name]?.on) : []
+  const missing = picked.filter((l) => !num(setup![l.name].goal) || !num(setup![l.name].actual))
+  const addSet = () => {
+    if (!setup || !picked.length || missing.length) return
+    picked.forEach((l) => addOne(l, +setup[l.name].goal, +setup[l.name].actual, l.frequency))
+    say(`${plural(picked.length, 'metric')} added to the scorecard for ${ind}`); setSetup(null)
+  }
+  const edit = (name: string, patch: Partial<{ on: boolean; goal: string; actual: string }>) => setup && setSetup({ ...setup, [name]: { ...setup[name], ...patch } })
 
   return (
     <Page title="Metric library" kicker="KPI Metrics & Tracker" toast={toast}>
@@ -107,11 +121,32 @@ export function LibraryPage() {
         </div>}
       </Modal>
 
+      <Modal open={!!setup} onClose={() => setSetup(null)} title={`Set up a scorecard for ${ind}`}
+        footer={<><Button onClick={() => setSetup(null)}>Cancel</Button><Button variant="primary" disabled={!picked.length || missing.length > 0} onClick={addSet}>{picked.length ? `Add ${plural(picked.length, 'metric')}` : 'Tick a metric'}</Button></>}>
+        {setup && <div>
+          <p className="mb-3 text-[12.5px] text-mute">Untick what you don't track, change any goal, and enter where each one is today so it starts with a real status. Owners can be set later on each metric.</p>
+          <div className="max-h-[55vh] overflow-y-auto">
+            <table className="w-full text-[12.5px]"><thead><tr className="text-left text-faint"><th className="py-1.5 pr-2"></th><th className="pr-2">Metric</th><th className="w-24 pr-2">Goal</th><th className="w-24">Today</th></tr></thead>
+              <tbody>{starter.map((l) => { const v = setup[l.name]; return (
+                <tr key={l.name} className={`border-t border-line ${v.on ? '' : 'opacity-50'}`}>
+                  <td className="py-1.5 pr-2"><input type="checkbox" aria-label={`Include ${l.name}`} checked={v.on} onChange={(e) => edit(l.name, { on: e.target.checked })} /></td>
+                  <td className="pr-2"><span className="font-medium">{l.name}</span> <span className="text-faint">{l.unit}{l.low ? ', lower is better' : ''}</span></td>
+                  <td className="pr-2"><input type="number" inputMode="decimal" aria-label={`Goal for ${l.name}`} className="input !py-1" disabled={!v.on} value={v.goal} onChange={(e) => edit(l.name, { goal: e.target.value })} /></td>
+                  <td><input type="number" inputMode="decimal" aria-label={`Today's number for ${l.name}`} className="input !py-1" disabled={!v.on} value={v.actual} onChange={(e) => edit(l.name, { actual: e.target.value })} /></td>
+                </tr>) })}</tbody></table>
+          </div>
+          {missing.length > 0 && <p className="mt-2 text-[12.5px]" style={{ color: '#c2750c' }}>{plural(missing.length, 'ticked metric')} still {missing.length === 1 ? 'needs' : 'need'} today's number.</p>}
+        </div>}
+      </Modal>
+
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {['All', ...INDUSTRIES].map((i) => <button key={i} onClick={() => setInd(i)} className={`rounded-full border px-3 py-1 text-[12.5px] transition ${ind === i ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line2 hover:border-ink'}`}>{i}</button>)}
         <input aria-label="Search the library" placeholder="Search" className="input ml-auto !w-48" value={find} onChange={(e) => setFind(e.target.value)} />
       </div>
-      <p className="mb-4 text-[12.5px] text-mute">{plural(shown.length, 'metric')} shown, {fresh.length} not on your scorecard yet.</p>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <p className="text-[12.5px] text-mute">{plural(shown.length, 'metric')} shown, {fresh.length} not on your scorecard yet.</p>
+        {canAdd && starter.length > 0 && <Button variant="primary" onClick={openSetup}>Set up for {ind} ({starter.length})</Button>}
+      </div>
 
       <div className="space-y-5">
         {cats.map((c) => (
