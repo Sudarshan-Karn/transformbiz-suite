@@ -4,7 +4,7 @@ import { f, N, id, A } from './h'
 import { gstr1B2B, gstr1HSN, tallySales, eInvoiceJson, eWayBillJson } from './filings'
 import { invoiceNudge, customerDuesNudge, toSupplier, toEmployee } from './nudge'
 
-const phone = (r: ReturnType<typeof makeRng>) => `+91 9${r.int(100, 999)}${r.int(10, 99)}${r.int(100, 999)}`.replace(/(\d{5})(\d{5})$/, '$1 $2')
+const phone = (r: ReturnType<typeof makeRng>) => `+91 9${r.int(1000, 9999)}${r.int(10, 99)}${r.int(100, 999)}`.replace(/(\d{5})(\d{5})$/, '$1 $2')
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, '')
 /** GST state code for each sample city, so a buyer's GSTIN matches its city. */
 const STATE: Record<string, string> = { Mumbai: '27', Delhi: '07', Bengaluru: '29', Chennai: '33', Pune: '27', Ahmedabad: '24', Surat: '24', Jaipur: '08', Kolkata: '19', Hyderabad: '36', Ludhiana: '03', Coimbatore: '33' }

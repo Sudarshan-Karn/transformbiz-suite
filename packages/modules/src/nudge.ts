@@ -60,7 +60,7 @@ export function poNudge(p: Row): Nudge | undefined {
 export function taskNudge(employeeId: string | undefined, task: string, due?: string, extra?: string): Nudge | undefined {
   const t = todayISO(), late = due ? daysBetween(due, t) : 0
   const when = !due ? '' : late > 0 ? ` was due on ${fmtDate(due)} and is ${late} day${late === 1 ? '' : 's'} late` : late === 0 ? ' is due today' : ` is due on ${fmtDate(due)}`
-  return toEmployee(employeeId, `${late > 0 ? 'Overdue' : 'Reminder'}: ${task}`, `A reminder that "${task}"${when}. ${late > 0 ? 'Please finish it as a priority, or tell me what is holding it up.' : 'Please keep it on your priority list, and tell me early if anything could delay it.'}${extra ? ` ${extra}` : ''}`, `${task}${due ? `, ${late > 0 ? `${late} days late` : `due ${fmtDate(due)}`}` : ''}`)
+  return toEmployee(employeeId, `${late > 0 ? 'Overdue' : 'Reminder'}: ${task}`, `${due ? `A reminder that "${task}"${when}.` : `A reminder about "${task}".`} ${late > 0 ? 'Please finish it as a priority, or tell me what is holding it up.' : 'Please keep it on your priority list, and tell me early if anything could delay it.'}${extra ? ` ${extra}` : ''}`, `${task}${due ? `, ${late > 0 ? `${late} days late` : `due ${fmtDate(due)}`}` : ''}`)
 }
 
 /** Someone whose phone and email sit on the record itself, e.g. a sales lead or a customer contact. */
@@ -71,5 +71,5 @@ export function toPerson(r: Record<string, any> | undefined, kind: Nudge['kind']
 export function leadNudge(l: Record<string, any> | undefined, step?: string): Nudge | undefined {
   if (!l) return undefined
   return toPerson(l, 'customer', `Following up${l.name ? `: ${l.name}` : ''}`,
-    step ? `I am following up on ${step.charAt(0).toLowerCase() + step.slice(1)}. Could you let me know a convenient time to talk, or share where things stand on your side?` : 'I am following up on our recent discussion. Could you let me know where things stand on your side, and a good time to talk next?', `${l.name}${l.stage ? `, ${l.stage}` : ''}`)
+    step ? `I am following up on our last conversation (next step: ${step.charAt(0).toLowerCase() + step.slice(1)}). Could you let me know a convenient time to talk, or share where things stand on your side?` : 'I am following up on our recent discussion. Could you let me know where things stand on your side, and a good time to talk next?', `${l.name}${l.stage ? `, ${l.stage}` : ''}`)
 }
