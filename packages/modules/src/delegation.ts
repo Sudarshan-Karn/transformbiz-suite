@@ -274,6 +274,12 @@ const approvalRules: Entity = {
   },
   seed: () => TYPES.map((type) => ({ type, ...DEFAULT_RULES[type], cosign: DEFAULT_RULES[type].cosign || 'Nobody', cosignAbove: DEFAULT_RULES[type].cosignAbove ?? 0 })),
 }
+/** The limits in force for every request type: the owner's own row where there is one, else the default. A new copy with no data still shows them. */
+export const rulesInForce = () => TYPES.map((type) => {
+  const own = getRows('approvalRules').find((x) => x.type === type)
+  const x = own ?? { id: `default-${type}`, type, ...DEFAULT_RULES[type], cosign: DEFAULT_RULES[type].cosign || 'Nobody', cosignAbove: DEFAULT_RULES[type].cosignAbove ?? 0 }
+  return { ...x, ...approvalRules.compute!(x as any), isDefault: !own } as Record<string, any>
+})
 
 /** The questions each kind of request asks, set by the owner without code. One question per line; a * at the start makes it required. */
 export const DEFAULT_FORMS: Record<string, string> = {

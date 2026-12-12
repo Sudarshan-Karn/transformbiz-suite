@@ -5,7 +5,7 @@ import {
   money, moneyCompact, fmtDate, daysBetween, todayISO, Modal, Button,
   MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
-import { nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor, slaOf, ruleFor, deciderFor, cosignStep } from './delegation'
+import { nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor, slaOf, ruleFor, deciderFor, cosignStep, rulesInForce } from './delegation'
 import { decideMessage, morningLists } from './decide'
 
 type R = Record<string, any>
@@ -136,6 +136,7 @@ export function DelegationHome() {
           </Panel>
           <Panel title="Who decides what" kicker="Approval routing" action={more('/m/delegation/e/approvalRules', 'Change limits →')}>
             <ul className="space-y-2 text-[13px]">
+              {!avs.length && <li className="text-mute">Nobody is named yet, so requests show no decider. <Link to="/m/delegation/e/approvers" className="underline">Name who decides at each level</Link></li>}
               {avs.map((a) => { const d = deciderFor(a.level); return (
                 <li key={a.id} className="flex items-baseline justify-between gap-3">
                   <span className="text-mute">{String(a.level).slice(3)}</span>
@@ -143,7 +144,7 @@ export function DelegationHome() {
                 </li>) })}
             </ul>
             <ul className="mt-3 space-y-1.5 border-t border-line pt-3 text-[12.5px]">
-              {(rules.length ? rules : []).map((x) => <li key={x.id} className="flex justify-between gap-3"><span className="text-mute">{x.type}</span><span className="text-right">{x.summary} · {ruleFor(x.type).slaHours}h</span></li>)}
+              {rulesInForce().map((x) => <li key={x.id} className="flex justify-between gap-3"><span className="text-mute">{x.type}</span><span className="text-right">{x.summary} · {ruleFor(x.type).slaHours}h</span></li>)}
             </ul>
             <p className="mt-3 text-[12px] text-faint">Undecided past its hours, a request moves up one level. <Link to="/m/delegation/e/approvers" className="underline">Set someone away</Link></p>
             <div className="mt-3 flex items-end justify-between"><p className="text-[12px] text-faint">Last {decided.length} decisions, in hours</p><Spark data={decided.map((r) => +r.hoursTaken)} w={120} /></div>
