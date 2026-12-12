@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useRows, PageHeader, Button, Link, Modal, money, fmtDate, todayISO, download, waLink, mailLink, SELLER, C, getEntity, save, useAuth, permsFor } from '@tb/core'
+import { useRows, PageHeader, Button, Link, Modal, money, fmtDate, todayISO, download, waLink, mailLink, SELLER, C, getEntity, save, useAuth, permsFor, QR, upiLink, getBusinessUpi, UPI_RE } from '@tb/core'
 import { MODES } from './common'
 import { allocate, saveSplit } from './payments'
-import { statementText } from './collect'
+import { statementText, UPI_MAX } from './collect'
 
 type R = Record<string, any>
 type Entry = { id: string; date: string; kind: 'Invoice' | 'Receipt' | 'TDS' | 'Credit note' | 'Debit note' | 'Advance' | 'Refund' | 'Write-off'; ref: string; detail: string; debit: number; credit: number; to?: string }
@@ -51,6 +51,10 @@ export function CustomerLedger() {
   const debits = rows.reduce((a, e) => a + e.debit, 0), credit = rows.reduce((a, e) => a + e.credit, 0), closing = opening + debits - credit
   const overdue = invoices.filter((i) => i.customer === sel && i.status === 'Overdue').reduce((a, i) => a + (+i.balance || 0), 0)
   const [msg, setMsg] = useState('')
+  // Scan-to-pay for everything open, printed on the statement when the business has saved its UPI ID in Settings and the total is within the UPI limit.
+  const dueAll = Math.round(invoices.filter((i) => i.customer === sel).reduce((a, i) => a + Math.max(0, +i.balance || 0), 0) * 100) / 100
+  const vpa = getBusinessUpi(), upiReady = UPI_RE.test(vpa)
+  const payQr = upiReady && dueAll > 0 && dueAll <= UPI_MAX && c ? upiLink({ vpa, amount: dueAll, note: `Statement ${c.name}`.slice(0, 60) }) : ''
   // One payment covering several invoices: split it, the invoice due first taking money first.
   const { user } = useAuth()
   const canPay = !!user && !!getEntity('payments') && permsFor(getEntity('payments')!, user.role).includes('create')
@@ -115,6 +119,7 @@ export function CustomerLedger() {
         </label>
         <label><span className="kicker">From</span><input type="date" className="input mt-1" value={from} max={today} onChange={(e) => setFrom(e.target.value || fyStart(today))} /></label>
         <button className="pb-2 text-[13px] text-accent-ink hover:underline" onClick={() => share('mail')}>Email instead</button>
+        {!upiReady && dueAll > 0 && <Link to="/settings" className="pb-2 text-[13px] text-accent-ink hover:underline">Add your UPI ID to print a scan-to-pay QR</Link>}
         {sel && <Link to={`/m/payments/p/customer-360?c=${sel}`} className="pb-2 text-[13px] text-accent-ink hover:underline">Customer 360 →</Link>}
       </div>
 
@@ -153,6 +158,10 @@ export function CustomerLedger() {
             </tbody>
           </table>
         </div>
+        {payQr && <div className="flex items-center gap-4 border-t border-line px-5 py-4">
+          <div className="rounded-lg border border-line p-1"><QR text={payQr} size={104} label={`UPI QR for ${money(dueAll)}`} /></div>
+          <p className="text-[13px]">Scan with any UPI app to pay the <b>{money(dueAll)}</b> open now.<br /><span className="text-mute">UPI ID {vpa}. Or pay by NEFT to the account on the invoice.</span></p>
+        </div>}
         <p className="border-t border-line px-5 py-3 text-[12px] text-mute">TDS shown as a credit is what {c?.name ?? 'the customer'} deducted and deposits with the tax department in your name. Please confirm this balance or tell us of any difference.</p>
       </div>
     </div>

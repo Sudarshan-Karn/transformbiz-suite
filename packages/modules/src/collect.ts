@@ -1,8 +1,15 @@
-import { todayISO, daysBetween, refLabel, money, fmtDate } from '@tb/core'
+import { todayISO, daysBetween, refLabel, money, fmtDate, getBusinessUpi, UPI_RE, SELLER } from '@tb/core'
 import type { Row } from '@tb/core'
 
-/** Shown in the demo; at setup it becomes the client's own UPI ID. */
-export const UPI_ID = 'yourbusiness@upi'
+/** Most banks cap one UPI payment to a business at ₹1 lakh, so larger amounts are asked for by bank transfer. */
+export const UPI_MAX = 100000
+/** How to pay, with the business's own UPI ID from Settings when one is saved and the amount is within the UPI limit. Otherwise only the bank transfer is offered. */
+export function payLine(amount: number, note?: string) {
+  const vpa = getBusinessUpi()
+  return UPI_RE.test(vpa) && amount <= UPI_MAX
+    ? `Pay by UPI to ${vpa}${note ? ` (amount ${money(amount)}, note ${note})` : ''}, or by NEFT to the account on the invoice, and share the UTR once done.`
+    : `Pay by NEFT to the account on the invoice${note ? ` (amount ${money(amount)}, reference ${note})` : ''} and share the UTR once done.`
+}
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -12,12 +19,12 @@ const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b,
 export function reminderText(inv: R, channel: string, tone: string) {
   const who = refLabel('customers', inv.customer), od = daysBetween(inv.dueDate, todayISO()), late = Math.max(0, od)
   const open = tone === 'Final notice' ? `This is a final reminder that` : tone === 'Firm' ? `A reminder that` : `Hope you are well. Just a gentle reminder that`
-  const pay = `Pay by UPI to ${UPI_ID} (amount ${money(inv.balance)}, note ${inv.number}), or by NEFT to the account on the invoice, and share the UTR once done.`
+  const pay = payLine(+inv.balance, inv.number)
   const when = od < 0 ? `falls due on ${fmtDate(inv.dueDate)}` : od === 0 ? `is due today` : `was due on ${fmtDate(inv.dueDate)} (${late} day${late === 1 ? '' : 's'} ago)`
   const body = `${od < 0 && tone === 'Gentle' ? 'Hope you are well. A friendly note that' : open} invoice ${inv.number} for ${money(inv.balance)} ${when}. ${pay}`
   return channel === 'Email'
-    ? `Subject: Payment reminder – ${inv.number}\n\nDear ${who} team,\n\n${body}\n\nThank you,\nAccounts, TransformBiz Demo Pvt. Ltd.`
-    : `Hello ${who}. ${body} Thank you – Accounts, TransformBiz Demo`
+    ? `Subject: Payment reminder – ${inv.number}\n\nDear ${who} team,\n\n${body}\n\nThank you,\nAccounts, ${SELLER.name}`
+    : `Hello ${who}. ${body} Thank you – Accounts, ${SELLER.name}`
 }
 
 /** A statement of every open invoice, the way it would go out on WhatsApp. */
@@ -28,7 +35,7 @@ export function statementText(customerId: string, invoices: R[]) {
     const late = daysBetween(i.dueDate, todayISO())
     return `• ${i.number} of ${fmtDate(i.date)}: ${money(i.balance)}${late > 0 ? ` (${late} days overdue)` : ` (due ${fmtDate(i.dueDate)})`}`
   }).join('\n')
-  return `Hello ${who}. Your account statement as of ${fmtDate(todayISO())}:\n\n${lines || 'Nothing outstanding. Thank you!'}\n\nTotal due: ${money(sum(open, 'balance'))}.${open.length ? ` Pay by UPI to ${UPI_ID} or by NEFT to the account on the invoice, and share the UTR once done.` : ''}\n\nAccounts, TransformBiz Demo Pvt. Ltd.`
+  return `Hello ${who}. Your account statement as of ${fmtDate(todayISO())}:\n\n${lines || 'Nothing outstanding. Thank you!'}\n\nTotal due: ${money(sum(open, 'balance'))}.${open.length ? ` ${payLine(sum(open, 'balance'))}` : ''}\n\nAccounts, ${SELLER.name}`
 }
 
 /** How a customer buys and pays, worked out from their invoices. */
