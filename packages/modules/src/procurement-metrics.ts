@@ -11,4 +11,6 @@ export const PROCUREMENT_METRICS: MetricDef[] = [
     calc: (g) => g('requisitions').filter((r) => r.status === 'Requested').length },
   { id: 'procurement.onTime', label: 'Supplier on-time delivery', unit: '%', category: 'Operations', frequency: 'Monthly', flow: false, needs: ['vendors'], hint: 'Average on-time score across suppliers.',
     calc: (g) => avg(g('vendors'), 'onTime') },
+  { id: 'procurement.tdsToDeposit', label: 'TDS still to deposit', unit: '₹ Lakh', low: true, category: 'Finance', frequency: 'Monthly', flow: false, needs: ['purchaseOrders'], hint: 'Tax deducted from supplier payments that has not yet been deposited with the government.',
+    calc: (g) => lakh(sum(g('purchaseOrders').filter((p) => p.status === 'Paid' && +p.tds > 0 && !p.tdsChallan), 'tds')) },
 ]

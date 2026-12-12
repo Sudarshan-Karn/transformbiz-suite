@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useRows, refLabel, Panel, Brief, Hl, Bullet, Dumbbell, Dot, Badge, Modal, Button, C, money, moneyCompact, fmtDate, num, daysBetween, todayISO, WorkArea, useDataVersion, waLink, mailLink, type TimelineItem } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, useHashScroll, sum, by, plural, type R } from './desk'
-import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur, contractUse, contractState, callOffOf, debitOf, returnedQty, paidPatch, vsLastPaid, priceCreep, priceHistory } from './procurement'
+import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur, contractUse, contractState, callOffOf, debitOf, returnedQty, paidPatch, vsLastPaid, priceCreep, priceHistory, tdsOf, tdsDueOf } from './procurement'
 
 const tierColor = (t: string) => t === 'Preferred' ? C.good : t === 'Watchlist' ? C.bad : C.warn
 const MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash']
@@ -16,6 +16,7 @@ export function ProcurementHome() {
   const { can, put, say, toast, user } = useDesk()
   const [pay, setPay] = useState<{ p: R; paidOn: string; mode: string; ref: string; err?: string } | null>(null)
   const [rfqFor, setRfqFor] = useState<string | null>(null)
+  const [tdsFor, setTdsFor] = useState<{ due: string; rows: R[]; challan: string; on: string; err?: string } | null>(null)
   const vendor = (id: string) => vs.find((v) => v.id === id)
   const over = by(bm.filter((b) => b.verdict === 'Overpaying'), (b) => -b.potentialSaving)
   const drafts = by(po.filter((p) => p.status === 'Draft'), (p) => -p.amount)
@@ -48,7 +49,18 @@ export function ProcurementHome() {
     if (!pay.paidOn) return setPay({ ...pay, err: 'Pick the date you paid.' })
     if (pay.mode !== 'Cash' && !pay.ref.trim()) return setPay({ ...pay, err: 'Add the UTR or cheque number.' })
     put('purchaseOrders', { ...pay.p, ...paidPatch({ paidOn: pay.paidOn, payMode: pay.mode, payRef: pay.ref }, pay.p) }, 'recorded a payment on')
-    say(`Payment of ${money(pay.p.toPay ?? pay.p.billTotal)} to ${refLabel('vendors', pay.p.supplier)} recorded.`); setPay(null)
+    const tx = tdsOf(pay.p).amount
+    say(`Payment of ${money(Math.max(0, (pay.p.toPay ?? pay.p.billTotal) - tx))} to ${refLabel('vendors', pay.p.supplier)} recorded${tx ? `, with ${money(tx)} TDS to deposit by ${fmtDate(tdsDueOf(pay.paidOn))}` : ''}.`); setPay(null)
+  }
+  const tdsOpen = by(po.filter((p) => p.tdsStatus === 'To deposit'), (p) => +new Date(p.tdsDueOn))
+  const tdsGroups = [...new Set(tdsOpen.map((p) => p.tdsDueOn as string))].map((due) => ({ due, rows: tdsOpen.filter((p) => p.tdsDueOn === due) }))
+  const tdsDone = by(po.filter((p) => p.tdsStatus === 'Deposited'), (p) => -+new Date(p.tdsDepositedOn))
+  const saveTds = () => {
+    if (!tdsFor) return
+    if (!tdsFor.challan.trim()) return setTdsFor({ ...tdsFor, err: 'Add the challan number.' })
+    if (!tdsFor.on) return setTdsFor({ ...tdsFor, err: 'Pick the date it was deposited.' })
+    for (const p of tdsFor.rows) put('purchaseOrders', { ...p, tdsChallan: tdsFor.challan.trim(), tdsDepositedOn: tdsFor.on }, 'recorded the TDS deposit on')
+    say(`TDS of ${money(sum(tdsFor.rows, 'tds'))} marked deposited on challan ${tdsFor.challan.trim()}.`); setTdsFor(null)
   }
 
   const spend = sum(po.filter((p) => p.status !== 'Cancelled'), 'amount')
@@ -230,6 +242,24 @@ export function ProcurementHome() {
             <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Use “Return goods to supplier” on a received order. Before you pay, the debit note comes off the bill; after, it’s money to get back.</p>
           </Panel></div>}
 
+          {(tdsOpen.length > 0 || tdsDone.length > 0) && <div id="tds" className="scroll-mt-6"><Panel title="TDS to deposit" kicker={tdsOpen.length ? `${money(sum(tdsOpen, 'tds'))} deducted from supplier payments, not yet with the government` : 'Tax deducted from supplier payments'} action={more('/m/procurement/e/purchaseOrders', 'All orders →')} pad={false}>
+            {tdsGroups.length === 0 ? <Nothing>All TDS deducted so far has been deposited. Latest challan {tdsDone[0]?.tdsChallan} on {fmtDate(tdsDone[0]?.tdsDepositedOn)}.</Nothing> : (
+              <ul className="px-5">
+                {tdsGroups.map((g, i, a) => { const n = daysBetween(todayISO(), g.due); return (
+                  <Li key={g.due} last={i === a.length - 1}>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13.5px] font-medium">Due {fmtDate(g.due)} <span className="font-normal text-faint">· {plural(g.rows.length, 'payment')}</span></p>
+                      <p className="truncate text-[12px] text-faint">{g.rows.map((p) => `${refLabel('vendors', p.supplier)} ${money(+p.tds)} (${String(p.tdsKind ?? '').toLowerCase()})`).join(', ')}</p>
+                    </div>
+                    <p className="mono text-right text-[13px]">{money(sum(g.rows, 'tds'))}<span className="block text-[11px] font-sans" style={{ color: n < 0 ? C.bad : n <= 7 ? C.warn : undefined }}>{dueText(n)}</span></p>
+                    {can('purchaseOrders', 'edit') && <Mini onClick={() => setTdsFor({ due: g.due, rows: g.rows, challan: '', on: todayISO() })} title="Record the challan once you have paid it at the bank or online">Deposited</Mini>}
+                  </Li>
+                ) })}
+              </ul>
+            )}
+            <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">TDS is worked out when you record a payment, from each supplier’s kind of work and this year’s total. The monthly CSV under Purchase orders is for the challan, the quarterly return and Form 16A.</p>
+          </Panel></div>}
+
           <div id="payables" className="scroll-mt-6"><Panel title="Bills due to pay" kicker="Checked bills, by due date, including GST" action={more('/m/procurement/e/purchaseOrders', 'All bills →')} pad={false}>
             {payables.length === 0 ? <Nothing>No checked bills are waiting to be paid.</Nothing> : (
               <>
@@ -340,10 +370,22 @@ export function ProcurementHome() {
         {pay && (
           <div className="space-y-3">
             <p className="text-[13px] text-mute">Bill {pay.p.billNo} on {pay.p.number}: <b className="mono text-ink">{money(pay.p.toPay ?? pay.p.billTotal)}</b> including GST{+pay.p.debitTotal || +pay.p.advancePaid ? ` (bill ${money(pay.p.billTotal)} less ${[+pay.p.debitTotal ? `debit note ${money(+pay.p.debitTotal)}` : '', +pay.p.advancePaid ? `advance ${money(+pay.p.advancePaid)}` : ''].filter(Boolean).join(' and ')})` : ''}, {dueText(dueIn(pay.p))}. This records a payment you made from your bank; nothing is paid from here.</p>
+            {(() => { const tx = tdsOf(pay.p); return tx.amount ? <p className="text-[13px] text-mute">Deduct TDS of <b className="mono text-ink">{money(tx.amount)}</b> ({tx.rate}% of {money(tx.base)}, {tx.kind.toLowerCase()}) and send <b className="mono text-ink">{money(Math.max(0, (pay.p.toPay ?? pay.p.billTotal) - tx.amount))}</b> to the supplier. Deposit it with the government by {fmtDate(tdsDueOf(pay.paidOn || todayISO()))}.{tx.note ? ` ${tx.note}` : ''}</p> : null })()}
             <label className="block text-[12.5px] font-semibold">Paid on<input type="date" className="input mt-1" value={pay.paidOn} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, paidOn: e.target.value })} /></label>
             <label className="block text-[12.5px] font-semibold">Mode<select className="input mt-1" value={pay.mode} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, mode: e.target.value })}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
             {pay.mode !== 'Cash' && <label className="block text-[12.5px] font-semibold">UTR / cheque no.<input className="input mt-1" value={pay.ref} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, ref: e.target.value })} /></label>}
             {pay.err && <p className="text-[12.5px] text-red-700">{pay.err}</p>}
+          </div>
+        )}
+      </Modal>
+      <Modal open={!!tdsFor} onClose={() => setTdsFor(null)} title={tdsFor ? `TDS deposit due ${fmtDate(tdsFor.due)}` : ''}
+        footer={<><Button onClick={() => setTdsFor(null)}>Cancel</Button><Button variant="primary" onClick={saveTds}>Mark deposited</Button></>}>
+        {tdsFor && (
+          <div className="space-y-3">
+            <p className="text-[13px] text-mute"><b className="mono text-ink">{money(sum(tdsFor.rows, 'tds'))}</b> deducted from {plural(tdsFor.rows.length, 'supplier payment')} ({tdsFor.rows.map((p) => p.number).join(', ')}). This only records a deposit you made; nothing is paid from here.</p>
+            <label className="block text-[12.5px] font-semibold">Challan no. (BSR code and serial)<input className="input mt-1" value={tdsFor.challan} onChange={(e: { target: { value: string } }) => setTdsFor({ ...tdsFor, err: undefined, challan: e.target.value })} /></label>
+            <label className="block text-[12.5px] font-semibold">Deposited on<input type="date" className="input mt-1" value={tdsFor.on} onChange={(e: { target: { value: string } }) => setTdsFor({ ...tdsFor, err: undefined, on: e.target.value })} /></label>
+            {tdsFor.err && <p className="text-[12.5px] text-red-700">{tdsFor.err}</p>}
           </div>
         )}
       </Modal>

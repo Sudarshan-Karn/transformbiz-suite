@@ -261,6 +261,73 @@ export function advanceOf(p: Record<string, any>): number {
   return Math.round((Array.isArray(p.advances) ? p.advances : []).reduce((a: number, x: { amount?: number }) => a + (+x.amount! || 0), 0))
 }
 
+// ---- TDS on supplier payments ----
+/** Kinds of payment that need tax deducted at source before the supplier is paid. */
+export const TDS_KINDS = ['None', 'Goods purchase', 'Contractor work', 'Professional fees', 'Technical services', 'Machinery rent']
+/** Rates and limits as the income-tax rules set them for 2025-26 (the 1961 Act's sections 194Q, 194C, 194J and 194-I). Confirm with your accountant before relying on them. */
+const TDS_RULES: Record<string, { rate: number; noPan: number; single?: number; year?: number; overYear?: boolean }> = {
+  'Goods purchase': { rate: 0.1, noPan: 5, year: 5000000, overYear: true },
+  'Contractor work': { rate: 2, noPan: 20, single: 30000, year: 100000 },
+  'Professional fees': { rate: 10, noPan: 20, year: 50000 },
+  'Technical services': { rate: 2, noPan: 20, year: 50000 },
+  'Machinery rent': { rate: 2, noPan: 20, single: 50000 },
+}
+const TDS_BY_CATEGORY: Record<string, string> = { 'Raw Material': 'Goods purchase', Packaging: 'Goods purchase', Machinery: 'Goods purchase', Logistics: 'Contractor work', Services: 'Contractor work' }
+type Find = (vid: string) => Record<string, any> | undefined
+/** The supplier's PAN, read from its GSTIN (characters 3 to 12). */
+export const panOf = (v?: Record<string, any>) => { const g = String(v?.gstin ?? '').toUpperCase(); return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]/.test(g) ? g.slice(2, 12) : '' }
+/** Indian financial year of a date, e.g. "2026-27". */
+export const fyOf = (iso?: string) => { if (!iso) return ''; const y = +iso.slice(0, 4), s = +iso.slice(5, 7) >= 4 ? y : y - 1; return `${s}-${String(s + 1).slice(2)}` }
+/** TDS deducted in a month is deposited by the 7th of the next month; March's by 30 April. */
+export const tdsDueOf = (paidOn: string) => { const y = +paidOn.slice(0, 4), m = +paidOn.slice(5, 7); return m === 3 ? `${y}-04-30` : m === 12 ? `${y + 1}-01-07` : `${y}-${String(m + 1).padStart(2, '0')}-07` }
+export const tdsKindOf = (p: Record<string, any>, find: Find = vendorOf) => p.tdsKind || (isImport(p) ? 'None' : TDS_BY_CATEGORY[find(p.supplier)?.category] ?? 'Goods purchase')
+/** What the bill is worth for TDS: before GST, less goods sent back unless the bill already leaves them out. */
+const tdsBaseOf = (p: Record<string, any>) => { const d = debitOf(p); return Math.max(0, Math.round((+p.billAmount || 0) - (d.total > 0 && !p.billNet ? d.value : 0))) }
+/** The tax to deduct from this bill, counting this supplier's earlier bills of the same kind in the same financial year. */
+export function tdsOf(p: Record<string, any>, kind = tdsKindOf(p), list: Record<string, any>[] = getRows('purchaseOrders'), find: Find = vendorOf) {
+  const none = { kind, base: 0, rate: 0, amount: 0, note: '' }
+  if (isImport(p)) return { ...none, kind: 'None', note: 'Supplier abroad: tax on payments abroad follows a different rule, so ask your accountant.' }
+  const rule = TDS_RULES[kind]; if (!rule) return { ...none, kind: 'None' }
+  const base = tdsBaseOf(p); if (!base) return none
+  const pan = panOf(find(p.supplier)), when = String(p.billDate || todayISO()), fy = fyOf(when)
+  const rate = !pan ? rule.noPan : kind === 'Contractor work' && 'PH'.includes(pan[3]) ? 1 : rule.rate
+  const earlier = list.filter((q) => q.id !== p.id && q.supplier === p.supplier && q.billAmount && q.status !== 'Cancelled' && fyOf(q.billDate) === fy && tdsKindOf(q, find) === kind && (String(q.billDate) < when || (q.billDate === when && String(q.id) < String(p.id))))
+  const before = earlier.reduce((a, q) => a + tdsBaseOf(q), 0)
+  let taxed = 0, note = ''
+  if (rule.overYear) {
+    taxed = Math.max(0, before + base - rule.year!) - Math.max(0, before - rule.year!)
+    if (!taxed) note = `No TDS until purchases from this supplier pass ${money(rule.year!)} this year (${money(before + base)} so far), and only if your turnover last year was over ₹10 crore.`
+  } else if ((rule.single && base > rule.single) || (rule.year && before + base > rule.year)) {
+    // Once the year's total crosses the limit, TDS is due on the earlier untaxed bills too.
+    const missed = rule.year && before <= rule.year ? earlier.filter((q) => q.status === 'Paid' && !(+q.tds > 0)).reduce((a, q) => a + tdsBaseOf(q), 0) : 0
+    taxed = base + missed
+    if (missed) note = `Includes ${money(missed)} of earlier bills this year, because the yearly limit of ${money(rule.year!)} is now crossed.`
+  } else note = `Below the limit${rule.single ? ` of ${money(rule.single)} a bill` : ''}${rule.year ? `${rule.single ? ' and' : ' of'} ${money(rule.year)} a year` : ''}, so no TDS.`
+  return { kind, base: taxed, rate, amount: Math.round((taxed * rate) / 100), note: !pan && taxed ? `No PAN on file for this supplier, so the higher rate of ${rate}% applies.` : note }
+}
+/** One line for the payment screen: what to deduct and what reaches the supplier. */
+export function tdsLine(p: Record<string, any>) {
+  const t = tdsOf(p), owed = p.toPay ?? p.billTotal ?? 0
+  if (!t.amount) return t.note ? `TDS: none. ${t.note}` : ''
+  return `Deduct TDS of ${money(t.amount)} (${t.rate}% of ${money(t.base)}, ${t.kind.toLowerCase()}) and send ${money(Math.max(0, owed - t.amount))} to the supplier.${t.note ? ' ' + t.note : ''} Deposit it with the government by ${fmtDate(tdsDueOf(todayISO()))}.`
+}
+
+/** TDS deducted from supplier payments: for the challan, the quarterly return and Form 16A. */
+const tdsRegister: ExportDef = {
+  label: 'TDS on supplier payments (CSV)',
+  hint: 'One row per supplier payment this month with tax deducted: PAN, kind of payment, amount, rate, TDS, deposit due date and challan. Your accountant uses it for the challan, the quarterly TDS return (Form 26Q) and the Form 16A certificates you give suppliers.',
+  month: (r) => (r.status === 'Paid' && +r.tds > 0 && r.paidOn ? String(r.paidOn).slice(0, 7) : undefined),
+  build: (rows, m) => {
+    const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const out = [['Paid on', 'PO', 'Supplier', 'PAN', 'Kind of payment', 'Bill no.', 'Amount before GST (₹)', 'Rate %', 'TDS (₹)', 'Paid to supplier (₹)', 'Deposit due', 'Challan', 'Deposited on'].map(q).join(',')]
+    for (const p of rows.filter((p) => p.status === 'Paid' && +p.tds > 0 && String(p.paidOn).slice(0, 7) === m).sort((a, b) => String(a.paidOn).localeCompare(String(b.paidOn)))) {
+      const v = vendorOf(p.supplier), paid = p.paidAmount ?? Math.max(0, (+p.billTotal || 0) - (p.debitNote === 'Deducted from bill' && !p.billNet ? +p.debitTotal || 0 : 0) - advanceOf(p) - +p.tds)
+      out.push([fmtDate(p.paidOn), p.number, v?.name, panOf(v), p.tdsKind ?? tdsKindOf(p), p.billNo ?? '', p.tdsBase ?? '', p.tdsRate ?? '', p.tds, paid, fmtDate(tdsDueOf(p.paidOn)), p.tdsChallan ?? '', p.tdsDepositedOn ? fmtDate(p.tdsDepositedOn) : 'Not yet'].map(q).join(','))
+    }
+    return { name: `TDS_supplier_payments_${m}.csv`, text: out.join('\n') + '\n' }
+  },
+}
+
 /** Debit notes raised on returns: the GST to reverse from input credit and the amounts to get back. */
 const debitNotes: ExportDef = {
   label: 'Debit notes for returns (CSV)',
@@ -299,7 +366,7 @@ export const purchaseOrders: Entity = {
   key: 'purchaseOrders', label: 'Purchase order', plural: 'Purchase Orders', icon: 'cart', printable: true, description: 'Every order from request to payment, with GST line items, the goods received and the supplier bill checked against the PO.',
   nudge: poNudge,
   titleField: 'number', subtitleField: 'supplier', autoCode: { field: 'number', prefix: 'PO-', pad: 4 }, kanban: 'status', defaultSort: { key: 'date', dir: 'desc' },
-  exports: [purchaseRegister, landedSheet, debitNotes, purchaseAnalysis], seedAfter: ['priceLists', 'agreements'], afterWrite: (p) => { if (p.agreement) patchRow('agreements', p.agreement, {}) },
+  exports: [purchaseRegister, landedSheet, debitNotes, purchaseAnalysis, tdsRegister], seedAfter: ['priceLists', 'agreements'], afterWrite: (p) => { if (p.agreement) patchRow('agreements', p.agreement, {}) },
   actions: [
     { label: 'Approve', icon: 'check', tone: 'green', toast: 'Approved: ready to send to the supplier', when: (r) => r.status === 'Draft', patch: () => ({ status: 'Approved' }) },
     { label: 'Use the supplier’s list prices', icon: 'rupee', tone: 'green', verb: 'repriced at list on',
@@ -404,6 +471,13 @@ export const purchaseOrders: Entity = {
       form: { title: (r) => `Settle the extra advance on ${r.number}`, submit: 'Mark settled', fields: [{ key: 'advanceRef', label: 'Refund UTR, or the bill it was adjusted against', type: 'text' }],
         note: (r) => `You paid ${money(advanceOf(r))} in advance${r.status === 'Cancelled' ? ' on an order that was cancelled' : `, ${money(r.advanceExcess)} more than the bill`}. Mark it settled once ${vendorOf(r.supplier)?.name ?? 'the supplier'} refunds it or takes it off a later bill.` },
       patch: (_r, x) => ({ advanceSettled: true, advanceRef: x.advanceRef }) },
+    { label: 'Mark TDS deposited', icon: 'check', tone: 'green', verb: 'recorded the TDS deposit on', toast: 'TDS deposit recorded',
+      when: (r) => r.status === 'Paid' && +r.tds > 0 && !r.tdsChallan,
+      form: { title: (r) => `TDS deposit for ${r.number}`, submit: 'Mark deposited', fields: [{ key: 'tdsChallan', label: 'Challan no. (BSR code and serial)', type: 'text' }, { key: 'tdsDepositedOn', label: 'Deposited on', type: 'date' }],
+        defaults: () => ({ tdsDepositedOn: todayISO() }),
+        note: (r) => `${money(+r.tds)} was deducted from the payment to ${vendorOf(r.supplier)?.name ?? 'the supplier'} on ${fmtDate(r.paidOn)}. It was due to the government by ${fmtDate(tdsDueOf(r.paidOn))}; late deposit carries interest of 1.5% a month. This only records a deposit you made.`,
+        validate: (x) => !String(x.tdsChallan ?? '').trim() ? 'Add the challan number.' : !x.tdsDepositedOn ? 'Pick the date it was deposited.' : null },
+      patch: (_r, x) => ({ tdsChallan: String(x.tdsChallan).trim(), tdsDepositedOn: x.tdsDepositedOn }) },
     { label: 'Cancel PO', icon: 'flag', tone: 'red', when: (r) => ['Draft', 'Approved', 'Ordered'].includes(r.status), patch: () => ({ status: 'Cancelled' }) },
   ],
   fields: [
@@ -434,6 +508,9 @@ export const purchaseOrders: Entity = {
     f.calc('toPay', 'To pay (after debit notes and advances)', 'money', { hideInTable: true }),
     f.calc('advancePaid', 'Paid in advance (₹)', 'money', { hideInTable: true }), f.calc('advanceExcess', 'Advance to get back (₹)', 'money', { hideInTable: true }), f.hidden('advanceRef', 'Advance settled by', 'text'), f.hidden('debitRef', 'Debit note settled by', 'text'), f.ref('replaces', 'Replacement for', 'purchaseOrders', { hideInTable: true, hideInForm: true }),
     f.date('paidOn', 'Paid on', { hideInTable: true, hideInForm: true }), f.text('payRef', 'Payment reference', { hideInTable: true, hideInForm: true }),
+    f.sel('tdsKind', 'TDS type', TDS_KINDS, { hideInTable: true, hint: 'Tax you deduct from the payment and deposit with the government. Left blank, it follows the supplier’s category' }),
+    f.money('tds', 'TDS deducted (₹)', { hideInTable: true, hideInForm: true }), f.calc('tdsStatus', 'TDS deposit', 'select', { options: ['To deposit', 'Deposited'], hideInTable: true }), f.calc('tdsDueOn', 'TDS deposit due', 'date', { hideInTable: true }),
+    f.hidden('tdsChallan', 'TDS challan', 'text'), f.hidden('tdsDepositedOn', 'TDS deposited on', 'date'), f.hidden('paidAmount', 'Paid to supplier', 'money'),
     f.calc('receipt', 'Delivery', 'select', { options: ['Not received', 'Part received', 'Received in full', 'Closed short', 'Cancelled'], hideInTable: true, filter: true }),
     f.calc('match', 'Bill check', 'select', { options: ['Not received', 'Awaiting bill', 'Matched', 'Bill above PO', 'Short delivery', 'Billed for goods not received'], filter: true }),
     f.hidden('approvalDays', 'Approval days'), f.hidden('orderedOn', 'Ordered on', 'date'),
@@ -455,6 +532,7 @@ export const purchaseOrders: Entity = {
       // Checked while the order can still change; after delivery the check is kept as it stood.
       priceCheck: ['Draft', 'Approved', 'Ordered'].includes(p.status) ? (gap > 0 ? (p.agreement ? 'Above contract rate' : 'Above list price') : listed ? 'At list price' : 'No price list') : p.priceCheck, landedTotal: amount + landedOf(p),
       fxDiff: imp && +p.billFcy && +p.billFx ? Math.round(+p.billFcy * (+p.billFx - fx)) : undefined,
+      ...(p.status === 'Paid' && +p.tds > 0 && p.paidOn ? { tdsStatus: p.tdsChallan ? 'Deposited' : 'To deposit', tdsDueOn: tdsDueOf(p.paidOn) } : { tdsStatus: undefined, tdsDueOn: undefined }),
       ...(() => { const d = debitOf({ ...p, lines }), has = d.total > 0, paid = p.status === 'Paid'
         // Before payment the debit note comes off the bill; after payment it is money to get back from the supplier.
         return { returnedValue: has ? d.value : undefined, debitTotal: has ? d.total : undefined, debitNote: !has ? 'None' : p.billNet || (paid && p.paidNet) ? 'Deducted from bill' : paid ? (p.debitSettled ? 'Settled' : 'To recover') : 'Deduct from bill', ...(() => {
@@ -466,7 +544,7 @@ export const purchaseOrders: Entity = {
     }
   },
   stats: [{ label: 'Total POs', agg: 'count' }, { label: 'Spend before GST (excl. cancelled)', agg: 'sum', field: 'amount', where: (r) => r.status !== 'Cancelled', format: 'money' }, { label: 'To pay', agg: 'sum', field: 'toPay', where: (r) => isPayable(r), format: 'money' }, { label: 'Bills on hold', agg: 'sum', field: 'billAmount', where: (r) => isHeld(r), format: 'money' }],
-  seed: (r, get) => A(30).map((i) => {
+  seed: (r, get) => withSeedTds(A(30).map((i) => {
     // Older orders are paid or cancelled; recent ones are still moving, so the desk shows a realistic mix.
     const status = i < 6 ? ['Draft', 'Draft', 'Draft', 'Approved', 'Ordered', 'Ordered'][i]
       : i >= 18 ? ['Invoiced', 'Paid', 'Invoiced', 'Invoiced', 'Paid', 'Invoiced', 'Received', 'Invoiced', 'Ordered', 'Received', 'Ordered', 'Ordered'][i - 18]
@@ -524,20 +602,43 @@ export const purchaseOrders: Entity = {
       paidOn: status === 'Paid' && billDate ? cap(addDays(billDate, r.int(10, 40))) : undefined, payRef: status === 'Paid' ? `UTR HDFCR${r.int(10000000, 99999999)}` : undefined,
       orderedOn: ['Ordered', 'Received', 'Invoiced', 'Paid'].includes(status) ? addDays(date, r.int(0, 1)) : undefined,
     }
-  }),
+  }), get),
+}
+
+/** Paid demo bills carry the TDS the rules ask for; deposits whose date has passed are recorded, this month's are still to make. */
+function withSeedTds(rows: Record<string, any>[], get: (k: string) => Record<string, any>[]) {
+  const vs = get('vendors'), find: Find = (vid) => vs.find((v) => v.id === vid), t = todayISO()
+  const list: Record<string, any>[] = rows.map((x, k) => ({ ...x, id: `purchaseOrders-${k + 1}` }))
+  let n = 0
+  for (const p of [...list].filter((p) => p.status === 'Paid' && p.billAmount && p.paidOn && !isImport(p)).sort((a, b) => String(a.billDate).localeCompare(String(b.billDate)))) {
+    const kind = tdsKindOf(p, find), x = tdsOf(p, kind, list, find)
+    p.tdsKind = kind
+    if (!x.amount) continue
+    const due = tdsDueOf(p.paidOn)
+    Object.assign(p, { tds: x.amount, tdsBase: x.base, tdsRate: x.rate, ...(due < t ? { tdsChallan: `0510308 ${String(4100 + ++n * 17).padStart(5, '0')}`, tdsDepositedOn: addDays(due, -2) } : {}) })
+  }
+  return list.map(({ id: _id, ...x }) => x)
 }
 
 function payForm(mismatch: boolean) {
   return {
     title: (r: Row) => `Pay ${vendorOf(r.supplier)?.name ?? 'the supplier'} for ${r.number}`, submit: 'Record payment',
-    note: (r: Row) => `${mismatch ? 'This bill doesn’t match the PO or the goods received. ' : ''}Bill ${r.billNo}: ${money(r.billTotal || r.billAmount)} including GST${(+r.debitTotal || +r.advancePaid) && r.toPay != null ? `, less ${[+r.debitTotal ? `debit note ${money(+r.debitTotal)}` : '', +r.advancePaid ? `advance ${money(+r.advancePaid)}` : ''].filter(Boolean).join(' and ')}: pay ${money(+r.toPay)}` : ''}${r.dueOn ? `, due ${fmtDate(r.dueOn)}` : ''}. This records a payment you made from your bank; nothing is paid from here.`,
-    fields: [{ key: 'paidOn', label: 'Paid on', type: 'date' as const }, { key: 'payMode', label: 'Mode', type: 'select' as const, options: PAY_MODES }, { key: 'payRef', label: 'UTR / cheque no.', type: 'text' as const, hint: 'Not needed for cash' }],
-    defaults: () => ({ paidOn: todayISO(), payMode: 'NEFT' }),
-    validate: (x: Row) => !x.paidOn ? 'Pick the date you paid.' : !x.payMode ? 'Pick how you paid.' : x.payMode !== 'Cash' && !String(x.payRef ?? '').trim() ? 'Add the UTR or cheque number.' : null,
+    note: (r: Row) => `${mismatch ? 'This bill doesn’t match the PO or the goods received. ' : ''}Bill ${r.billNo}: ${money(r.billTotal || r.billAmount)} including GST${(+r.debitTotal || +r.advancePaid) && r.toPay != null ? `, less ${[+r.debitTotal ? `debit note ${money(+r.debitTotal)}` : '', +r.advancePaid ? `advance ${money(+r.advancePaid)}` : ''].filter(Boolean).join(' and ')}: pay ${money(+r.toPay)}` : ''}${r.dueOn ? `, due ${fmtDate(r.dueOn)}` : ''}. ${tdsLine(r) ? tdsLine(r) + ' ' : ''}This records a payment you made from your bank; nothing is paid from here.`,
+    fields: (r: Row) => [{ key: 'paidOn', label: 'Paid on', type: 'date' as const }, { key: 'payMode', label: 'Mode', type: 'select' as const, options: PAY_MODES }, { key: 'payRef', label: 'UTR / cheque no.', type: 'text' as const, hint: 'Not needed for cash' },
+      ...(isImport(r) ? [] : [{ key: 'tdsKind', label: 'TDS type', type: 'select' as const, options: TDS_KINDS }, { key: 'tds', label: 'TDS deducted (₹)', type: 'money' as const, hint: 'Leave blank to work it out from the TDS type' }])],
+    defaults: (r: Row) => ({ paidOn: todayISO(), payMode: 'NEFT', ...(isImport(r) ? {} : { tdsKind: tdsKindOf(r), tds: '' }) }),
+    validate: (x: Row, r: Row) => !x.paidOn ? 'Pick the date you paid.' : !x.payMode ? 'Pick how you paid.' : x.payMode !== 'Cash' && !String(x.payRef ?? '').trim() ? 'Add the UTR or cheque number.' : x.tds !== '' && x.tds != null && (!(+x.tds >= 0) || +x.tds > (+r.toPay || +r.billTotal || 0)) ? 'TDS can’t be more than the amount you are paying.' : null,
   }
 }
 /** A payment made after a debit note pays the bill less the note, so the note is settled by the deduction. */
-export const paidPatch = (x: Record<string, any>, r?: Record<string, any>) => ({ status: 'Paid', paidOn: x.paidOn, payRef: x.payMode === 'Cash' ? 'Cash' : `${x.payMode} ${String(x.payRef ?? '').trim()}`, ...(r && debitOf(r).total > 0 && !r.billNet ? { paidNet: true } : {}) })
+/** TDS is worked out from the TDS type unless an amount is given; what reaches the supplier is the bill less debit notes, advances and TDS. */
+export const paidPatch = (x: Record<string, any>, r?: Record<string, any>) => {
+  const base = { status: 'Paid', paidOn: x.paidOn, payRef: x.payMode === 'Cash' ? 'Cash' : `${x.payMode} ${String(x.payRef ?? '').trim()}`, ...(r && debitOf(r).total > 0 && !r.billNet ? { paidNet: true } : {}) }
+  if (!r) return base
+  const kind = x.tdsKind || tdsKindOf(r), t = tdsOf({ ...r, billDate: r.billDate || x.paidOn }, kind), given = x.tds !== '' && x.tds != null
+  const tds = given ? Math.max(0, Math.round(+x.tds)) : t.amount, tb = t.base || (given ? Math.round(+r.billAmount || 0) : 0)
+  return { ...base, tdsKind: isImport(r) ? undefined : kind, tds: tds || undefined, tdsBase: tds ? tb : undefined, tdsRate: tds ? (given && tb ? Math.round((tds / tb) * 10000) / 100 : t.rate) : undefined, paidAmount: Math.max(0, Math.round((+r.toPay || +r.billTotal || 0) - tds)) }
+}
 
 /** A new order for what didn't arrive on a short delivery, scaled from the original lines. */
 export function backorderOf(r: Record<string, any>): Partial<Row> {
@@ -756,6 +857,9 @@ export function procurementAlerts(): Alert[] {
   const overdue = po.filter((p) => isPayable(p) && dueIn(p) < 0)
   if (overdue.length) out.push({ id: `proc-overdue-${overdue.map((p) => p.id).join('.')}`, level: 'critical', title: `${overdue.length === 1 ? `The bill from ${vname(overdue[0].supplier)} is` : `${overdue.length} supplier bills are`} past due: ${money(overdue.reduce((a, p) => a + (+p.toPay || 0), 0))}`, detail: 'late payments cost you credit terms', due: overdue.map((p) => p.dueOn).sort()[0], to: '/m/procurement#payables' })
   const week = po.filter((p) => isPayable(p) && dueIn(p) >= 0 && dueIn(p) <= 7)
+  const tdsOpen = po.filter((p) => p.tdsStatus === 'To deposit'), tdsLate = tdsOpen.filter((p) => String(p.tdsDueOn) < t), tdsSoon = tdsOpen.filter((p) => String(p.tdsDueOn) >= t && daysBetween(t, p.tdsDueOn) <= 7)
+  if (tdsLate.length) out.push({ id: `proc-tds-late-${tdsLate.map((p) => p.id).join('.')}`, level: 'critical', title: `TDS of ${money(tdsLate.reduce((a, p) => a + +p.tds, 0))} deducted from supplier payments is past its deposit date`, detail: 'interest of 1.5% a month runs until it is deposited', due: tdsLate.map((p) => p.tdsDueOn).sort()[0], to: '/m/procurement#tds' })
+  if (tdsSoon.length) out.push({ id: `proc-tds-due-${tdsSoon.map((p) => p.id).join('.')}`, level: 'warn', title: `Deposit ${money(tdsSoon.reduce((a, p) => a + +p.tds, 0))} of TDS by ${fmtDate(tdsSoon.map((p) => p.tdsDueOn).sort()[0])}`, detail: `deducted from ${tdsSoon.length} supplier payment${tdsSoon.length > 1 ? 's' : ''}`, due: tdsSoon.map((p) => p.tdsDueOn).sort()[0], to: '/m/procurement#tds' })
   if (week.length) out.push({ id: `proc-due-${week.map((p) => p.id).join('.')}`, level: 'warn', title: `${money(week.reduce((a, p) => a + (+p.toPay || 0), 0))} to pay suppliers in the next 7 days`, detail: `${week.length} bill${week.length > 1 ? 's' : ''}`, due: week.map((p) => p.dueOn).sort()[0], to: '/m/procurement#payables' })
   for (const p of po.filter(isLate)) out.push({ id: `proc-late-${p.id}`, level: 'warn', title: receiptOf(p) === 'Part received' ? `The rest of ${p.number} from ${vname(p.supplier)} hasn’t arrived` : `${p.number} from ${vname(p.supplier)} hasn’t arrived`, detail: String(p.items), due: p.expected, nudge: poNudge(p), to: '/m/procurement/e/purchaseOrders' })
   const dear = po.filter((p) => ['Draft', 'Approved'].includes(p.status) && !p.agreement).map((p) => ({ p, gap: priceGapOf(p) })).filter((x) => x.gap > 0)
@@ -802,7 +906,7 @@ export const procurement: ModuleDef = {
   id: 'procurement', name: 'Purchase & Supplier Management', short: 'Procurement', icon: 'handshake', accent: "#A3245E", homeLabel: "Buying desk", quote: "I can't tell if the price I paid is fair, or which supplier is slipping.", proof: [{ big: "8–12%", label: "procurement savings" }, { big: "5 → 1", label: "day PO cycle" }],
   tagline: 'Know exactly what you pay and who delivers. Approve team requests, compare quotes, send GST purchase orders, and check every bill against the PO and the goods received before you pay.',
   problem: 'No visibility into supplier performance & pricing', results: '8–12% savings on procurement | Reduce PO cycle from 5→1 days',
-  features: ['Purchase requests', 'Quote comparison', 'Supplier price lists', 'Price history', 'Rate contracts & call-offs', 'GST purchase orders', 'Imports in foreign currency', 'Approval limits', 'Part deliveries & 3-way bill check', 'Landed costs', 'Returns & debit notes', 'Supplier advances', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
+  features: ['Purchase requests', 'Quote comparison', 'Supplier price lists', 'Price history', 'Rate contracts & call-offs', 'GST purchase orders', 'Imports in foreign currency', 'Approval limits', 'Part deliveries & 3-way bill check', 'Landed costs', 'Returns & debit notes', 'Supplier advances', 'TDS on payments', 'Bills due & payments', 'Supplier scorecards', 'Price benchmarking'],
   entities: [requisitions, purchaseOrders, quotes, agreements, priceLists, vendors, benchmarks, products],
   alerts: procurementAlerts,
   dashboard: [
