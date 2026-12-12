@@ -8,7 +8,7 @@ import {
 } from '@tb/core'
 import { payrollMod, split, lopFrom, LATE_RATE, payrollAlerts, structureFromSalary } from './payroll'
 import { CUR_FY, fyRange, bothRegimes, form16, leaveBalance, advanceDue, declOf, type TaxCalc } from './payroll-tax'
-import { bankRows, bankCsv, SALARY_ACCOUNT } from './payroll-files'
+import { bankRows, bankCsv, SALARY_ACCOUNT, salaryRegister } from './payroll-files'
 import { useDesk, Page, KeyNumbers, Mini, Nothing, Li, more, sum, by, plural, type R } from './desk'
 import { otFrom, latesIn, lateCut, OT_RATE, LATE_RULE, addDays, mondayOf, shiftOf, shiftByCode, holidayOn, OFF, SHIFT_COLORS, otPayFor } from './payroll-time'
 import { RosterPage, ImportPunches } from './payroll-time-pages'
@@ -147,7 +147,7 @@ export function PayrollHome() {
   const pr = useRows('payroll'), lv = useRows('leaves'), st = useRows('statutory'), at = useRows('attendance'), em = useRows('employees'), td = useRows('taxdecl'), ln = useRows('loans')
   const canPay = can('payroll', 'view'), canRun = can('payroll', 'edit')
   const today = todayISO()
-  const [bank, setBank] = useState(false), [advice, setAdvice] = useState(false)
+  const [bank, setBank] = useState(false), [advice, setAdvice] = useState(false), [allSlips, setAllSlips] = useState(false)
   const periods = [...new Set(by(pr, (p) => -new Date(p.payDate)).map((p) => p.period))]
   const latestPeriod = periods[0], prevPeriod = periods[1]
   const run_ = pr.filter((p) => p.period === latestPeriod), prev = pr.filter((p) => p.period === prevPeriod)
@@ -330,15 +330,17 @@ export function PayrollHome() {
       </WorkArea>
 
       <Modal open={bank} onClose={() => setBank(false)} title={`Bank transfer file: ${latestPeriod}`}
-        footer={<><Button onClick={() => { setAdvice(true); setTimeout(() => window.print(), 50) }}>Print advice letter</Button><Button variant="primary" disabled={!br.ok.length} onClick={getBankFile}>Download CSV</Button></>}>
+        footer={<><Button onClick={() => { const f = salaryRegister(run_, month); download(f.name, f.text, f.type); say('Salary register downloaded') }}>Salary register</Button><Button onClick={() => { setAdvice(false); setAllSlips(true); setTimeout(() => window.print(), 50) }}>Print all payslips</Button><Button onClick={() => { setAllSlips(false); setAdvice(true); setTimeout(() => window.print(), 50) }}>Print advice letter</Button><Button variant="primary" disabled={!br.ok.length} onClick={getBankFile}>Download CSV</Button></>}>
         <div className="space-y-3 text-ink">
           <p><b className="mono">{plural(br.ok.length, 'transfer')}</b> totalling <b className="mono">{money(bankTotal)}</b> from your {SALARY_ACCOUNT.bank} salary account: {br.ok.filter((x) => String(x.e!.ifsc).startsWith(SALARY_ACCOUNT.ifscPrefix)).length} within the bank, {br.ok.filter((x) => !String(x.e!.ifsc).startsWith(SALARY_ACCOUNT.ifscPrefix)).length} by NEFT.</p>
           {br.missing.length > 0 && <p className="text-[12.5px]" style={{ color: C.warn }}>Left out, no bank details: {br.missing.map((x) => x.e?.name ?? x.p.employee).join(', ')}. Add their account and IFSC under Employees, or pay them separately.</p>}
           {br.drafts > 0 && <p className="text-[12.5px] text-mute">{plural(br.drafts, 'draft payslip')} not in the file yet; process the run first.</p>}
+          <p className="text-[12.5px] text-mute">Print all payslips makes one page per person, ready to save as a single PDF. The salary register lists every earning and deduction for the month, for your records and inspections.</p>
           <p className="text-[12.5px] text-mute">Upload it in net banking under bulk transfers. In the demo nothing is sent; the file just downloads.</p>
         </div>
       </Modal>
       {advice && <PrintOnly><BankAdvice rows={run_} period={latestPeriod ?? ''} /></PrintOnly>}
+      {allSlips && <PrintOnly>{run_.filter((p) => p.status !== 'Draft').map((p, i) => <div key={p.id} className={i ? 'break-before-page' : ''}><PayslipSheet p={p} /></div>)}</PrintOnly>}
     </Page>
   )
 }

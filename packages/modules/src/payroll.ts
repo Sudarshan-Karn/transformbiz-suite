@@ -3,7 +3,7 @@ import { daysBetween, todayISO, getRows, patchRow } from '@tb/core'
 import { f, N, A } from './h'
 import { employees } from './common'
 import { pfEcr } from './filings'
-import { bankFile, esiFile } from './payroll-files'
+import { bankFile, esiFile, registerFile } from './payroll-files'
 import { CUR_FY, fyOf, monthlyTds, structureOf, bothRegimes, recovered, advanceDue } from './payroll-tax'
 import { exits, claims, reimbDue, payClaims } from './payroll-exit'
 import { revisions } from './payroll-revise'
@@ -89,7 +89,7 @@ const issuedOn = (ago: number) => { const d = new Date(); d.setDate(5); d.setMon
 const payroll: Entity = {
   key: 'payroll', label: 'Payslip', plural: 'Payroll Runs', icon: 'wallet', printable: true, seedAfter: ['employees', 'attendance', 'taxdecl', 'claims'], hideFrom: ['staff', 'viewer'], description: 'Auto-calculated salaries with PF, ESI, PT, TDS by tax regime and advance recovery. Visible to Owner and Manager only; staff see their own payslips under My pay.',
   titleField: 'code', subtitleField: 'employee', autoCode: { field: 'code', prefix: 'PS-', pad: 4 }, defaultSort: { key: 'payDate', dir: 'desc' },
-  exports: [bankFile, pfEcr, esiFile],
+  exports: [bankFile, pfEcr, esiFile, registerFile],
   actions: [
     { label: 'Process', icon: 'zap', tone: 'blue', when: (r) => r.status === 'Draft', patch: (r) => ({ status: 'Processed', advance: advanceDue(r.employee, r.id), lopDays: lopFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)), otHours: otFrom(getRows('attendance'), r.employee, String(r.payDate).slice(0, 7)), reimb: reimbDue(r.employee, r.payDate) }) },
     { label: 'Mark paid', icon: 'cash', tone: 'green', when: (r) => r.status === 'Processed', patch: () => ({ status: 'Paid' }) },
