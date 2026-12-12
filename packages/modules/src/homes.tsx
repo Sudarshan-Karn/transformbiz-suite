@@ -6,7 +6,7 @@ import {
   MetricRow, WorkArea, AlertList, Timeline as TimelineList, type Tone, type TimelineItem,
 } from '@tb/core'
 import { nextLevel, delegationAlerts, approveStep, rejectStep, escalateStep, stepHours, chainOf, routeFor, slaOf, ruleFor, deciderFor, cosignStep } from './delegation'
-import { decideMessage } from './decide'
+import { decideMessage, morningLists } from './decide'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -148,6 +148,19 @@ export function DelegationHome() {
             <p className="mt-3 text-[12px] text-faint">Undecided past its hours, a request moves up one level. <Link to="/m/delegation/e/approvers" className="underline">Set someone away</Link></p>
             <div className="mt-3 flex items-end justify-between"><p className="text-[12px] text-faint">Last {decided.length} decisions, in hours</p><Spark data={decided.map((r) => +r.hoursTaken)} w={120} /></div>
           </Panel>
+          {can('approvals', 'edit') && (() => { const ml = morningLists(ap, emps); return ml.length ? (
+            <Panel title="Morning lists" kicker="Each approver's requests, on WhatsApp" pad={false}>
+              <ul className="px-5">
+                {ml.map((x, i) => (
+                  <Row key={x.id} last={i === ml.length - 1}>
+                    <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{x.name}</p><p className="text-[12px] text-mute">{plural(x.count, 'request')}{x.late ? <span style={{ color: C.bad }}> · {x.late} past the limit</span> : null}</p></div>
+                    <a href={x.wa} target="_blank" rel="noreferrer" data-action className="border border-line2 px-2.5 py-1 text-[12.5px] font-medium text-mute transition hover:border-ink hover:text-ink">WhatsApp</a>
+                    <a href={x.mail} data-action className="border border-line2 px-2.5 py-1 text-[12.5px] font-medium text-mute transition hover:border-ink hover:text-ink">Email</a>
+                  </Row>
+                ))}
+              </ul>
+              <p className="px-5 pb-3 text-[12px] text-faint">Opens your WhatsApp or mail with their list and a link to each request. Nothing is sent until you press send.</p>
+            </Panel>) : null })()}
           <Recent events={events} />
       </>}>
           <Panel title="Waiting for a decision" kicker={`${pending.length} open · oldest first`} action={<span className="flex gap-4">{more('/m/delegation/p/raise', 'Raise a request')}{more('/m/delegation/e/approvals', 'All approvals →')}</span>} pad={false}>

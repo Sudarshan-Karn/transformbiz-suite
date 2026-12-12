@@ -16,6 +16,24 @@ export function decideMessage(r: R, emps: R[]) {
   return { text, to: d?.actingName || r.level.slice(3), wa: waLink(emp?.phone, text), mail: mailLink(emp?.email, `Approval needed: ${r.title}`, text) }
 }
 
+/** Everyone who has something to decide today, with their list as a WhatsApp message: approvers at each level (or their cover) and the heads of departments that also agree. */
+export function morningLists(ap: R[], emps: R[]) {
+  const pending = ap.filter((r) => r.status === 'Pending')
+  const lists = new Map<string, R[]>()
+  const add = (id: string | undefined, r: R) => { if (!id) return; lists.set(id, [...(lists.get(id) ?? []), r]) }
+  pending.forEach((r) => {
+    if (r.chainDone !== 'Yes') add(deciderFor(r.level)?.acting, r)
+    if (r.cosignBy && r.cosignStatus !== 'Agreed') add(headOf(r.cosignBy)?.id as string | undefined, r)
+  })
+  return [...lists.entries()].map(([id, rows]) => {
+    const emp = emps.find((e) => e.id === id), name = String(emp?.name ?? 'there')
+    const sorted = [...rows].sort((a, b) => stepHours(b) - stepHours(a))
+    const lines = sorted.map((r, i) => `${i + 1}. ${r.title}${+r.amount ? `, ${money(+r.amount)}` : ''}${stepHours(r) >= slaOf(r) ? ' (past its time limit)' : ''}\n${decideUrl(r.id)}`)
+    const text = `Good morning ${name.split(' ')[0]}, ${rows.length === 1 ? '1 request is' : `${rows.length} requests are`} waiting on you:\n\n${lines.join('\n\n')}\n\nEach link opens the request; approve, send back or reject in one tap.`
+    return { id, name, count: rows.length, late: sorted.filter((r) => stepHours(r) >= slaOf(r)).length, wa: waLink(emp?.phone, text), mail: mailLink(emp?.email, `${rows.length} approvals waiting on you`, text) }
+  }).sort((a, b) => b.count - a.count)
+}
+
 /** One request at a time, sized for a phone: the screen an approver lands on from a WhatsApp or email link. */
 export function DecidePage() {
   const [params, setParams] = useSearchParams()
