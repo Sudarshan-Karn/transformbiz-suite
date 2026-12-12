@@ -68,7 +68,8 @@ rmSync(tar)
 cpSync(join(root, 'node_modules'), join(src, 'node_modules'), { recursive: true, verbatimSymlinks: true })
 appendFileSync(join(src, 'packages/core/src/styles.css'), `\n:root { --tb-build: ${buildVar(lic.mark)}; }\n`)
 const html = join(src, 'apps', main, 'index.html')
-writeFileSync(html, readFileSync(html, 'utf8').replace(/(<meta charset[^>]*>)/i, `$1\n    <meta name="generator" content="tb-core ${metaVersion(lic.mark)}" />`))
+// The buyer's page title (and home-screen name) drops the demo label.
+writeFileSync(html, readFileSync(html, 'utf8').replace(/ · TransformBiz Demo<\/title>/, '</title>').replace(/(<meta charset[^>]*>)/i, `$1\n    <meta name="generator" content="tb-core ${metaVersion(lic.mark)}" />`))
 console.log(`Building ${main} for ${lic.buyer_name || lic.mark}…`)
 execFileSync(process.execPath, ['scripts/vercel-build.mjs'], { cwd: src, stdio: 'inherit', env: { ...process.env, TB_APP: main, VITE_TB_MODE: 'cloud' } })
 
@@ -109,6 +110,8 @@ Google asks for a billing account on the project. Everyday use by a small team n
 Google's free tier (Cloud Run and BigQuery both have free monthly allowances).
 
 Updates: upload the new zip and run deploy.sh again. Your records stay where they are.
+You paid a one-time fee plus setup, with no monthly fee. New features or new reports are a
+separate payment.
 
 Help: sudarshankarn.works@gmail.com or WhatsApp +91 87893 56816
 `)

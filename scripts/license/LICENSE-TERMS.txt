@@ -13,9 +13,12 @@
 4. The license check stays in. You may not remove, switch off or get around the license check, or
    remove or change the information in each copy that identifies who it was sold to.
 
-5. If these terms are broken, the license ends straight away and without refund, TransformBiz may
+5. One-time payment. You pay a one-time fee plus setup, and there is no monthly fee. New features
+   or new reports are a separate payment.
+
+6. If these terms are broken, the license ends straight away and without refund, TransformBiz may
    switch off the license key, and you must delete every copy. Each copy identifies its buyer, and
    TransformBiz may hold the buyer responsible for copies found outside their business, including
    under the Copyright Act, 1957.
 
-6. These terms are governed by the laws of India.
+7. These terms are governed by the laws of India.

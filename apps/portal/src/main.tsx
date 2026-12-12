@@ -139,7 +139,7 @@ function App() {
             <p className="kicker mb-4" style={{ color: '#e8a14a' }}>Or take the package</p>
             <h2 className="display text-[40px] font-medium leading-[1.08] sm:text-[56px]">One set of records. Every module reads from it.</h2>
             <p className="mt-6 max-w-[480px] text-[17px] leading-relaxed text-paper/70">Change a customer once and approvals, invoices, reminders and reports all see it. The 360° CRM package puts Sales, Inventory, Procurement, Payments, KPI tracker and Payroll on a shared foundation, with one login, one set of roles and one audit trail. Checklist and Delegation plug into the same records when you add them.</p>
-            <div className="mt-8 flex flex-wrap items-center gap-4"><Demo id="crm" label="Open the 360° CRM" /><a href="#pricing" className="text-[14px] text-paper/70 hover:text-paper"><b className="mono text-paper">{inr(PLANS.find((p) => p.featured)?.setup ?? 0)}</b> + {inr(PLANS.find((p) => p.featured)?.monthly ?? 0)} a month</a></div>
+            <div className="mt-8 flex flex-wrap items-center gap-4"><Demo id="crm" label="Open the 360° CRM" /><a href="#pricing" className="text-[14px] text-paper/70 hover:text-paper"><b className="mono text-paper">{inr(PLANS.find((p) => p.featured)?.setup ?? 0)}</b> one-time, no monthly fee</a></div>
           </div>
           <div><img src={`${import.meta.env.BASE_URL}shots/crm.jpg`} alt="360° CRM command centre" className="w-full border border-paper/15 shadow-2xl" loading="lazy" /></div>
         </div>
@@ -167,8 +167,8 @@ function App() {
           </ol>
           <div className="mt-14 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <div>
-              <p className="display text-[24px] font-semibold">Support</p>
-              <p className="mt-2 text-[14px] leading-relaxed text-mute">You talk to the people who set your system up, not a call centre, and there is no monthly support fee.</p>
+              <p className="display text-[24px] font-semibold">One payment</p>
+              <p className="mt-2 text-[14px] leading-relaxed text-mute">You pay a one-time fee plus setup, with no monthly fee. New features or new reports are a separate payment.</p>
             </div>
             <div>
               <p className="display text-[24px] font-semibold">Keeping your data safe</p>
@@ -248,7 +248,7 @@ function App() {
       </section>
       <footer className="mx-auto flex max-w-[1240px] flex-wrap justify-between gap-3 px-6 py-8 text-[12.5px] text-faint">
         <span>© {new Date().getFullYear()} TransformBiz · <a className="underline-offset-2 hover:underline" href={SITE} target="_blank" rel="noreferrer">transformbiz.co.in</a></span>
-        <span>Support: <a className="underline-offset-2 hover:underline" href={`https://wa.me/${store.support.whatsapp}`} target="_blank" rel="noreferrer">WhatsApp {store.support.whatsappShown}</a> · <a className="underline-offset-2 hover:underline" href={`mailto:${store.support.email}`}>{store.support.email}</a> · Demos use made-up data that resets when you reload.</span>
+        <span>Contact: <a className="underline-offset-2 hover:underline" href={`https://wa.me/${store.support.whatsapp}`} target="_blank" rel="noreferrer">WhatsApp {store.support.whatsappShown}</a> · <a className="underline-offset-2 hover:underline" href={`mailto:${store.support.email}`}>{store.support.email}</a> · Demos use made-up data that resets when you reload.</span>
       </footer>
     </div>
   )

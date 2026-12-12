@@ -1,5 +1,5 @@
 {
-  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee (setupMax makes it a range), monthly the recurring one. Set a price to null to show 'Price on consult'. modulePrices is the one-time price of each module, shown on its card and in the module showcase. Set by Sudarshan on Dec 11, 2026: 360 CRM 60,000 plus 2,500 a month; each other module 5,000 to 8,000 by how much code it carries. Dec 11 later: no monthly support charge; modules are one-time only. Dec 12: the 360° CRM package is 45,000 one-time and covers CRM, Sales, Inventory, Procurement, Payments, KPI tracker and Payroll; Checklist (workflow) and Delegation stay separate. Dec 12 later, Sudarshan: buying one by one should cost about 20 to 25% more than the package, so the seven package parts (crm360 is the 360° CRM on its own) add up to 55,000, about 22% more. package lists the ids the package covers.",
+  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee (setupMax makes it a range), monthly the recurring one. Set a price to null to show 'Price on consult'. modulePrices is the one-time price of each module, shown on its card and in the module showcase. Set by Sudarshan on Dec 11, 2026: 360 CRM 60,000 plus 2,500 a month; each other module 5,000 to 8,000 by how much code it carries. Dec 11 later: no monthly support charge; modules are one-time only. Dec 12: the 360° CRM package is 45,000 one-time and covers CRM, Sales, Inventory, Procurement, Payments, KPI tracker and Payroll; Checklist (workflow) and Delegation stay separate. Dec 12 later, Sudarshan: buying one by one should cost about 20 to 25% more than the package, so the seven package parts (crm360 is the 360° CRM on its own) add up to 55,000, about 22% more. package lists the ids the package covers. Dec 12 later, Sudarshan: no monthly fee on anything; every price is a one-time fee plus setup; new features or new reports are a separate payment. Never mention upkeep, bug fixes or maintenance.",
   "modulePrices": {
     "crm360": 10000,
     "delegation": 5000,
@@ -25,18 +25,20 @@
         "Set up around how you work today",
         "Your existing data brought in",
         "Training for each role on your team",
-        "No monthly fee"
+        "One-time payment, no monthly fee"
       ]
     },
     {
       "name": "360° CRM package",
       "for": "Seven tools on one set of records, for less than buying them one by one.",
       "setup": 45000,
-      "monthly": 2500,
+      "unit": "one-time, all seven",
+      "monthly": null,
       "featured": true,
       "includes": [
         "360° CRM, Sales, Inventory, Procurement, Payments, KPI tracker and Payroll",
         "₹10,000 less than buying the seven one by one",
+        "One-time payment, no monthly fee",
         "Up to 25 users, larger teams quoted",
         "One login, one set of roles, one audit trail",
         "Runs in your own Google Cloud: your data stays yours",
