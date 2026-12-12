@@ -58,6 +58,7 @@ export function parseMetaVersion(v) {
 export const PRODUCT_APPS = {
   // the 360° CRM package (Dec 12): Checklist (workflow-automation) and Delegation are separate products
   crm: ['crm-360', 'kpi-tracker', 'sales-workflow', 'payment-manager', 'inventory', 'procurement', 'hr-payroll'],
+  crm360: ['crm-360'],
   delegation: ['delegation'],
   kpi: ['kpi-tracker'],
   sales: ['sales-workflow'],

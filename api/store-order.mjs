@@ -32,6 +32,7 @@ const store = require('../apps/portal/src/store/store.json')
 
 const NAMES = {
   crm: '360° CRM package (CRM, Sales, Inventory, Procurement, Payments, KPI tracker, Payroll)',
+  crm360: '360° CRM on its own',
   delegation: 'Delegation System',
   kpi: 'KPI Metrics & Tracker',
   sales: 'Sales Workflow Automation',

@@ -1,21 +1,22 @@
 {
-  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee (setupMax makes it a range), monthly the recurring one. Set a price to null to show 'Price on consult'. modulePrices is the one-time price of each module, shown on its card and in the module showcase. Set by Sudarshan on Dec 11, 2026: 360 CRM 60,000 plus 2,500 a month; each other module 5,000 to 8,000 by how much code it carries. Dec 11 later: no monthly support charge; modules are one-time only. Dec 12: the 360° CRM package is 45,000 one-time and covers CRM, Sales, Inventory, Procurement, Payments, KPI tracker and Payroll; Checklist (workflow) and Delegation stay separate. The six package modules cost more bought one by one (61,000 together), so the package is the better deal. package lists the module ids the package covers.",
+  "_how": "Prices in rupees, no commas, excluding GST. setup is the one-time fee (setupMax makes it a range), monthly the recurring one. Set a price to null to show 'Price on consult'. modulePrices is the one-time price of each module, shown on its card and in the module showcase. Set by Sudarshan on Dec 11, 2026: 360 CRM 60,000 plus 2,500 a month; each other module 5,000 to 8,000 by how much code it carries. Dec 11 later: no monthly support charge; modules are one-time only. Dec 12: the 360° CRM package is 45,000 one-time and covers CRM, Sales, Inventory, Procurement, Payments, KPI tracker and Payroll; Checklist (workflow) and Delegation stay separate. Dec 12 later, Sudarshan: buying one by one should cost about 20 to 25% more than the package, so the seven package parts (crm360 is the 360° CRM on its own) add up to 55,000, about 22% more. package lists the ids the package covers.",
   "modulePrices": {
+    "crm360": 10000,
     "delegation": 5000,
-    "kpi": 8000,
+    "kpi": 6000,
     "workflow": 6000,
-    "procurement": 9000,
-    "sales": 10000,
-    "inventory": 11000,
-    "payments": 11000,
-    "payroll": 12000
+    "procurement": 7500,
+    "sales": 8000,
+    "inventory": 8000,
+    "payments": 7500,
+    "payroll": 8000
   },
   "plans": [
     {
       "name": "Single module",
       "for": "Fix the one problem that costs you most, first.",
       "setup": 5000,
-      "setupMax": 8000,
+      "setupMax": 10000,
       "unit": "one-time, per module",
       "monthly": null,
       "showModules": true,
@@ -35,7 +36,7 @@
       "featured": true,
       "includes": [
         "360° CRM, Sales, Inventory, Procurement, Payments, KPI tracker and Payroll",
-        "₹16,000 less than buying those six modules one by one",
+        "₹10,000 less than buying the seven one by one",
         "Up to 25 users, larger teams quoted",
         "One login, one set of roles, one audit trail",
         "Runs in your own Google Cloud: your data stays yours",
@@ -55,6 +56,7 @@
     }
   ],
   "package": [
+    "crm360",
     "sales",
     "inventory",
     "procurement",

@@ -19,7 +19,7 @@ code{font-family:ui-monospace,monospace;font-size:12.5px}.row{display:flex;gap:8
  <p class="muted">Get the mark with: node scripts/license/trace-copy.mjs &lt;folder, zip or web address&gt;</p></div>
  <div class="card"><h2 style="margin-top:0">Issue a key by hand</h2><div class="row">
   <input id="n_ref" placeholder="Order ref" size="14"><input id="n_name" placeholder="Buyer name"><input id="n_email" placeholder="Buyer email"><input id="n_biz" placeholder="Business">
-  <select id="n_prod"><option value="crm">360° CRM (all apps)</option><option value="delegation">Delegation</option><option value="kpi">KPI Tracker</option><option value="sales">Sales Workflow</option><option value="payments">Payment Manager</option><option value="inventory">Inventory</option><option value="procurement">Procurement</option><option value="payroll">HR Payroll</option><option value="workflow">Workflow Automation</option></select>
+  <select id="n_prod"><option value="crm">360° CRM package (seven apps)</option><option value="crm360">360° CRM on its own</option><option value="delegation">Delegation</option><option value="kpi">KPI Tracker</option><option value="sales">Sales Workflow</option><option value="payments">Payment Manager</option><option value="inventory">Inventory</option><option value="procurement">Procurement</option><option value="payroll">HR Payroll</option><option value="workflow">Workflow Automation</option></select>
   <button class="primary" onclick="issue()">Issue key</button><span id="issued"></span></div></div>
  <h2>Keys</h2><div id="keys"></div><h2>Unknown keys that tried to check in</h2><div id="unknown" class="muted"></div>
 </div>

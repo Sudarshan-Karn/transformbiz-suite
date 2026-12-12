@@ -34,6 +34,7 @@ const SUPPORT = cfg.support
 
 const PRODUCTS: Product[] = [
   ...(CRM && CRM.setup != null ? [{ id: 'crm', name: '360° CRM package', blurb: CRM.for, price: CRM.setup, monthly: CRM.monthly, accent: '#4338ca', points: CRM.includes, bundle: true }] : []),
+  ...(typeof MOD_PRICE.crm360 === 'number' ? [{ id: 'crm360', name: '360° CRM on its own', blurb: 'Customers, contacts, follow-ups and one view of each customer. Add modules later and they join the same records.', price: MOD_PRICE.crm360, monthly: null, accent: '#4338ca', points: ['Every customer, contact and follow-up in one place', 'One login, one set of roles, one audit trail', 'Modules you add later connect to the same records'] }] : []),
   ...ALL_MODULES.filter((m) => typeof MOD_PRICE[m.id] === 'number').map((m) => ({ id: m.id, name: m.name, blurb: m.tagline, price: MOD_PRICE[m.id], monthly: null, accent: m.accent, points: m.features.slice(0, 3) })),
 ]
 const BY_ID = Object.fromEntries(PRODUCTS.map((p) => [p.id, p])) as Record<string, Product>

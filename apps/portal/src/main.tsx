@@ -199,6 +199,7 @@ function App() {
               </div>
               {p.showModules && (
                 <ul className="mt-4 divide-y divide-line border-y border-line text-[13.5px]">
+                  {MOD_PRICE.crm360 ? <li className="flex items-center justify-between gap-3 py-1.5"><span className="flex items-center gap-2"><i className="h-2 w-2 rounded-full" style={{ background: '#4338ca' }} />360° CRM on its own</span><span className="mono font-medium">{inr(MOD_PRICE.crm360)}</span></li> : null}
                   {mods.filter((x) => MOD_PRICE[x.id]).map((x) => <li key={x.id} className="flex items-center justify-between gap-3 py-1.5"><span className="flex items-center gap-2"><i className="h-2 w-2 rounded-full" style={{ background: x.accent }} />{x.name}</span><span className="mono font-medium">{inr(MOD_PRICE[x.id])}</span></li>)}
                 </ul>
               )}
