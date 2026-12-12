@@ -4,9 +4,10 @@ import {
   useRows, getEntity, save, useAuth, permsFor, Link, Badge, Panel, PageHeader, Modal, Button, C,
   MetricRow, WorkArea, Timeline, waLink, mailLink, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel,
 } from '@tb/core'
-import type { TimelineItem } from '@tb/core'
+import type { TimelineItem, Row } from '@tb/core'
 import { payProfile, health, reminderText, statementText } from './collect'
 import { CALL_OUTCOMES } from './crm-data'
+import { duplicatesOf, linkedTo, mergeCustomers } from './crm-merge'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -77,7 +78,7 @@ export function Customer360() {
 
 function Profile({ c }: { c: R }) {
   const invoices = useRows('invoices'), payments = useRows('payments'), quotes = useRows('quotations'), leads = useRows('leads')
-  const reminders = useRows('reminders'), acts = useRows('activities'), followUps = useRows('followUps'), allPeople = useRows('contacts')
+  const reminders = useRows('reminders'), acts = useRows('activities'), followUps = useRows('followUps'), allPeople = useRows('contacts'), allCustomers = useRows('customers')
   const { can, run, flash, toast, user } = useAct()
   const p = payProfile(c.id, invoices)
   const mine = invoices.filter((i) => i.customer === c.id), ids = new Set(mine.map((i) => i.id))
@@ -96,6 +97,8 @@ function Profile({ c }: { c: R }) {
   // A call in progress: started by the Call button, ended by logging how it went.
   const [call, setCall] = useState<null | { start: number; who: string; outcome: string; note: string; next: string }>(null)
   const people = getEntity('contacts') ? allPeople.filter((x) => x.customer === c.id) : []
+  const dups = can('customers', 'edit') ? duplicatesOf(c as Row, allCustomers) : []
+  const [merge, setMerge] = useState<null | R>(null)
   const [person, setPerson] = useState<null | { name: string; role: string; phone: string; email: string }>(null)
   const [, setTick] = useState(0)
   useEffect(() => { if (!call) return; const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t) }, [call])
@@ -142,6 +145,12 @@ function Profile({ c }: { c: R }) {
     if (call.next && open[0] && can('followUps')) run('followUps', { title: `${call.outcome === 'Connected' ? 'Next step' : 'Call again'} with ${c.name}`, lead: open[0].id, type: 'Call', dueDate: call.next, assignee: open[0].owner, status: 'Open' }, `Call logged, and ${call.outcome === 'Connected' ? 'next step' : 'a retry'} booked for ${fmtDate(call.next)}`)
     setCall(null)
   }
+  const doMerge = () => {
+    if (!merge || !user) return
+    const n = mergeCustomers(c.id, merge.id, user.name)
+    flash(`${merge.name} merged into ${c.name}${n ? `: ${plural(n, 'record')} moved` : ''}`)
+    setMerge(null)
+  }
   const addPerson = () => {
     if (!person?.name.trim()) return
     run('contacts', { customer: c.id, name: person.name.trim(), role: person.role, phone: person.phone.trim() || undefined, email: person.email.trim() || undefined }, `${person.name.trim()} added to ${c.name}`)
@@ -169,6 +178,14 @@ function Profile({ c }: { c: R }) {
         footer={<><Button onClick={() => setModal(null)}>Cancel</Button><Button variant="primary" onClick={send}>{c.phone ? 'Open in WhatsApp' : modal?.kind === 'remind' ? 'Mark as sent' : 'Mark as shared'}</Button></>}>
         <p className="mb-2 text-[12.5px]">This is the exact message the customer gets. You can edit it. The button opens your own WhatsApp with it typed in, and you press send there.</p>
         <textarea value={modal?.body ?? ''} onChange={(e) => modal && setModal({ ...modal, body: e.target.value })} rows={10} className="input !text-[13px]" />
+      </Modal>
+      <Modal open={!!merge} onClose={() => setMerge(null)} title={`Merge ${merge?.name ?? ''} into ${c.name}?`}
+        footer={<><Button onClick={() => setMerge(null)}>Cancel</Button><Button variant="danger" onClick={doMerge}>Merge</Button></>}>
+        {merge && (() => { const l = linkedTo(merge.id); return (<div className="space-y-2 text-[13px]">
+          <p>{l.length ? <>Everything linked to {merge.name} moves to {c.name}: {l.map((x) => `${x.n} ${x.label}`).join(', ')}.</> : <>{merge.name} has nothing linked to it.</>}</p>
+          <p>Details missing here, like a GSTIN or email, are copied over from {merge.name}. Then {merge.name} ({merge.code}) is removed from the customer list.</p>
+          <p className="font-medium" style={{ color: C.bad }}>This can't be undone.</p>
+        </div>) })()}
       </Modal>
       <Modal open={dealOpen} onClose={() => setDealOpen(false)} title={`New deal with ${c.name}`}
         footer={<><Button onClick={() => setDealOpen(false)}>Cancel</Button><Button variant="primary" onClick={addDeal} disabled={!(+dealValue > 0)}>Add to pipeline</Button></>}>
@@ -205,6 +222,13 @@ function Profile({ c }: { c: R }) {
         </p>
         <p className="mt-2 text-[12.5px] text-mute">Health is based on: {h.why.join('; ')}.</p>
       </section>
+
+      {dups.length > 0 && (
+        <section className="card flex flex-wrap items-center gap-3 p-4" style={{ borderColor: C.warn }}>
+          <p className="min-w-0 flex-1 text-[13.5px]"><b>Possible duplicate.</b> {dups.slice(0, 3).map((d) => `${d.row.name} (${d.row.code}, ${d.why})`).join('; ')} may be the same business.</p>
+          {dups.slice(0, 2).map((d) => <Button key={d.row.id} onClick={() => setMerge(d.row)}>Merge {d.row.code} into this one</Button>)}
+        </section>
+      )}
 
       {call && (
         <section className="card p-5" aria-live="polite" style={{ borderColor: 'color-mix(in srgb, var(--accent) 35%, transparent)' }}>

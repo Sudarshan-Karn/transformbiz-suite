@@ -4,6 +4,7 @@ import { useRows, useAuth, getEntity, permsFor, save, Link, Panel, Brief, Hl, C,
 import type { Alert, TimelineItem } from '@tb/core'
 import { ALL_MODULES } from './index'
 import { payProfile, health } from './collect'
+import { duplicatePairs } from './crm-merge'
 
 type R = Record<string, any>
 const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
@@ -47,6 +48,7 @@ export function CrmHome() {
   const alerts: Alert[] = [
     ...risky.filter((s) => s.h.label === 'At risk').map((s) => ({ id: `crm-risk-${s.c.id}`, level: 'warn' as const, title: `${s.c.name} is at risk`, detail: s.h.why[0], module: 'CRM', to: `/m/sales/p/customer-360?c=${s.c.id}` })),
   ]
+  for (const d of duplicatePairs(customers).slice(0, 5)) alerts.push({ id: `crm-dup-${d.a.id}-${d.b.id}`, level: 'info', title: `${d.a.name} and ${d.b.name} may be the same customer`, detail: `Both have the ${d.why.replace('same ', '')}. Merge them on Customer 360.`, module: 'CRM', to: `/m/sales/p/customer-360?c=${d.a.id}` })
   for (const m of ALL_MODULES) { if (!m.alerts) continue; try { for (const a of m.alerts()) alerts.push({ module: m.short, ...a }) } catch { /* one module's bug must not break the page */ } }
   const custName = (invId: string) => customers.find((c) => c.id === invoices.find((i) => i.id === invId)?.customer)?.name
   const events: TimelineItem[] = [

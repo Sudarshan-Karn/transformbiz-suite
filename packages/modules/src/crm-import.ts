@@ -32,8 +32,8 @@ const COLS: Record<string, string[]> = {
 }
 const TYPES = ['Retail', 'Wholesale', 'Distributor', 'Export']
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/
-const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/\b(pvt|private|ltd|limited|llp|co|company|the)\b\.?/g, '').replace(/[^a-z0-9]/g, '')
-const tenDigits = (s: unknown) => String(s ?? '').replace(/\D/g, '').slice(-10)
+export const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/\b(pvt|private|ltd|limited|llp|co|company|the)\b\.?/g, '').replace(/[^a-z0-9]/g, '')
+export const tenDigits = (s: unknown) => String(s ?? '').replace(/\D/g, '').slice(-10)
 
 /** Brings customers in from another CRM or a spreadsheet, and leaves out anyone already on the list. */
 export const customerImporter: Importer = {
