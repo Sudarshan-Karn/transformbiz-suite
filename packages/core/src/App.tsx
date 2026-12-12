@@ -11,6 +11,8 @@ import { EntityPage } from './EntityPage'
 import { ActivityPage, SettingsPage, TeamPage } from './Admin'
 import { icon } from './icons'
 import { Avatar } from './ui'
+import { LicenseGate } from './LicenseGate'
+import { appId } from './license'
 import { Brief, Hl, Panel } from './viz'
 import { cn, moneyCompact, todayISO, daysBetween } from './util'
 import './styles.css'
@@ -304,7 +306,7 @@ export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: bool
   return function App() {
     return (
       <BrowserRouter>
-        <Boundary><AuthProvider ns={opts.ns}><Gate mods={opts.modules} suite={suite} home={opts.home} /></AuthProvider></Boundary>
+        <Boundary><LicenseGate app={appId(opts.ns)}><AuthProvider ns={opts.ns}><Gate mods={opts.modules} suite={suite} home={opts.home} /></AuthProvider></LicenseGate></Boundary>
       </BrowserRouter>
     )
   }

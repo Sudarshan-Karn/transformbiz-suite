@@ -1,0 +1,4 @@
+{
+  "_how": "License check for sold copies. Leave mode \"off\" in this repo: the demo sites never check a license. scripts/license/package-for-buyer.mjs writes a copy of this file with mode \"on\", the buyer's key, their mark, the key server's address and its public key. See LICENSING.md.",
+  "mode": "off"
+}

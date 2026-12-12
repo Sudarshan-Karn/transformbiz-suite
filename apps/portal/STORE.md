@@ -49,6 +49,8 @@ To send emails automatically:
 | `STORE_DELIVERY_NOTE` | optional: text for the "payment confirmed" email, e.g. how to get the code |
 | `STORE_SITE_URL` | optional: site address for confirm links, e.g. `https://transformbiz-suite-one.vercel.app` |
 | `ORDER_WEBHOOK_URL` | optional: every order is POSTed here as JSON (see below) |
+| `LICENSE_SERVER_URL` | optional: the license key server; with the next line, confirming a payment issues the buyer's key (see `LICENSING.md`) |
+| `LICENSE_ADMIN_TOKEN` | optional: the key server's admin token |
 
 4. Redeploy (the next merge to `main` does this).
 

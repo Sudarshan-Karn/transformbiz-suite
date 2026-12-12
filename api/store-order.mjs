@@ -19,6 +19,9 @@
 //   STORE_SITE_URL      optional; the site address used in confirm links (defaults to the request's host)
 //   ORDER_WEBHOOK_URL   optional; each order is POSTed here as JSON (e.g. a Google Apps Script
 //                       web app that appends a row to a Sheet)
+//   LICENSE_SERVER_URL  optional; the license key server (services/license-server). With
+//   LICENSE_ADMIN_TOKEN  its admin token, confirming a payment issues the buyer's license key
+//                       and puts it in the payment-confirmed email. See LICENSING.md.
 
 import { createRequire } from 'node:module'
 import { createHmac, timingSafeEqual } from 'node:crypto'
@@ -40,6 +43,23 @@ const NAMES = {
 }
 
 const env = process.env
+const PRODUCT_BY_NAME = Object.fromEntries(Object.entries(NAMES).map(([id, n]) => [n, id]))
+
+/** Issues (or, for an order that already has one, finds) the buyer's license key. */
+async function issueLicense(d) {
+  if (!env.LICENSE_SERVER_URL || !env.LICENSE_ADMIN_TOKEN) return null
+  const products = Array.isArray(d.p) && d.p.length ? d.p : String(d.i || '').split(', ').map((n) => PRODUCT_BY_NAME[n]).filter(Boolean)
+  try {
+    const r = await fetch(`${env.LICENSE_SERVER_URL.replace(/\/$/, '')}/v1/admin/keys`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.LICENSE_ADMIN_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order_ref: d.r, buyer_name: d.n, buyer_email: d.e, business: d.b || '', products, notes: `UPI ${d.u}, ${inr(d.t)}` }),
+    })
+    if (!r.ok) { console.error('store-order: license failed', r.status, (await r.text()).slice(0, 200)); return { error: `the key server answered ${r.status}` } }
+    const k = await r.json()
+    return k.key ? { key: k.key } : { error: 'the key server sent no key' }
+  } catch (e) { console.error('store-order: license error', e?.message); return { error: 'the key server could not be reached' } }
+}
 const BRAND = store.brand || 'TransformBiz'
 const inr = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -175,15 +195,21 @@ export default async function handler(req, res) {
     const d = verify(body.c, body.s)
     if (!d) return page(res, 400, 'Link not valid', '<p>This confirm link is not valid.</p>')
     const note = clean(env.STORE_DELIVERY_NOTE, 2000)
+    const lic = await issueLicense(d)
+    const keyHtml = lic?.key ? `<p>Your license key is <b style="font-family:monospace">${esc(lic.key)}</b>. Your app checks it each time it starts. It is tied to the web address you first open the app on, so open it on its real address first. Please keep the app and the key within your business, as the license terms that come with the app explain.</p>` : ''
+    const keyText = lic?.key ? `\n\nYour license key is ${lic.key}. Your app checks it each time it starts. It is tied to the web address you first open the app on, so open it on its real address first. Please keep the app and the key within your business, as the license terms that come with the app explain.` : ''
+    const keyNote = lic?.key
+      ? `<p>License key <b style="font-family:monospace">${esc(lic.key)}</b> issued. Make their zip with:<br><code>node scripts/license/package-for-buyer.mjs --key ${esc(lic.key)}</code></p>`
+      : lic?.error ? `<p style="color:#c42b2b">No license key was issued: ${esc(lic.error)}. Issue one on your key server's admin page.</p>` : ''
     const sent = await sendMail({
       to: d.e, replyTo: env.STORE_OWNER_EMAIL,
       subject: `Payment confirmed for your ${BRAND} order ${d.r}`,
-      html: wrap(`<p>Hi ${esc(String(d.n).split(' ')[0])},</p><p>We have received your payment of <b>${inr(d.t)}</b> for order ${esc(d.r)} (${esc(d.i)}). Thank you.</p>${note ? `<p>${esc(note).replace(/\n/g, '<br>')}</p>` : '<p>We will be in touch shortly with your app code, the deployment guide and a time for your setup call.</p>'}<p>Just reply to this email if you have any questions.</p><p>${esc(store.payeeName)}<br>${esc(BRAND)}</p>`),
-      text: `Hi ${String(d.n).split(' ')[0]},\n\nWe have received your payment of ${inr(d.t)} for order ${d.r} (${d.i}). Thank you.\n\n${note || 'We will be in touch shortly with your app code, the deployment guide and a time for your setup call.'}\n\nJust reply to this email if you have any questions.\n\n${store.payeeName}\n${BRAND}`,
+      html: wrap(`<p>Hi ${esc(String(d.n).split(' ')[0])},</p><p>We have received your payment of <b>${inr(d.t)}</b> for order ${esc(d.r)} (${esc(d.i)}). Thank you.</p>${keyHtml}${note ? `<p>${esc(note).replace(/\n/g, '<br>')}</p>` : '<p>We will be in touch shortly with your app code, the deployment guide and a time for your setup call.</p>'}<p>Just reply to this email if you have any questions.</p><p>${esc(store.payeeName)}<br>${esc(BRAND)}</p>`),
+      text: `Hi ${String(d.n).split(' ')[0]},\n\nWe have received your payment of ${inr(d.t)} for order ${d.r} (${d.i}). Thank you.${keyText}\n\n${note || 'We will be in touch shortly with your app code, the deployment guide and a time for your setup call.'}\n\nJust reply to this email if you have any questions.\n\n${store.payeeName}\n${BRAND}`,
     })
     return sent
-      ? page(res, 200, 'Confirmed', `<p><b>Done.</b> ${esc(d.e)} has been told that payment for ${esc(d.r)} is confirmed.</p>`)
-      : page(res, 502, 'Not sent', '<p>The email could not be sent. Check RESEND_API_KEY and STORE_FROM_EMAIL in Vercel, or reply to the buyer from the order email.</p>')
+      ? page(res, 200, 'Confirmed', `<p><b>Done.</b> ${esc(d.e)} has been told that payment for ${esc(d.r)} is confirmed.</p>${keyNote}`)
+      : page(res, 502, 'Not sent', `<p>The email could not be sent. Check RESEND_API_KEY and STORE_FROM_EMAIL in Vercel, or reply to the buyer from the order email.</p>${keyNote}`)
   }
 
   // New order
@@ -210,7 +236,7 @@ export default async function handler(req, res) {
 
   let confirmUrl = ''
   if (env.STORE_SECRET) {
-    const c = Buffer.from(JSON.stringify({ r: ref, n: buyer.name, e: buyer.email, t: o.total, u: utr, i: o.items.map((x) => x.name).join(', ') })).toString('base64url')
+    const c = Buffer.from(JSON.stringify({ r: ref, n: buyer.name, e: buyer.email, b: buyer.business, t: o.total, u: utr, i: o.items.map((x) => x.name).join(', '), p: o.items.map((x) => x.id) })).toString('base64url')
     confirmUrl = `${origin}/api/store-order?c=${c}&s=${sign(c)}`
   }
 

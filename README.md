@@ -38,6 +38,11 @@ npm run typecheck
 ## Deploy (Vercel)
 Each folder in `apps/` is its own Vercel project: set **Root Directory** to `apps/<name>`; the app's `vercel.json` handles the build and SPA rewrites.
 
+## Selling copies
+
+Sold copies carry a license key tied to the buyer's web address and a hidden buyer mark. The demos
+here never check a license. See [LICENSING.md](LICENSING.md).
+
 ## Branches and deploys
 
 - Work on `dev`. Pushes to `dev` (or any branch other than `main`) do not deploy, because every `vercel.json` sets `git.deploymentEnabled` to `main` only.

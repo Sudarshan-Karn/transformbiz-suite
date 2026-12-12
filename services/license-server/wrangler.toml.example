@@ -1,0 +1,24 @@
+# Copy to wrangler.toml, fill in, then: npx wrangler deploy
+name = "tb-license"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-01"
+
+# Choose ONE database.
+# A) Cloudflare D1: npx wrangler d1 create tb-licenses, paste the id it prints here,
+#    then: npx wrangler d1 execute tb-licenses --remote --file=schema.d1.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "tb-licenses"
+database_id = "PASTE-D1-DATABASE-ID"
+
+# B) Supabase: delete the [[d1_databases]] block above, run schema.supabase.sql in Supabase, then:
+#    npx wrangler secret put SUPABASE_URL          (https://<project>.supabase.co)
+#    npx wrangler secret put SUPABASE_SERVICE_KEY  (Project settings > API > service_role key; never put it in the apps)
+
+[vars]
+TOKEN_DAYS = "7"            # days a copy keeps working without reaching this server
+DEFAULT_MAX_DOMAINS = "2"   # web addresses a new key may run on (e.g. its vercel.app address and its own domain)
+
+# Secrets (not in this file):
+#   npx wrangler secret put SIGNING_KEY   (the "private" JSON from: node scripts/license/make-keys.mjs)
+#   npx wrangler secret put ADMIN_TOKEN   (any long random string; also goes in Vercel as LICENSE_ADMIN_TOKEN)
