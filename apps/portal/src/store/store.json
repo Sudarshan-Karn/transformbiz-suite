@@ -1,20 +1,27 @@
 {
-  "_how": "Settings for the buy page (/store). Prices come from ../pricing.json. upiId and payeeName are where buyers pay. gstPercent is added on top of the price at checkout (0 = no GST added). included is the 'What you get' list shown on the store, in the setup email and on the order screen; edit the wording freely.",
+  "_how": "Settings for the buy page (/store). Prices come from ../pricing.json. upiId and payeeName are where buyers pay. gstPercent is added on top of the price at checkout (0 = no GST added). included is the 'What you get' list shown on the store, in the setup email and on the order screen; edit the wording freely. support is the WhatsApp number and email shown on the store and in the setup email.",
   "upiId": "sudarshan-karn@ptyes",
   "payeeName": "Sudarshan Kumar Karn",
   "brand": "TransformBiz",
   "gstPercent": 0,
   "included": [
-    "The complete app code for what you buy, yours to keep and run on your own hosting",
-    "A step-by-step guide to put it live on your own account (a free Vercel account is enough to start)",
-    "A setup call where we set it up around how you work today",
+    "A licensed copy of the software for what you buy, set up in your own Google Cloud project",
+    "Your records stay in BigQuery in your own Google Cloud: the data is yours to keep, query and export",
+    "Your team signs in with their Google Workspace accounts",
+    "One upload and one command to put it live, with a setup call if you want help",
     "Help bringing your existing data in, and training for each role on your team",
-    "No monthly fee for single modules"
+    "No monthly fee for single modules",
+    "The software stays licensed to your business: it can't be copied or resold"
   ],
   "nextSteps": [
     "We match your UPI payment with the reference you entered.",
-    "Once it is confirmed, you get an email with the app code and the deployment guide.",
-    "We book a setup call with you to put it live and bring your data in.",
-    "Reply to the setup email any time with questions."
-  ]
+    "Once it is confirmed, you get an email with your license key, your install file and the setup steps.",
+    "We book a setup call with you to put it live in your Google Cloud and bring your data in.",
+    "Reply to the setup email or message us on WhatsApp any time with questions."
+  ],
+  "support": {
+    "email": "sudarshankarn.works@gmail.com",
+    "whatsapp": "918789356816",
+    "whatsappShown": "+91 87893 56816"
+  }
 }

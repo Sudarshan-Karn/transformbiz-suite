@@ -1,0 +1,31 @@
+{
+  "_how": "The founder note and the stories on the showcase page. Every story with \"sample\": true is shown with a 'Sample story' label and a line saying it is an example, not a client. Replace them with real client stories (and set sample to false) once a client agrees to be named. Edit the founder text freely.",
+  "founder": {
+    "name": "Sudarshan Kumar Karn",
+    "role": "Founder, TransformBiz",
+    "note": "I build TransformBiz for owner-run Indian businesses that still run on WhatsApp groups, Excel sheets and memory. Every module is set up around how your team already works, and your records stay in your own Google Cloud."
+  },
+  "stories": [
+    {
+      "sample": true,
+      "business": "A packaging maker in Pune, 40 staff",
+      "modules": ["Payments", "Sales"],
+      "before": "Payment follow-ups lived in the owner's phone, and dues past 60 days kept growing.",
+      "after": "Reminders go out on WhatsApp from each invoice, and the owner checks one list of who owes what every morning."
+    },
+    {
+      "sample": true,
+      "business": "A spare-parts distributor in Rajkot, 25 staff",
+      "modules": ["Inventory", "Procurement"],
+      "before": "Fast-moving parts ran out while slow ones filled the godown.",
+      "after": "Reorder alerts flag parts below their level, and purchase orders are raised from the alert with the last price shown."
+    },
+    {
+      "sample": true,
+      "business": "A garment unit in Tiruppur, 120 staff",
+      "modules": ["Payroll", "Delegation"],
+      "before": "Attendance came from three registers and salary took four days to settle.",
+      "after": "Attendance, overtime and advances land in one place, and every task has an owner and a due date the manager can see."
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import { salesAlerts } from './alerts'
 import { createElement } from 'react'
 import type { Entity, ModuleDef, Row } from '@tb/core'
-import { daysBetween, todayISO, refLabel, money, fmtDate, getRows } from '@tb/core'
+import { daysBetween, todayISO, refLabel, money, fmtDate, getRows, SELLER, demoOnly } from '@tb/core'
 import { f, N, id, A } from './h'
 import { employees, customers, invoices, products, CATALOG, LINE_FIELDS, lineTotals, sampleLines } from './common'
 import { activities } from './crm-data'
@@ -21,7 +21,7 @@ import { leadNudge, toCustomer, toPerson } from './nudge'
 function quoteText(q: Row) {
   const t = lineTotals(q), tax = t.igst ? `IGST ${money(t.igst)}` : `CGST ${money(t.cgst)} + SGST ${money(t.sgst)}`
   const items = t.lines.map((l) => `- ${l.item} (HSN ${l.hsn || '—'}): ${l.qty} ${l.unit ?? ''} × ${money(l.rate)} + ${l.gstRate}% GST`).join('\n')
-  return `Subject: Quotation ${q.number ?? ''} from TransformBiz Demo Pvt. Ltd.\n\nDear ${refLabel('customers', q.customer)} team,\n\nThank you for your enquiry. Our quotation:\n\n${items}\n\nTaxable value ${money(t.amount)}, ${tax}, total ${money(t.total)}.${q.validUntil ? ` Prices are valid until ${fmtDate(q.validUntil)}.` : ''}\n\nRegards,\nSales, TransformBiz Demo Pvt. Ltd.`
+  return `Subject: Quotation ${q.number ?? ''} from ${SELLER.name}\n\nDear ${refLabel('customers', q.customer)} team,\n\nThank you for your enquiry. Our quotation:\n\n${items}\n\nTaxable value ${money(t.amount)}, ${tax}, total ${money(t.total)}.${q.validUntil ? ` Prices are valid until ${fmtDate(q.validUntil)}.` : ''}\n\nRegards,\nSales, ${SELLER.name}`
 }
 
 const SOURCES = ['Website', 'Referral', 'IndiaMART', 'TradeIndia', 'JustDial', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer', 'Spreadsheet import']
@@ -127,8 +127,8 @@ const quotations: Entity = {
   nudge: (r) => toCustomer(r.customer, `Quotation ${r.number}`, `Following up on our quotation ${r.number} for ${money(+r.total || 0)}${r.validUntil ? `, valid until ${fmtDate(r.validUntil)}` : ''}. Shall we go ahead with the order, or is there anything you would like changed?`, `Quote ${r.number}`),
   titleField: 'number', subtitleField: 'customer', autoCode: { field: 'number', prefix: 'QT-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
   actions: [
-    { label: 'Send to customer', icon: 'send', tone: 'blue', toast: 'Marked as sent (demo: nothing left your browser)', when: (r) => r.status === 'Draft',
-      form: { title: (r) => `Preview: email for ${r.number}`, submit: 'Mark as sent', note: 'This is the email the customer gets, with the printable quotation attached. In the demo nothing is sent.',
+    { label: 'Send to customer', icon: 'send', tone: 'blue', toast: demoOnly('x') ? 'Marked as sent (demo: nothing left your browser)' : 'Marked as sent', when: (r) => r.status === 'Draft',
+      form: { title: (r) => `Preview: email for ${r.number}`, submit: 'Mark as sent', note: 'This is the email the customer gets, with the printable quotation attached.' + demoOnly(' In the demo nothing is sent.'),
         fields: [{ key: 'body', label: 'Email', type: 'textarea', hint: 'preview' }], defaults: (r) => ({ body: quoteText(r) }) },
       patch: () => ({ status: 'Sent' }) },
     { label: 'Mark accepted', icon: 'check', tone: 'green', when: (r) => r.status === 'Sent', patch: () => ({ status: 'Accepted' }) },

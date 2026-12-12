@@ -1,5 +1,5 @@
 // HR Payroll: Form 12BB, the statement of claims an employee gives the employer for TDS (rule 26C).
-import { useRows, money, todayISO, SELLER, type Row } from '@tb/core'
+import { useRows, money, todayISO, SELLER, demoOnly, type Row } from '@tb/core'
 import { declOf } from './payroll-tax'
 
 /** Rent above ₹1 lakh a year needs the landlord's PAN on Form 12BB. */
@@ -40,7 +40,7 @@ export function Form12BBSheet({ emp, decl }: { emp: string; decl?: Row }) {
         <div><p>Place: ____________________</p><p className="mt-3">Date: ____________________</p><p className="mt-3">Designation: {e?.designation ?? ''}</p></div>
         <div className="self-end"><div className="border-t border-black pt-1">Signature of the employee</div><p className="mt-1">Full name: {e?.name ?? ''}</p></div>
       </div>
-      <p className="mt-8 text-[11px] text-stone-500">Prepared {todayISO()} from the declaration in My pay. The employee checks it, signs it and hands it in with the proofs. Sample data from the TransformBiz demo.</p>
+      <p className="mt-8 text-[11px] text-stone-500">Prepared {todayISO()} from the declaration in My pay. The employee checks it, signs it and hands it in with the proofs.{demoOnly(' Sample data from the TransformBiz demo.')}</p>
     </div>
   )
 }

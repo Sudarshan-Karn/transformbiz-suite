@@ -31,7 +31,7 @@ const pricing = require('../apps/portal/src/pricing.json')
 const store = require('../apps/portal/src/store/store.json')
 
 const NAMES = {
-  crm: '360° CRM (all eight modules)',
+  crm: '360° CRM package (CRM, Sales, Inventory, Procurement, Payments, KPI tracker, Payroll)',
   delegation: 'Delegation System',
   kpi: 'KPI Metrics & Tracker',
   sales: 'Sales Workflow Automation',
@@ -78,7 +78,8 @@ function catalogue() {
 function priceOrder(ids) {
   const cat = catalogue()
   let list = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((id) => cat[id])
-  if (list.includes('crm')) list = ['crm'] // the 360° CRM already includes every module
+  // the 360° CRM package covers six modules; Checklist and Delegation are bought on their own
+  if (list.includes('crm')) { const pkg = new Set(pricing.package || []); list = list.filter((id) => id === 'crm' || !pkg.has(id)) }
   const items = list.map((id) => cat[id])
   const subtotal = items.reduce((s, x) => s + x.price, 0)
   const gstPercent = Number(store.gstPercent) || 0
@@ -129,8 +130,8 @@ function buyerEmail(o, b, ref, utr) {
 <p style="margin:16px 0 4px"><b>Order ${esc(ref)}</b> · UPI reference ${esc(utr)}</p>${itemsHtml(o)}
 <p style="margin:18px 0 4px"><b>What happens next</b></p><ol style="margin:0;padding-left:20px">${steps}</ol>
 <p style="margin:18px 0 4px"><b>What you get</b></p><ul style="margin:0;padding-left:20px">${included}</ul>
-<p style="margin-top:18px">Just reply to this email if you have any questions.</p><p>${esc(store.payeeName)}<br>${esc(BRAND)}</p>`),
-    text: `Hi ${first},\n\nThank you for your order. We have your payment reference and are confirming the payment now. Your access and setup follow as soon as it is confirmed.\n\nOrder ${ref} · UPI reference ${utr}\n${itemsText(o)}\n\nWhat happens next\n${(store.nextSteps || []).map((x, i) => `${i + 1}. ${x}`).join('\n')}\n\nWhat you get\n${(store.included || []).map((x) => `- ${x}`).join('\n')}\n\nJust reply to this email if you have any questions.\n\n${store.payeeName}\n${BRAND}`,
+<p style="margin-top:18px">Just reply to this email if you have any questions${store.support?.whatsappShown ? `, or WhatsApp us on ${esc(store.support.whatsappShown)}` : ''}.</p><p>${esc(store.payeeName)}<br>${esc(BRAND)}</p>`),
+    text: `Hi ${first},\n\nThank you for your order. We have your payment reference and are confirming the payment now. Your access and setup follow as soon as it is confirmed.\n\nOrder ${ref} · UPI reference ${utr}\n${itemsText(o)}\n\nWhat happens next\n${(store.nextSteps || []).map((x, i) => `${i + 1}. ${x}`).join('\n')}\n\nWhat you get\n${(store.included || []).map((x) => `- ${x}`).join('\n')}\n\nJust reply to this email if you have any questions${store.support?.whatsappShown ? `, or WhatsApp us on ${store.support.whatsappShown}` : ''}.\n\n${store.payeeName}\n${BRAND}`,
   }
 }
 
@@ -205,7 +206,7 @@ export default async function handler(req, res) {
       to: d.e, replyTo: env.STORE_OWNER_EMAIL,
       subject: `Payment confirmed for your ${BRAND} order ${d.r}`,
       html: wrap(`<p>Hi ${esc(String(d.n).split(' ')[0])},</p><p>We have received your payment of <b>${inr(d.t)}</b> for order ${esc(d.r)} (${esc(d.i)}). Thank you.</p>${keyHtml}${note ? `<p>${esc(note).replace(/\n/g, '<br>')}</p>` : '<p>We will be in touch shortly with your app code, the deployment guide and a time for your setup call.</p>'}<p>Just reply to this email if you have any questions.</p><p>${esc(store.payeeName)}<br>${esc(BRAND)}</p>`),
-      text: `Hi ${String(d.n).split(' ')[0]},\n\nWe have received your payment of ${inr(d.t)} for order ${d.r} (${d.i}). Thank you.${keyText}\n\n${note || 'We will be in touch shortly with your app code, the deployment guide and a time for your setup call.'}\n\nJust reply to this email if you have any questions.\n\n${store.payeeName}\n${BRAND}`,
+      text: `Hi ${String(d.n).split(' ')[0]},\n\nWe have received your payment of ${inr(d.t)} for order ${d.r} (${d.i}). Thank you.${keyText}\n\n${note || 'We will be in touch shortly with your app code, the deployment guide and a time for your setup call.'}\n\nJust reply to this email if you have any questions${store.support?.whatsappShown ? `, or WhatsApp us on ${store.support.whatsappShown}` : ''}.\n\n${store.payeeName}\n${BRAND}`,
     })
     return sent
       ? page(res, 200, 'Confirmed', `<p><b>Done.</b> ${esc(d.e)} has been told that payment for ${esc(d.r)} is confirmed.</p>${keyNote}`)

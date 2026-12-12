@@ -4,7 +4,7 @@ import { Fragment, useState, type ReactNode } from 'react'
 import {
   useRows, refLabel, TONE_DOT_HEX, Panel, Brief, Hl, SegBar, Stepper, Heat, Dot, C, Badge, Button, Drawer, Modal,
   money, moneyCompact, fmtDate, daysBetween, todayISO, download, SELLER, WorkArea, AlertList, Timeline, useOpenAlerts, useAuth,
-  type Row, type TimelineItem, type Tone,
+  type Row, type TimelineItem, type Tone, demoOnly,
 } from '@tb/core'
 import { payrollMod, split, lopFrom, LATE_RATE, payrollAlerts, structureFromSalary } from './payroll'
 import { CUR_FY, fyRange, bothRegimes, form16, leaveBalance, advanceDue, declOf, type TaxCalc } from './payroll-tax'
@@ -84,7 +84,7 @@ export function PayslipSheet({ p }: { p: Row }) {
         <div><p className="font-semibold">Financial year {CUR_FY} to date</p><p>Gross {money(sum(ytd, 'gross'))} · PF {money(sum(ytd, 'pf'))} · TDS {money(sum(ytd, 'tds'))}</p><p>Tax regime: {declOf(p.employee)?.regime ?? 'New'}</p></div>
         <div><p className="font-semibold">Leave balance</p><p>{lb.map((l) => `${l.type} ${l.left}`).join(' · ')}</p></div>
       </div>
-      <p className="mt-6 text-[11px] text-stone-500">Computer-generated payslip; no signature needed. Sample data from the TransformBiz demo.</p>
+      <p className="mt-6 text-[11px] text-stone-500">Computer-generated payslip; no signature needed.{demoOnly(' Sample data from the TransformBiz demo.')}</p>
     </div>
   )
 }
@@ -118,7 +118,7 @@ export function Form16Sheet({ emp }: { emp: string }) {
           <tr><td className="border border-stone-300 px-3 py-1.5">Still to deduct by March</td><td className="border border-stone-300 px-3 py-1.5" /><td className="mono border border-stone-300 px-3 py-1.5 text-right">{money(f.balance).replace('₹', '')}</td></tr>
         </tbody>
       </table>
-      <p className="mt-6 text-[11px] text-stone-500">Part A (tax deposited, from TRACES) is downloaded from the TRACES portal and issued with this Part B. Slabs as per the Finance Act 2025. Sample data from the TransformBiz demo.</p>
+      <p className="mt-6 text-[11px] text-stone-500">Part A (tax deposited, from TRACES) is downloaded from the TRACES portal and issued with this Part B. Slabs as per the Finance Act 2025.{demoOnly(' Sample data from the TransformBiz demo.')}</p>
     </div>
   )
 }

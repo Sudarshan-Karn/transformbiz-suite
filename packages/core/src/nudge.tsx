@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Check, Copy, Mail, MessageCircle } from 'lucide-react'
 import { useAuth } from './auth'
 import { Modal } from './ui'
-import { cn } from './util'
+import { cn, SELLER } from './util'
+import { CLOUD } from './cloud'
 
 /* Message a customer, supplier or employee about what needs them: an overdue payment, a
    purchase requirement, a task about to slip. Nothing is sent from the app. The button opens
@@ -45,8 +46,9 @@ export const okEmail = (e?: string) => EMAIL_RE.test(String(e ?? '').trim())
 
 /** The name the business signs its messages with. Set once by an Owner or Manager. */
 const BIZ_KEY = 'tb:business-name'
-export function getBusinessName() { try { return localStorage.getItem(BIZ_KEY) || '' } catch { return '' } }
-export function setBusinessName(v: string) { try { v.trim() ? localStorage.setItem(BIZ_KEY, v.trim()) : localStorage.removeItem(BIZ_KEY) } catch {} }
+// A buyer's own copy signs messages with the company name from Settings, shared by the whole team.
+export function getBusinessName() { if (CLOUD) return SELLER.name; try { return localStorage.getItem(BIZ_KEY) || '' } catch { return '' } }
+export function setBusinessName(v: string) { if (CLOUD) return; try { v.trim() ? localStorage.setItem(BIZ_KEY, v.trim()) : localStorage.removeItem(BIZ_KEY) } catch {} }
 
 const firstName = (n?: string) => String(n ?? '').trim().split(/\s+/)[0] || ''
 

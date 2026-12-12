@@ -2,9 +2,11 @@ import { Component, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronDown, LogOut, Menu, Search, X, ArrowUpRight } from 'lucide-react'
 import type { Entity, ModuleDef, User } from './types'
-import { getRows, initDB, useRows, useDataVersion } from './db'
+import { getRows, initDB, useRows, useDataVersion, useSyncState, dismissConflict } from './db'
+import { CLOUD } from './cloud'
+import { CloudBoot, NotOnTeam } from './CloudBoot'
 import { AlertBell, type Alert } from './blocks'
-import { setRegistry, cell } from './registry'
+import { setRegistry, cell, setActiveModules } from './registry'
 import { AuthProvider, ROLE_INFO, ROLES, permsFor, useAuth } from './auth'
 import { Login, Logo, BRAND_URL, themeStyle } from './Login'
 import { EntityPage } from './EntityPage'
@@ -24,9 +26,8 @@ class Boundary extends Component<{ children: ReactNode }, { err: boolean }> {
     if (!this.state.err) return this.props.children
     return (
       <div className="grid h-full place-items-center p-6 text-center">
-        <div><h1 className="display text-2xl font-semibold">Something went wrong</h1><p className="mt-1 text-sm text-mute">Your data is safe. Reload to continue, or reset the demo data if this keeps happening.</p>
-          <div className="mt-4 flex justify-center gap-2"><button className="btn btn-primary" onClick={() => location.reload()}>Reload</button>
-            <button className="btn btn-ghost" onClick={() => { Object.keys(localStorage).filter((k) => k.startsWith('tb:')).forEach((k) => localStorage.removeItem(k)); location.href = '/' }}>Reset demo data</button></div></div>
+        <div><h1 className="display text-2xl font-semibold">Something went wrong</h1><p className="mt-1 text-sm text-mute">{CLOUD ? 'Your saved records are safe on your server. Reload to continue.' : 'Reload to continue. The demo starts again with its sample data.'}</p>
+          <div className="mt-4 flex justify-center gap-2"><button className="btn btn-primary" onClick={() => { location.href = '/' }}>Reload</button></div></div>
       </div>
     )
   }
@@ -57,7 +58,7 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
   useEffect(() => { setOpen(false); setMenu(false) }, [loc.pathname])
   const activeId = loc.pathname.match(/^\/m\/([^/]+)/)?.[1]
   const active = mods.find((m) => m.id === activeId)
-  useEffect(() => { document.title = `${active?.name ?? (suite ? '360° CRM' : mods[0].name)} · TransformBiz Demo` }, [active, suite, mods])
+  useEffect(() => { document.title = `${active?.name ?? (suite ? '360° CRM' : mods[0].name)} · TransformBiz${CLOUD ? '' : ' Demo'}` }, [active, suite, mods])
 
   const results = useMemo(() => {
     const s = q.trim().toLowerCase(); if (s.length < 2) return []
@@ -107,11 +108,11 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
           <NavItem to="/settings" icon="settings" label="Settings" />
         </div>
       </nav>
-      <a href={`${BRAND_URL}/contact-us/`} target="_blank" rel="noreferrer" className="m-3 block rounded-xl border border-line2 bg-surface p-4 transition hover:border-ink">
+      {!CLOUD && <a href={`${BRAND_URL}/contact-us/`} target="_blank" rel="noreferrer" className="m-3 block rounded-xl border border-line2 bg-surface p-4 transition hover:border-ink">
         <p className="display text-[16px] font-semibold leading-tight">Want this in your business?</p>
         <p className="mt-1 text-[12px] text-mute">We configure it around how you already work.</p>
         <span className="mt-2.5 inline-flex items-center gap-1 text-[12.5px] font-semibold">Book a free consult <ArrowUpRight size={14} /></span>
-      </a>
+      </a>}
     </div>
   )
 
@@ -136,14 +137,15 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
             )}
           </div>
           <div className="ml-auto flex items-center gap-3">
+            {CLOUD && <SyncNote />}
             <SuiteBell mods={mods} />
-            <div className="hidden items-center gap-2.5 md:flex">
+            {!CLOUD && <div className="hidden items-center gap-2.5 md:flex">
               <span className="kicker">Viewing as</span>
               <div className="flex overflow-hidden rounded-md border border-line2 bg-surface" role="group" aria-label="Switch demo role">
                 {ROLES.map((r) => { const u = users.find((x) => x.role === r); return u ? (
                   <button key={r} onClick={() => login(u)} aria-pressed={u.id === user!.id || (user!.role === r)} className={cn('border-l border-line2 px-3 py-1.5 text-[12.5px] font-medium transition first:border-l-0', user!.role === r ? 'bg-ink text-paper' : 'text-mute hover:bg-paper hover:text-ink')}>{ROLE_INFO[r].label}</button>) : null })}
               </div>
-            </div>
+            </div>}
             <div className="relative">
               <button onClick={() => setMenu(!menu)} aria-label="Account menu" className="flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 hover:bg-paper2">
                 <Avatar name={user!.name} size={30} /><span className="hidden text-[13px] font-medium sm:block">{user!.name.split(' ')[0]}</span><ChevronDown size={14} className="text-faint" />
@@ -151,8 +153,8 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
               {menu && (
                 <div className="card absolute right-0 top-11 z-50 w-64 p-1.5 shadow-xl">
                   <p className="px-3 pb-1 pt-2 text-[12px] text-mute">{user!.name}<br /><span className="text-faint">{ROLE_INFO[user!.role].label} · {user!.title}</span></p>
-                  <p className="kicker px-3 pb-1 pt-3 md:hidden">Switch role</p>
-                  <div className="md:hidden">{ROLES.map((r) => { const u = users.find((x) => x.role === r); return u ? <button key={r} onClick={() => login(u)} className={cn('flex w-full items-center justify-between rounded px-3 py-2 text-left text-[13.5px] hover:bg-paper', user!.role === r && 'font-semibold')}>{ROLE_INFO[r].label}{user!.role === r && <span className="text-accent">●</span>}</button> : null })}</div>
+                  {!CLOUD && <><p className="kicker px-3 pb-1 pt-3 md:hidden">Switch role</p>
+                  <div className="md:hidden">{ROLES.map((r) => { const u = users.find((x) => x.role === r); return u ? <button key={r} onClick={() => login(u)} className={cn('flex w-full items-center justify-between rounded px-3 py-2 text-left text-[13.5px] hover:bg-paper', user!.role === r && 'font-semibold')}>{ROLE_INFO[r].label}{user!.role === r && <span className="text-accent">●</span>}</button> : null })}</div></>}
                   <div className="my-1 h-px bg-line" />
                   <button onClick={logout} className="flex w-full items-center gap-2 rounded px-3 py-2 text-[13.5px] text-mute hover:bg-paper hover:text-ink"><LogOut size={15} />Sign out</button>
                 </div>
@@ -160,10 +162,29 @@ function Shell({ mods, suite, children }: { mods: ModuleDef[]; suite: boolean; c
             </div>
           </div>
         </header>
-        <main className="flex-1 overflow-y-auto px-4 py-7 sm:px-8 sm:py-9">{children}</main>
+        <main className="flex-1 overflow-y-auto px-4 py-7 sm:px-8 sm:py-9">{CLOUD && <ConflictNote />}{children}</main>
       </div>
     </div>
   )
+}
+
+/** Cloud copies: whether the latest changes have reached the buyer's server. */
+/** Shown when a teammate saved the same record first, so nobody's work is overwritten without a word. */
+function ConflictNote() {
+  const s = useSyncState()
+  if (!s.conflict) return null
+  return (
+    <div role="alert" className="mb-5 flex items-start justify-between gap-4 border border-[#e8a14a] bg-[#fff7ec] px-4 py-3 text-[13.5px] text-ink">
+      <span>{s.conflict}</span>
+      <button className="shrink-0 text-[13px] font-medium underline underline-offset-2" onClick={dismissConflict}>OK</button>
+    </div>
+  )
+}
+
+function SyncNote() {
+  const s = useSyncState()
+  const label = s.s === 'saving' ? 'Saving…' : s.s === 'offline' ? 'Offline, will retry' : s.s === 'error' ? 'Not saved' : 'All changes saved'
+  return <span title={s.message} className={cn('hidden text-[12px] sm:inline', s.s === 'saved' ? 'text-faint' : s.s === 'saving' ? 'text-mute' : 'font-medium text-[#c42b2b]')}>{label}</span>
 }
 
 /** Every module's alerts in one bell; recomputed whenever any record changes. */
@@ -206,7 +227,7 @@ function NoAccess({ what }: { what: string }) {
     <div className="fade-in mx-auto max-w-md py-24 text-center">
       <p className="kicker mb-3">Restricted</p>
       <h2 className="display text-[30px] font-semibold leading-tight">{what} isn't available to a {ROLE_INFO[user!.role].label}.</h2>
-      <p className="mt-3 text-[13.5px] text-mute">This is the role control working as designed. Use <b className="text-ink">Viewing as</b> at the top to see the same screen as an Owner or Manager.</p>
+      <p className="mt-3 text-[13.5px] text-mute">{CLOUD ? 'Ask your Owner if you need it. Roles are set under Team & roles.' : <>This is the role control working as designed. Use <b className="text-ink">Viewing as</b> at the top to see the same screen as an Owner or Manager.</>}</p>
     </div>
   )
 }
@@ -228,7 +249,7 @@ function Home({ mods }: { mods: ModuleDef[] }) {
     { m: 'procurement', t: `${pos.filter((r) => r.status === 'Draft').length} purchase order${pos.filter((r) => r.status === 'Draft').length === 1 ? '' : 's'} in draft`, v: moneyCompact(pos.filter((r) => r.status === 'Draft').reduce((a, r) => a + (+r.amount || 0), 0)), to: '/m/procurement', n: pos.filter((r) => r.status === 'Draft').length },
     { m: 'payroll', t: `${leaves.filter((r) => r.status === 'Pending').length} leave requests, ${fil.filter((r) => r.status !== 'Filed').length} statutory filings open`, v: '', to: '/m/payroll', n: leaves.filter((r) => r.status === 'Pending').length + fil.filter((r) => r.status !== 'Filed').length },
     { m: 'workflow', t: `${runs.filter((r) => r.status === 'Failed').length} automation runs failed`, v: '', to: '/m/workflow', n: runs.filter((r) => r.status === 'Failed').length },
-  ].filter((x) => x.n > 0)
+  ].filter((x) => x.n > 0 && mods.some((m) => m.id === x.m))
   const first = user!.name.split(' ')[0]
   return (
     <div className="fade-in">
@@ -256,7 +277,7 @@ function Home({ mods }: { mods: ModuleDef[] }) {
           </dl>
         </Panel>
       </div>
-      <h2 className="kicker mb-3 mt-10">The eight modules</h2>
+      <h2 className="kicker mb-3 mt-10">{CLOUD ? 'Your modules' : 'The eight modules'}</h2>
       <ol className="divide-y divide-line2 border-y border-line2">
         {mods.map((m, i) => (
           <li key={m.id}><Link to={`/m/${m.id}`} style={themeStyle(m.accent)} className="group grid items-baseline gap-x-6 gap-y-1 py-5 transition hover:bg-surface/70 sm:grid-cols-[48px_1.1fr_1.6fr_auto] sm:px-3">
@@ -272,8 +293,9 @@ function Home({ mods }: { mods: ModuleDef[] }) {
 }
 
 function Gate({ mods, suite, home: CustomHome }: { mods: ModuleDef[]; suite: boolean; home?: () => ReactNode }) {
-  const { user } = useAuth()
+  const { user, email } = useAuth()
   const ents = useMemo(() => uniq(mods), [mods])
+  if (!user && CLOUD) return <NotOnTeam email={email ?? ''} />
   if (!user) return <div style={themeStyle(suite ? '#b45309' : mods[0].accent)} className="h-full overflow-y-auto"><Login mod={mods[0]} suite={suite} /></div>
   return (
     <Shell mods={mods} suite={suite}>
@@ -298,11 +320,27 @@ function recordPath(mods: ModuleDef[], mod: ModuleDef, e: Entity, row: any) {
   return `/m/${mod.id}/e/${e.key}`
 }
 
+/** The app folder each module is sold as; a cloud copy shows only the modules its license covers. */
+export const MODULE_APP: Record<string, string> = { delegation: 'delegation', kpi: 'kpi-tracker', sales: 'sales-workflow', payments: 'payment-manager', inventory: 'inventory', procurement: 'procurement', payroll: 'hr-payroll', workflow: 'workflow-automation' }
+const licensedMods = (mods: ModuleDef[], apps: string[]) => {
+  const own = apps.includes('*') ? mods : mods.filter((m) => apps.includes(MODULE_APP[m.id] ?? m.id))
+  const out = own.length ? own : mods
+  setActiveModules(out.map((m) => m.id))
+  return out
+}
+
 export function createApp(opts: { ns: string; modules: ModuleDef[]; suite?: boolean; home?: () => ReactNode }) {
   const ents = uniq(opts.modules)
   setRegistry(ents)
   initDB(opts.ns, ents)
   const suite = !!opts.suite
+  if (CLOUD) return function App() {
+    return (
+      <BrowserRouter>
+        <Boundary><CloudBoot>{(s) => <AuthProvider ns={opts.ns} email={s.email}><Gate mods={licensedMods(opts.modules, s.apps)} suite={suite} home={opts.home} /></AuthProvider>}</CloudBoot></Boundary>
+      </BrowserRouter>
+    )
+  }
   return function App() {
     return (
       <BrowserRouter>

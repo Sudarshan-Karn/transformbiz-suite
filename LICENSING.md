@@ -14,6 +14,7 @@ The demo sites are not affected: in this repo `packages/core/src/license.config.
 | The check in every app | `packages/core/src/license.ts` and `LicenseGate.tsx`, wired in `createApp` |
 | Key server (Cloudflare Worker) | `services/license-server/` |
 | Make a buyer's zip | `scripts/license/package-for-buyer.mjs` |
+| Make a buyer's Google Cloud zip (their own BigQuery, Workspace sign-in) | `scripts/cloud/make-buyer-zip.mjs`, see CLOUD.md |
 | Find who a leaked copy came from | `scripts/license/trace-copy.mjs` |
 | Terms that go in every zip | `scripts/license/LICENSE-TERMS.txt` |
 | Key issued when you confirm a store payment | `api/store-order.mjs` |

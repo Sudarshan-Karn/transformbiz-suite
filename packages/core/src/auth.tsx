@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import type { Action, Entity, Role, User } from './types'
 import { useRows } from './db'
+import { CLOUD, SIGN_OUT_URL } from './cloud'
 
 export const ROLE_INFO: Record<Role, { label: string; desc: string; level: number }> = {
   owner: { label: 'Owner', desc: 'Full access: data, team, roles and settings', level: 4 },
@@ -28,21 +29,31 @@ interface Ctx {
   logout: () => void
   can: (e: Entity, a: Action) => boolean
   isAdmin: boolean
+  /** Cloud copies: the Google Workspace address the person signed in with. */
+  email?: string
 }
 const AuthCtx = createContext<Ctx>(null as any)
 export const useAuth = () => useContext(AuthCtx)
 
-export function AuthProvider({ ns, children }: { ns: string; children: ReactNode }) {
-  const key = `tb:${ns}:session`
+/**
+ * Who is using the app. Demo sites: the visitor picks a sample person (kept for the visit only).
+ * Cloud copies: the person's Google Workspace sign-in, matched by email to the team list that the
+ * Owner keeps on the Team page. Nobody can switch to someone else.
+ */
+export function AuthProvider({ ns: _ns, email, children }: { ns: string; email?: string; children: ReactNode }) {
   const users = useRows('_users') as unknown as User[]
-  const [uid, setUid] = useState<string | null>(() => { try { return localStorage.getItem(key) } catch { return null } })
-  const user = useMemo(() => users.find((u) => u.id === uid && u.active) ?? null, [users, uid])
+  const [uid, setUid] = useState<string | null>(null)
+  const me = (email ?? '').trim().toLowerCase()
+  const user = useMemo(() => CLOUD
+    ? users.find((u) => u.active && String(u.email ?? '').trim().toLowerCase() === me) ?? null
+    : users.find((u) => u.id === uid && u.active) ?? null, [users, uid, me])
   const value: Ctx = {
     user,
-    login: (u) => { setUid(u.id); try { localStorage.setItem(key, u.id) } catch {} },
-    logout: () => { setUid(null); try { localStorage.removeItem(key) } catch {} },
+    login: (u) => { if (!CLOUD) setUid(u.id) },
+    logout: () => { if (CLOUD) location.href = SIGN_OUT_URL; else setUid(null) },
     can: (e, a) => !!user && permsFor(e, user.role).includes(a),
     isAdmin: user?.role === 'owner',
+    email: CLOUD ? me : undefined,
   }
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>
 }

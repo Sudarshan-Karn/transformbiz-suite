@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { CheckCircle2, XCircle, MinusCircle, ChevronDown, ChevronRight, CornerDownRight, AlertTriangle } from 'lucide-react'
-import { Badge, Button, PageHeader, useRows, useAuth, getEntity, permsFor, saveRow, refLabel, fmtDate, daysBetween, todayISO, cn } from '@tb/core'
+import { Badge, Button, PageHeader, useRows, useAuth, getEntity, permsFor, saveRow, refLabel, fmtDate, daysBetween, todayISO, cn, demoOnly } from '@tb/core'
 import { STEP_STYLE, causeOf, retryRun, traceRun, type TraceStep } from './workflow-data'
 
 const TABS = ['All', 'Failed', 'Resolved', 'Success'] as const
@@ -93,7 +93,7 @@ export function RunLog() {
               <ol className="space-y-2">{trace.steps.map((s, i) => <TraceRow key={`${run.id}-${s.step.id}`} t={s} i={i} />)}</ol>
             )}
             {run.status === 'Success' && trace.steps.some((s) => s.step.otherwise?.length) && <p className="mt-3 flex items-center gap-1 text-[12px] text-faint"><CornerDownRight size={12} />This record answered yes at every condition, so no “if no” path ran.</p>}
-            <p className="mt-4 text-[11.5px] text-faint">Demo data: the step log is rebuilt from the workflow and a sample record.</p>
+            {demoOnly('x') && <p className="mt-4 text-[11.5px] text-faint">Demo data: the step log is rebuilt from the workflow and a sample record.</p>}
           </section>
         ) : <section className="card p-8 text-center text-[13px] text-mute">Pick a run to see its steps.</section>}
       </div>

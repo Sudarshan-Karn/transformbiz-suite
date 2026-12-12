@@ -4,15 +4,16 @@ import { qrMatrix, qrPath } from './qr'
 import { money, SELLER } from './util'
 import { useAuth } from './auth'
 import { normPhone } from './nudge'
+import { getSetting, setSetting } from './db'
 
 /* UPI, WhatsApp and email links. Nothing is sent from the app: each link opens the
    customer's UPI app, or the user's own WhatsApp or mail app, with everything filled in. */
 
-const UPI_KEY = 'tb:upi-id'
 export const UPI_PLACEHOLDER = 'your-upi-id@bank'
 export const UPI_RE = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,64}$/
-export function getBusinessUpi() { try { return localStorage.getItem(UPI_KEY) || '' } catch { return '' } }
-export function setBusinessUpi(v: string) { try { v ? localStorage.setItem(UPI_KEY, v.trim()) : localStorage.removeItem(UPI_KEY) } catch {} }
+/** The business's own UPI ID, kept with the company's other settings (shared by the whole team). */
+export function getBusinessUpi() { return getSetting<{ vpa?: string }>('upi')?.vpa || '' }
+export function setBusinessUpi(v: string, by?: string) { setSetting('upi', { vpa: v.trim() }, by, 'Business UPI ID') }
 
 /** NPCI UPI deep link: opens any UPI app with payee, amount and note filled in. */
 export function upiLink({ vpa, name, amount, note, ref }: { vpa: string; name?: string; amount: number; note?: string; ref?: string }) {

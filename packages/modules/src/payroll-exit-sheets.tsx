@@ -1,6 +1,6 @@
 // HR Payroll: printed full and final settlement with relieving letter, and the expense-claim screens.
 import { useState } from 'react'
-import { useRows, Panel, Badge, Button, C, money, fmtDate, todayISO, SELLER, type Row } from '@tb/core'
+import { useRows, Panel, Badge, Button, C, money, fmtDate, todayISO, SELLER, demoOnly, type Row } from '@tb/core'
 import { useDesk, Mini, Nothing, Li, more, plural, by } from './desk'
 import { settlement, reimbDue, CLAIM_TYPES } from './payroll-exit'
 import { inWords } from './payroll-home'
@@ -51,7 +51,7 @@ export function FnfSheet({ x }: { x: Row }) {
         <p className="mt-3 leading-relaxed">We thank {first(e?.name)} for their work and wish them well.</p>
         <div className="mt-16 w-56 border-t border-black pt-1 text-[12px]">Authorised signatory<br />{SELLER.name}</div>
       </div>
-      <p className="mt-8 text-[11px] text-stone-500">Sample data from the TransformBiz demo. The signatory signs the printed copy.</p>
+      <p className="mt-8 text-[11px] text-stone-500">{demoOnly('Sample data from the TransformBiz demo. ')}The signatory signs the printed copy.</p>
     </div>
   )
 }
@@ -153,7 +153,7 @@ export function RevisionLetter({ x }: { x: Row }) {
       {+x.arrears > 0 && <p className="mt-3 leading-relaxed">Arrears of <b>{money(+x.arrears)}</b> ({inWords(+x.arrears)}){months ? ` for ${months} ${months === 1 ? 'month' : 'months'} already paid` : ''} will be paid with your next salary.</p>}
       <p className="mt-3 leading-relaxed">All other terms of your employment stay the same. We thank you for your work and look forward to the year ahead.</p>
       <div className="mt-16 w-56 border-t border-black pt-1 text-[12px]">Authorised signatory<br />{SELLER.name}</div>
-      <p className="mt-8 text-[11px] text-stone-500">Sample data from the TransformBiz demo. The signatory signs the printed copy.</p>
+      <p className="mt-8 text-[11px] text-stone-500">{demoOnly('Sample data from the TransformBiz demo. ')}The signatory signs the printed copy.</p>
     </div>
   )
 }

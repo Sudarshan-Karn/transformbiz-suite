@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { useRows, useAuth, getEntity, permsFor, save, Link, Panel, Brief, Hl, C, moneyCompact, todayISO, daysBetween, fmtDate, MetricRow, WorkArea, AlertList, Timeline } from '@tb/core'
+import { useRows, useAuth, getEntity, isModuleOn, permsFor, save, Link, Panel, Brief, Hl, C, moneyCompact, todayISO, daysBetween, fmtDate, MetricRow, WorkArea, AlertList, Timeline } from '@tb/core'
 import type { Alert, TimelineItem } from '@tb/core'
 import { ALL_MODULES } from './index'
 import { payProfile, health } from './collect'
@@ -50,7 +50,7 @@ export function CrmHome() {
     ...risky.filter((s) => s.h.label === 'At risk').map((s) => ({ id: `crm-risk-${s.c.id}`, level: 'warn' as const, title: `${s.c.name} is at risk`, detail: s.h.why[0], module: 'CRM', nudge: customerDuesNudge(s.c.id), to: `/m/sales/p/customer-360?c=${s.c.id}` })),
   ]
   for (const d of duplicatePairs(customers).slice(0, 5)) alerts.push({ id: `crm-dup-${d.a.id}-${d.b.id}`, level: 'info', title: `${d.a.name} and ${d.b.name} may be the same customer`, detail: `Both have the ${d.why.replace('same ', '')}. Merge them on Customer 360.`, module: 'CRM', to: `/m/sales/p/customer-360?c=${d.a.id}` })
-  for (const m of ALL_MODULES) { if (!m.alerts) continue; try { for (const a of m.alerts()) alerts.push({ module: m.short, ...a }) } catch { /* one module's bug must not break the page */ } }
+  for (const m of ALL_MODULES.filter((x) => isModuleOn(x.id))) { if (!m.alerts) continue; try { for (const a of m.alerts()) alerts.push({ module: m.short, ...a }) } catch { /* one module's bug must not break the page */ } }
   const custName = (invId: string) => customers.find((c) => c.id === invoices.find((i) => i.id === invId)?.customer)?.name
   const events: TimelineItem[] = [
     ...log.slice(0, 40).map((a, k) => ({ id: `log-${k}-${a.at}`, at: String(a.at), title: <>{a.user} {a.action} {String(a.entity).toLowerCase()} {a.label}</>, tone: a.action === 'deleted' ? 'red' as const : a.action === 'approved' ? 'green' as const : undefined })),
@@ -109,7 +109,7 @@ export function CrmHome() {
           </Panel>
           <Panel title="Waiting across the business" kicker="Every module" pad={false}>
             <ul className="divide-y divide-line">
-              {todo.map((it) => { const m = ALL_MODULES.find((x) => x.id === it.m); return m ? (
+              {todo.map((it) => { const m = ALL_MODULES.find((x) => x.id === it.m && isModuleOn(x.id)); return m ? (
                 <li key={it.m}><Link to={it.to} className="group flex items-center gap-4 px-5 py-3.5 transition hover:bg-paper/70">
                   <i className="h-8 w-[3px] shrink-0 rounded-full" style={{ background: m.accent }} />
                   <div className="min-w-0 flex-1"><p className="kicker !text-[10.5px]">{m.short}</p><p className="truncate text-[14px] font-medium">{it.t}</p></div>
@@ -133,7 +133,7 @@ export function CrmHome() {
           </Panel>
           <Panel title="The eight modules" kicker="Open any one" pad={false}>
             <ul className="grid divide-line sm:grid-cols-2">
-              {ALL_MODULES.map((m) => (
+              {ALL_MODULES.filter((x) => isModuleOn(x.id)).map((m) => (
                 <li key={m.id} className="border-b border-line sm:odd:border-r"><Link to={`/m/${m.id}`} className="group flex items-center gap-3 px-5 py-3.5 transition hover:bg-paper/70">
                   <i className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: m.accent }} />
                   <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-medium">{m.name}</span><span className="block truncate text-[12px] text-mute">{m.homeLabel}</span></span>
