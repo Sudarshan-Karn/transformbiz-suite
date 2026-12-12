@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useRows, refLabel, Panel, Brief, Hl, Bullet, Dumbbell, Dot, Badge, Modal, Button, C, money, moneyCompact, fmtDate, num, daysBetween, todayISO, WorkArea, useDataVersion, waLink, mailLink, type TimelineItem } from '@tb/core'
 import { Page, Li, Mini, Nothing, KeyNumbers, Rail, more, useDesk, useHashScroll, sum, by, plural, type R } from './desk'
-import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur, contractUse, contractState, callOffOf } from './procurement'
+import { OWNER_LIMIT, matchOf, isHeld, isLate, isPayable, dueIn, bestQuote, award, procurementAlerts, poMessage, rfqMessage, backorderOf, supplierStats, priceGapOf, atListPrices, cheapestList, listPrice, receiptOf, isImport, curOf, fmtCur, contractUse, contractState, callOffOf, debitOf, returnedQty, paidPatch } from './procurement'
 
 const tierColor = (t: string) => t === 'Preferred' ? C.good : t === 'Watchlist' ? C.bad : C.warn
 const MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash']
@@ -47,8 +47,8 @@ export function ProcurementHome() {
     if (!pay) return
     if (!pay.paidOn) return setPay({ ...pay, err: 'Pick the date you paid.' })
     if (pay.mode !== 'Cash' && !pay.ref.trim()) return setPay({ ...pay, err: 'Add the UTR or cheque number.' })
-    put('purchaseOrders', { ...pay.p, status: 'Paid', paidOn: pay.paidOn, payRef: pay.mode === 'Cash' ? 'Cash' : `${pay.mode} ${pay.ref.trim()}` }, 'recorded a payment on')
-    say(`Payment of ${money(pay.p.billTotal)} to ${refLabel('vendors', pay.p.supplier)} recorded.`); setPay(null)
+    put('purchaseOrders', { ...pay.p, ...paidPatch({ paidOn: pay.paidOn, payMode: pay.mode, payRef: pay.ref }, pay.p) }, 'recorded a payment on')
+    say(`Payment of ${money(pay.p.toPay ?? pay.p.billTotal)} to ${refLabel('vendors', pay.p.supplier)} recorded.`); setPay(null)
   }
 
   const spend = sum(po.filter((p) => p.status !== 'Cancelled'), 'amount')
@@ -59,6 +59,9 @@ export function ProcurementHome() {
   const rfqSuppliers = (q: R) => { const lt = todayISO(), listed = [...new Set(pl.filter((l) => l.product && l.product === q.product && (!l.validTo || l.validTo >= lt)).map((l) => l.supplier))]; return [...listed.map((id) => vendor(id)).filter(Boolean) as R[], ...by(vs, (v) => -v.score).filter((v) => !listed.includes(v.id))].slice(0, 3) }
   const live = by(ags.filter((a) => ['Active', 'Ending soon'].includes(contractState(a))), (a) => +new Date(a.validTo))
   const callOff = (a: R) => { const u = contractUse(a), q = Math.min(u.left, +a.callOffQty || u.left), row = callOffOf(a, q); put('purchaseOrders', row, `called off ${a.number} with`); say(`${num(q)} ${a.unit ?? ''} of ${a.item} called off ${a.number} at the contract rate. ${row.status === 'Draft' ? 'It waits for the owner’s approval.' : 'It’s approved: send it to the supplier next.'}`.replace('  ', ' ')) }
+  const returned = by(po.filter((p) => Array.isArray(p.returns) && p.returns.length), (p) => -+new Date(p.returns[p.returns.length - 1].on))
+  const owed = returned.filter((p) => p.debitNote === 'To recover')
+  const settle = (p: R) => { put('purchaseOrders', { ...p, debitSettled: true }, 'settled the debit note on'); say(`Debit note on ${p.number} marked settled.`) }
   const parts = po.filter((p) => receiptOf(p) === 'Part received'), imports = po.filter((p) => isImport(p) && ['Approved', 'Ordered'].includes(p.status))
 
   useDataVersion(); useHashScroll()
@@ -87,7 +90,7 @@ export function ProcurementHome() {
         You can save <Hl tone="good">{moneyCompact(sum(over, 'potentialSaving'))} a month</Hl> on {plural(over.length, 'item')}.{' '}
         {waiting ? <><Hl>{plural(waiting, 'order or request', 'orders and requests')}</Hl> {waiting === 1 ? 'waits' : 'wait'} for approval</> : 'Nothing waits for approval'}
         {held.length ? <>, and <Hl tone="bad">{plural(held.length, 'bill')}</Hl> {held.length === 1 ? 'doesn’t' : 'don’t'} match what arrived</> : ''}.{' '}
-        Suppliers are owed <Hl tone={overdue.length ? 'bad' : 'warn'}>{moneyCompact(sum(fortnight, 'billTotal'))}</Hl> in the next 14 days{overdue.length ? <>, of which <Hl tone="bad">{moneyCompact(sum(overdue, 'billTotal'))}</Hl> is already late</> : ''}.
+        Suppliers are owed <Hl tone={overdue.length ? 'bad' : 'warn'}>{moneyCompact(sum(fortnight, 'toPay'))}</Hl> in the next 14 days{overdue.length ? <>, of which <Hl tone="bad">{moneyCompact(sum(overdue, 'toPay'))}</Hl> is already late</> : ''}.
       </Brief>
 
       <KeyNumbers
@@ -95,7 +98,7 @@ export function ProcurementHome() {
         metrics={[
           { label: 'Waiting approval', value: waiting, sub: `${plural(drafts.length, 'order')} · ${plural(asks.length, 'request')}`, tone: waiting ? 'amber' : undefined, icon: 'check', to: '/m/procurement#approvals' },
           { label: 'Open orders', value: open.length, sub: late.length ? `${late.length} late · ${toSend.length} to send` : `none late · ${toSend.length} to send`, tone: late.length ? 'amber' : undefined, icon: 'truck', to: '/m/procurement/e/purchaseOrders' },
-          { label: 'To pay in 14 days', value: moneyCompact(sum(fortnight, 'billTotal')), sub: overdue.length ? `${moneyCompact(sum(overdue, 'billTotal'))} overdue` : 'nothing overdue', tone: overdue.length ? 'red' : undefined, icon: 'cash', to: '/m/procurement#payables' },
+          { label: 'To pay in 14 days', value: moneyCompact(sum(fortnight, 'toPay')), sub: overdue.length ? `${moneyCompact(sum(overdue, 'toPay'))} overdue` : 'nothing overdue', tone: overdue.length ? 'red' : undefined, icon: 'cash', to: '/m/procurement#payables' },
           { label: 'Bills on hold', value: moneyCompact(heldGap), sub: held.length ? `overbilled on ${plural(held.length, 'bill')}` : 'every bill matches', tone: held.length ? 'red' : undefined, icon: 'receipt', to: '/m/procurement#bills' },
         ]} />
 
@@ -209,6 +212,22 @@ export function ProcurementHome() {
             </Panel>
           </div>
 
+          {returned.length > 0 && <div id="returns" className="scroll-mt-6"><Panel title="Goods sent back" kicker={owed.length ? `${money(sum(owed, 'debitTotal'))} to recover from suppliers` : 'Debit notes on returns'} action={more('/m/procurement/e/purchaseOrders', 'All orders →')} pad={false}>
+            <ul className="px-5">
+              {returned.slice(0, 4).map((p, i, a) => { const x = p.returns[p.returns.length - 1], back = returnedQty(p), what = p.lines.map((l: R, k: number) => (back[k] ? `${l.item} × ${num(back[k])}` : '')).filter(Boolean).join(', '); return (
+                <Li key={p.id} last={i === a.length - 1}>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13.5px] font-medium">{refLabel('vendors', p.supplier)} <span className="font-normal text-faint">· {x.number} · {p.number}</span></p>
+                    <p className="truncate text-[12px] text-faint">{what} · {x.reason.toLowerCase()} · {fmtDate(x.on)}</p>
+                  </div>
+                  <p className="mono text-right text-[13px]">{money(debitOf(p).total)}<span className="block text-[11px] font-sans" style={{ color: p.debitNote === 'To recover' ? C.warn : undefined }}>{p.debitNote === 'Deduct from bill' ? 'off the bill' : p.debitNote?.toLowerCase()}</span></p>
+                  {p.debitNote === 'To recover' && can('purchaseOrders', 'edit') && <Mini onClick={() => settle(p)} title="The supplier refunded it or took it off a later bill">Settled</Mini>}
+                </Li>
+              ) })}
+            </ul>
+            <p className="border-t border-line px-5 py-2.5 text-[12px] text-faint">Use “Return goods to supplier” on a received order. Before you pay, the debit note comes off the bill; after, it’s money to get back.</p>
+          </Panel></div>}
+
           <div id="payables" className="scroll-mt-6"><Panel title="Bills due to pay" kicker="Checked bills, by due date, including GST" action={more('/m/procurement/e/purchaseOrders', 'All bills →')} pad={false}>
             {payables.length === 0 ? <Nothing>No checked bills are waiting to be paid.</Nothing> : (
               <>
@@ -219,7 +238,7 @@ export function ProcurementHome() {
                         <p className="truncate text-[13.5px] font-medium">{refLabel('vendors', p.supplier)} <span className="font-normal text-faint">· bill {p.billNo} · {p.number}</span></p>
                         <p className="text-[12px] text-faint"><span style={{ color: n < 0 ? C.bad : n <= 7 ? C.warn : undefined }}>{dueText(n)}</span> · {fmtDate(p.dueOn)} · {p.terms}</p>
                       </div>
-                      <p className="mono text-right text-[13.5px] font-medium">{money(p.billTotal)}</p>
+                      <p className="mono text-right text-[13.5px] font-medium">{money(p.toPay ?? p.billTotal)}{+p.debitTotal ? <span className="block text-[11px] font-normal text-faint">after {money(+p.debitTotal)} debit note</span> : null}</p>
                       {can('purchaseOrders', 'edit') && <Mini onClick={() => setPay({ p, paidOn: todayISO(), mode: 'NEFT', ref: '' })}>Record payment</Mini>}
                     </Li>
                   ) })}
@@ -303,7 +322,7 @@ export function ProcurementHome() {
         footer={<><Button onClick={() => setPay(null)}>Cancel</Button><Button variant="primary" onClick={savePay}>Record payment</Button></>}>
         {pay && (
           <div className="space-y-3">
-            <p className="text-[13px] text-mute">Bill {pay.p.billNo} on {pay.p.number}: <b className="mono text-ink">{money(pay.p.billTotal)}</b> including GST, {dueText(dueIn(pay.p))}. This records a payment you made from your bank; nothing is paid from here.</p>
+            <p className="text-[13px] text-mute">Bill {pay.p.billNo} on {pay.p.number}: <b className="mono text-ink">{money(pay.p.toPay ?? pay.p.billTotal)}</b> including GST{+pay.p.debitTotal ? ` (bill ${money(pay.p.billTotal)} less debit note ${money(+pay.p.debitTotal)})` : ''}, {dueText(dueIn(pay.p))}. This records a payment you made from your bank; nothing is paid from here.</p>
             <label className="block text-[12.5px] font-semibold">Paid on<input type="date" className="input mt-1" value={pay.paidOn} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, paidOn: e.target.value })} /></label>
             <label className="block text-[12.5px] font-semibold">Mode<select className="input mt-1" value={pay.mode} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, mode: e.target.value })}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
             {pay.mode !== 'Cash' && <label className="block text-[12.5px] font-semibold">UTR / cheque no.<input className="input mt-1" value={pay.ref} onChange={(e: { target: { value: string } }) => setPay({ ...pay, err: undefined, ref: e.target.value })} /></label>}
