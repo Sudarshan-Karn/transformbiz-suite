@@ -4,6 +4,7 @@ import { useState, type DragEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useRows, refLabel, Link, PageHeader, Button, Modal, C, moneyCompact, fmtDate, daysBetween, todayISO } from '@tb/core'
 import { PROB, SALES_REPS, isOpen, weighted, addDays, pipeStages } from './sales-playbook'
+import { findDuplicates, DuplicatesModal } from './sales-dupes'
 import { useSales, DealDrawer, LostModal, StepModal, stepsOf, dueLabel, dueTone, typeMark, firstName, sum, plural, Avatar, type R } from './sales-ui'
 
 const SOURCES = ['Website', 'Referral', 'IndiaMART', 'TradeIndia', 'JustDial', 'Trade Show', 'Cold Call', 'WhatsApp', 'Existing customer']
@@ -14,13 +15,14 @@ export function DealBoard() {
   const [params, setParams] = useSearchParams()
   const [owner, setOwner] = useState(''), [q, setQ] = useState('')
   const [drag, setDrag] = useState<string | null>(null), [over, setOver] = useState<string | null>(null)
-  const [lost, setLost] = useState<R | null>(null), [plan, setPlan] = useState<R | null>(null), [adding, setAdding] = useState(false)
+  const [lost, setLost] = useState<R | null>(null), [plan, setPlan] = useState<R | null>(null), [adding, setAdding] = useState(false), [dupes, setDupes] = useState(false)
   const today = todayISO(), openId = params.get('deal')
   const pipe = pipes.find((p) => p.id === params.get('pipe'))?.id ?? pipes[0]?.id, stages = pipeStages(pipe)
   const inPipe = (l: R) => (l.pipeline ?? pipes[0]?.id) === pipe
   const open = ls.filter(isOpen).filter(inPipe).filter((l) => (!owner || l.owner === owner) && (!q || `${l.name} ${l.contact ?? ''}`.toLowerCase().includes(q.toLowerCase())))
   const noStep = open.filter((l) => stepsOf(l.id, fu).length === 0)
   const rotting = open.filter((l) => l.risk === 'High')
+  const dupGroups = findDuplicates(ls)
   const canMove = can('leads')
   const owners = Array.from(new Set([...SALES_REPS, ...ls.filter(isOpen).map((l) => l.owner)].filter(Boolean)))
   const pick = (id: string) => { const p = new URLSearchParams(params); p.set('pipe', id); p.delete('deal'); setParams(p, { replace: true }) }
@@ -63,10 +65,11 @@ export function DealBoard() {
         {can('leads', 'create') && <Link to="/m/sales/e/leads" className="ml-1 text-[12.5px] text-mute underline hover:text-accent-ink">Import leads from IndiaMART or a sheet</Link>}
       </div>
 
-      {(noStep.length > 0 || rotting.length > 0) && (
+      {(noStep.length > 0 || rotting.length > 0 || dupGroups.length > 0) && (
         <div className="mb-4 flex flex-wrap gap-2 text-[13px]">
           {noStep.length > 0 && <span className="rounded-full border px-3 py-1" style={{ borderColor: C.warn, color: C.warn }}>{plural(noStep.length, 'deal')} with no next step · {moneyCompact(sum(noStep, 'value'))}</span>}
           {rotting.length > 0 && <span className="rounded-full border px-3 py-1" style={{ borderColor: C.bad, color: C.bad }}>{plural(rotting.length, 'deal')} quiet for 14+ days · {moneyCompact(sum(rotting, 'value'))}</span>}
+          {dupGroups.length > 0 && <button onClick={() => setDupes(true)} className="rounded-full border px-3 py-1 font-medium hover:bg-paper" style={{ borderColor: C.warn, color: C.warn }}>{plural(dupGroups.length, 'possible duplicate')} · review and merge</button>}
         </div>
       )}
 
@@ -126,6 +129,7 @@ export function DealBoard() {
       <DealDrawer id={openId} onClose={() => show(null)} />
       {lost && <LostModal lead={lost} onClose={() => setLost(null)} onDone={say} />}
       {plan && <StepModal lead={plan} onClose={() => setPlan(null)} onDone={say} />}
+      {dupes && <DuplicatesModal onClose={() => setDupes(false)} onDone={say} />}
       {adding && <NewDeal pipeline={pipe} onClose={() => setAdding(false)} onSave={(row) => { const r = put('leads', row); setAdding(false); if (r) say(`${r.name} added at ${r.stage}. First step booked for ${firstName(r.owner)}.`) }} />}
       {toast}
     </div>
