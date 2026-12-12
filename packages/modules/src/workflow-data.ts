@@ -60,7 +60,69 @@ export const TRIGGER_GROUPS: { kind: 'app' | 'schedule' | 'webhook'; name: strin
   { kind: 'webhook', name: 'From another system', items: ['Webhook Received'] },
 ]
 export const TRIGGERS = TRIGGER_GROUPS.flatMap((g) => g.items)
-export const triggerKind = (t: string) => TRIGGER_GROUPS.find((g) => g.items.includes(t))?.kind ?? 'app'
+export const triggerKind = (t: string) => TRIGGER_GROUPS.find((g) => g.items.includes(t))?.kind ?? (parseSchedule(t) ? 'schedule' : 'app')
+
+/** A schedule the owner sets: every few hours, chosen days at a time, or one day each month. Days are 0 = Sunday … 6 = Saturday. All times are India time. */
+export type Schedule = { every: 'hours'; n: number } | { every: 'days'; days: number[]; h: number; m: number; preset?: 'day' | 'weekday' } | { every: 'month'; dom: number | 'last'; h: number; m: number }
+export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const T_RE = /at (\d{1,2})(?::(\d{2}))? ?(am|pm)$/i
+const timeOf = (t: string): { h: number; m: number } | null => { const x = t.match(T_RE); if (!x || +x[1] < 1 || +x[1] > 12 || +(x[2] ?? 0) > 59) return null; return { h: (+x[1] % 12) + (/pm/i.test(x[3]) ? 12 : 0), m: +(x[2] ?? 0) } }
+export const fmtTime = (h: number, m: number) => `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`
+const ord = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`
+/** Read a schedule trigger, preset or custom. Returns null when the text isn't a schedule. */
+export function parseSchedule(t: string): Schedule | null {
+  const x = String(t ?? '').trim()
+  if (/^every hour$/i.test(x)) return { every: 'hours', n: 1 }
+  const hrs = x.match(/^every (\d{1,2}) hours$/i); if (hrs && +hrs[1] >= 2 && +hrs[1] <= 12) return { every: 'hours', n: +hrs[1] }
+  if (/^month end$/i.test(x)) return { every: 'month', dom: 'last', h: 18, m: 0 }
+  const mo = x.match(/^on the (\d{1,2})(?:st|nd|rd|th) of every month(?: at .+)?$/i)
+  if (mo && +mo[1] >= 1 && +mo[1] <= 28) { const tm = / at /i.test(x) ? timeOf(x) : { h: 10, m: 0 }; return tm ? { every: 'month', dom: +mo[1], ...tm } : null }
+  if (/^on the last day of every month at /i.test(x)) { const tm = timeOf(x); return tm ? { every: 'month', dom: 'last', ...tm } : null }
+  const tm = timeOf(x); if (!tm) return null
+  if (/^every day at /i.test(x)) return { every: 'days', days: [1, 2, 3, 4, 5, 6], ...tm, preset: 'day' }
+  if (/^every weekday at /i.test(x)) return { every: 'days', days: [1, 2, 3, 4, 5], ...tm, preset: 'weekday' }
+  const dn = x.match(/^every (.+?) at /i); if (!dn) return null
+  const names = dn[1].split(/,\s*|\s+and\s+/i).map((w) => DAY_NAMES.findIndex((d) => d.toLowerCase() === w.trim().toLowerCase()))
+  if (!names.length || names.some((i) => i < 0)) return null
+  return { every: 'days', days: [...new Set(names)].sort(), ...tm }
+}
+/** Write a schedule as the trigger text, so presets come out exactly as the preset names. */
+export function formatSchedule(sc: Schedule): string {
+  if (sc.every === 'hours') return sc.n === 1 ? 'Every Hour' : `Every ${sc.n} Hours`
+  const at = `at ${fmtTime(sc.h, sc.m)}`
+  if (sc.every === 'month') return sc.dom === 'last' ? (sc.h === 18 && !sc.m ? 'Month End' : `On the Last Day of Every Month ${at}`) : sc.dom === 5 && sc.h === 10 && !sc.m ? 'On the 5th of Every Month' : `On the ${ord(sc.dom)} of Every Month ${at}`
+  const d = [...new Set(sc.days)].sort()
+  if (d.join() === '1,2,3,4,5,6' || sc.preset === 'day') return `Every Day ${at}`
+  if (d.join() === '1,2,3,4,5') return `Every Weekday ${at}`
+  const n = d.map((i) => DAY_NAMES[i]); return `Every ${n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : n[0] ?? 'Monday'} ${at}`
+}
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** The next few times a schedule runs, in India time. Every-few-hours runs go from 9 AM to 8 PM, Monday to Saturday, like the hourly preset. */
+export function nextRuns(t: string, now = new Date(), count = 3): string[] {
+  const sc = parseSchedule(t); if (!sc) return []
+  const IST = 330 * 60000, base = new Date(now.getTime() + IST) // read with getUTC* as India wall-clock
+  const out: string[] = []
+  const label = (d: Date, h: number, m: number) => `${DAY_NAMES[d.getUTCDay()].slice(0, 3)} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}, ${fmtTime(h, m)}`
+  const nowMin = base.getUTCHours() * 60 + base.getUTCMinutes()
+  for (let i = 0; i < 400 && out.length < count; i++) {
+    const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + i))
+    const later = (h: number, m: number) => i > 0 || h * 60 + m > nowMin
+    if (sc.every === 'hours') { if (d.getUTCDay() === 0) continue; for (let h = 9; h <= 20 && out.length < count; h += sc.n) if (later(h, 0)) out.push(label(d, h, 0)) }
+    else if (sc.every === 'days') { if (sc.days.includes(d.getUTCDay()) && later(sc.h, sc.m)) out.push(label(d, sc.h, sc.m)) }
+    else { const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); if (d.getUTCDate() === (sc.dom === 'last' ? last : sc.dom) && later(sc.h, sc.m)) out.push(label(d, sc.h, sc.m)) }
+  }
+  return out
+}
+/** A custom schedule named in plain words ("every Saturday at 5 pm", "every 2 hours", "on the 15th"), or undefined. */
+function scheduleFromText(t: string): string | undefined {
+  const hrs = t.match(/every (\d{1,2}) hours?/); if (hrs && +hrs[1] >= 2 && +hrs[1] <= 12) return `Every ${+hrs[1]} Hours`
+  const tm = t.match(/\bat (\d{1,2})(?::(\d{2}))? ?(am|pm)\b/), at = tm ? ` at ${tm[1]}${tm[2] ? `:${tm[2]}` : ''} ${tm[3].toUpperCase()}` : ''
+  const mo = t.match(/on the (\d{1,2})(st|nd|rd|th)\b/); if (mo && +mo[1] >= 1 && +mo[1] <= 28) { const sc = parseSchedule(`On the ${mo[1]}${mo[2]} of Every Month${at}`); return sc ? formatSchedule(sc) : undefined }
+  if (!at) return undefined
+  const days = DAY_NAMES.filter((d) => new RegExp(`\\b${d.toLowerCase()}s?\\b`).test(t))
+  const raw = /weekday/.test(t) ? `Every Weekday${at}` : days.length ? `Every ${days.join(' and ')}${at}` : /every day|daily|each (day|morning|evening)/.test(t) ? `Every Day${at}` : undefined
+  const sc = raw ? parseSchedule(raw) : null; return sc ? formatSchedule(sc) : undefined
+}
 /** Action choices for the step picker, grouped by app. */
 export const ACTION_GROUPS: { app: string; items: { label: string; detail: string }[] }[] = [{ app: 'TransformBiz', items: CORE_ACTIONS }, { app: 'Work out a value', items: LOGIC_ACTIONS }, { app: 'Flow', items: FLOW_ACTIONS }, ...APPS.filter((a) => a.actions.length).map((a) => ({ app: a.name, items: a.actions }))]
 
@@ -206,7 +268,8 @@ const SAMPLES: Record<string, Sample[]> = {
   'Webhook Received': [{ label: 'Order #1042 posted by your website', name: 'Order #1042', party: 'Neha Kapoor', amount: 3450, phone: '+91 98765 43210', email: 'neha@demo.example' }],
   'Leave Requested': [{ label: 'Rohan Mehta · 2 days casual leave', name: 'Leave LR-118', party: 'Rohan Mehta', amount: 0, customerType: 'Staff', phone: '+91 98765 43211', email: 'rohan@demo.example' }],
 }
-export const sampleFor = (t: string): Sample[] => SAMPLES[t] ?? [{ label: `${t} · sample record`, name: 'Sample record', party: 'Neha Kapoor', amount: 60000, daysOverdue: 0, customerType: 'Staff', phone: '+91 98765 43210', email: 'neha@demo.example' }]
+const schedSample = (t: string) => { const sc = parseSchedule(t); return sc ? SAMPLES[sc.every === 'hours' ? 'Every Hour' : sc.every === 'month' ? 'Month End' : 'Every Day at 9 AM'] : undefined }
+export const sampleFor = (t: string): Sample[] => SAMPLES[t] ?? schedSample(t) ?? [{ label: `${t} · sample record`, name: 'Sample record', party: 'Neha Kapoor', amount: 60000, daysOverdue: 0, customerType: 'Staff', phone: '+91 98765 43210', email: 'neha@demo.example' }]
 
 const firstNum = (s: string) => +(s.replace(/,/g, '').match(/\d+(\.\d+)?/)?.[0] ?? 0)
 export const appOn = (name: string) => getRows('integrations').find((i) => i.name === name)?.status === 'Connected'
@@ -344,9 +407,9 @@ export function describeToSteps(text: string): { trigger?: string; steps: Step[]
     : /(replies|reply|answers) on whatsapp|whatsapp (reply|replies)/.test(t) ? 'WhatsApp Reply Received' : /delivered|delivery/.test(t) ? 'Shipment Delivered (Shiprocket)' : /cashfree/.test(t) ? 'Payment Received (Cashfree)'
     : /overdue|unpaid|due invoice/.test(t) ? 'Invoice Overdue' : /razorpay|payment (is )?received|pays|paid/.test(t) ? 'Payment Received (Razorpay)'
     : /lead|enquir/.test(t) ? 'New Lead Created' : /stock|reorder/.test(t) ? 'Stock Below Reorder' : /leave/.test(t) ? 'Leave Requested' : /\bpo\b|purchase order/.test(t) ? 'PO Created'
-    : /every hour|hourly/.test(t) ? 'Every Hour' : /evening|6 ?pm|end of (the )?day/.test(t) ? 'Every Day at 6 PM' : /5th|fifth/.test(t) ? 'On the 5th of Every Month'
+    : scheduleFromText(t) ?? (/every hour|hourly/.test(t) ? 'Every Hour' : /evening|6 ?pm|end of (the )?day/.test(t) ? 'Every Day at 6 PM' : /5th|fifth/.test(t) ? 'On the 5th of Every Month'
     : /every day|daily|each morning/.test(t) ? 'Every Day at 9 AM' : /monday|weekly|every week/.test(t) ? 'Every Monday at 10 AM' : /month end|end of (the )?month/.test(t) ? 'Month End'
-    : /form/.test(t) ? 'Form Submitted' : /webhook|website order|api/.test(t) ? 'Webhook Received' : /approval/.test(t) ? 'Approval Pending' : undefined
+    : /form/.test(t) ? 'Form Submitted' : /webhook|website order|api/.test(t) ? 'Webhook Received' : /approval/.test(t) ? 'Approval Pending' : undefined)
   // Phrases about failures set how steps fail; they aren't steps themselves, so take them out before splitting.
   const body = t.replace(/\b(even )?if (it|this|that|a step|any step|the [a-z ]+?) fails?\b[^.;]*?(carry on|continue|keep going|skip it)\b/g, ' ')
     .replace(/(carry on|continue|keep going|don.?t stop|do not stop|skip it)\b[^.;,]*?\bfails?\b/g, ' ')
@@ -499,7 +562,7 @@ export function importWorkflow(text: string): { ok: true; name: string; trigger:
   const known = new Set(PRESET.action.map((a) => a.label).concat(PRESET.condition.map((c) => c.label), PRESET.loop.map((c) => c.label), 'Wait', 'Wait until', 'Request approval'))
   const odd = [...new Set(flat(steps).filter((x) => !known.has(x.label)).map((x) => x.label))]
   if (odd.length) notes.push(`Steps this version doesn’t know yet: ${odd.slice(0, 3).join(', ')}. Check them before switching on.`)
-  const trigger = TRIGGERS.includes(d.trigger) ? d.trigger : 'New Lead Created'
-  if (trigger !== d.trigger) notes.push(`The start “${String(d.trigger).slice(0, 60)}” isn’t available here, so it starts on “New Lead Created” until you pick one.`)
+  const trigger = TRIGGERS.includes(d.trigger) ? d.trigger : parseSchedule(d.trigger) ? formatSchedule(parseSchedule(d.trigger)!) : 'New Lead Created'
+  if (!TRIGGERS.includes(d.trigger) && !parseSchedule(d.trigger)) notes.push(`The start “${String(d.trigger).slice(0, 60)}” isn’t available here, so it starts on “New Lead Created” until you pick one.`)
   return { ok: true, name: String(d.name || 'Imported workflow').slice(0, 80), trigger, autoRetry: d.autoRetry !== false, notifyOnFail: ['Bell only', 'WhatsApp me', 'Email me'].includes(d.notifyOnFail) ? d.notifyOnFail : 'Bell only', steps, notes }
 }

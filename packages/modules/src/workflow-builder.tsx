@@ -6,6 +6,7 @@ import {
   PRESET, ACTION_GROUPS, STEP_STYLE, PLACEHOLDERS, TRIGGER_GROUPS, appOfAction, appOfTrigger, appOn, RECIPES, AREAS, takesText, triggerKind, newStepId, parseSteps, parseVersions, sampleFor, simulate, verdictOf, canSkip, describeToSteps, diffSteps, exportWorkflow, importWorkflow,
   type Step, type StepType, type Outcome, type Recipe, type Version,
 } from './workflow-data'
+import { ScheduleEditor } from './workflow-schedule'
 
 const ent = () => getEntity('workflows')!
 const VERDICT: Record<string, { text: string; cls: string }> = {
@@ -191,9 +192,10 @@ export function Builder() {
                 <div className="flex-1"><p className="kicker !text-emerald-700">{kind === 'schedule' ? 'On this schedule' : kind === 'webhook' ? 'When another system calls in' : 'When this happens'}</p>
                   <select aria-label="Trigger" disabled={!editable} className="mt-0.5 w-full bg-transparent text-sm font-semibold outline-none" value={trg} onChange={(e) => { setTrigger(e.target.value); setResult(null); setMatrix(null); setSample(0) }}>
                     {TRIGGER_GROUPS.map((g) => <optgroup key={g.name} label={g.name}>{g.items.map((t) => <option key={t}>{t}</option>)}</optgroup>)}
+                    {!TRIGGER_GROUPS.some((g) => g.items.includes(trg)) && <optgroup label="Your schedule"><option>{trg}</option></optgroup>}
                   </select>
                   {appOfTrigger(trg) && <p className={cn('mt-1 text-[12px]', appOn(appOfTrigger(trg)!) ? 'text-mute' : 'font-medium text-red-700')}>{appOn(appOfTrigger(trg)!) ? `Comes from ${appOfTrigger(trg)}, which is connected.` : `${appOfTrigger(trg)} isn’t connected, so this workflow can’t start yet. `}{!appOn(appOfTrigger(trg)!) && <Link to={`/m/workflow/p/apps?app=${encodeURIComponent(appOfTrigger(trg)!)}`} className="underline">Connect it</Link>}</p>}
-                  {kind === 'schedule' && <p className="mt-1 text-[12px] text-mute">India time (IST). Skips Sundays and the holidays in Settings.</p>}
+                  {kind === 'schedule' && <ScheduleEditor key={trg} value={trg} editable={editable} onChange={(t) => { setTrigger(t); setResult(null); setMatrix(null); setSample(0) }} />}
                   {kind === 'webhook' && <p className="mt-1 break-all font-mono text-[11.5px] text-mute">POST https://hooks.transformbiz.in/demo/{wf.code ?? wf.id} <span className="font-sans text-faint">(example address in this demo)</span></p>}
                 </div>
                 {result && <CheckCircle2 size={18} className="text-emerald-600" />}</div>
