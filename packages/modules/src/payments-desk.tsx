@@ -177,7 +177,7 @@ export function CollectionsDesk() {
         { label: 'Outstanding', value: moneyCompact(sum(owing, 'balance')), sub: plural(owing.length, 'open invoice'), icon: 'receipt', to: '/m/payments/e/invoices' },
         { label: 'Overdue', value: moneyCompact(sum(overdue, 'balance')), sub: `${plural(overdue.length, 'invoice')} past due`, icon: 'alert', tone: overdue.length ? 'red' : undefined, to: '/m/payments/e/invoices' },
         { label: 'Expected in 4 weeks', value: moneyCompact(in4), sub: promised ? `${moneyCompact(promised)} of it promised` : 'From each customer’s payment habit', icon: 'cash', tone: 'green' },
-        { label: 'Collected this month', value: moneyCompact(collectedM), delta: collDelta, deltaLabel: 'vs same days last month', spark: byMonth, icon: 'wallet', to: '/m/payments/e/payments' },
+        { label: 'Collected this month', value: moneyCompact(collectedM), delta: collDelta, deltaLabel: 'vs same days last month', spark: byMonth, icon: 'wallet', to: '/m/payments/p/collections' },
         { label: 'Days to collect', value: `${dso}d`, sub: 'Goal 45 days', icon: 'clock', tone: dso <= 45 ? 'green' : 'amber' },
       ]} />
 

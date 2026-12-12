@@ -75,6 +75,11 @@ export function paymentsAlerts(): Alert[] {
   if (toDeposit.length) out.push({ id: `pay-chq-${today}`, level: 'warn', title: `${plural(toDeposit.length, 'cheque')} to deposit today`, detail: `${moneyCompact(sum(toDeposit, 'amount'))}. Post-dated cheques that have reached their date`, to: '/m/payments/e/cheques' })
   const slow = chq.filter((q) => q.status === 'Deposited' && q.depositedOn && q.depositedOn <= addDays(-3))
   if (slow.length) out.push({ id: `pay-chqslow-${today}`, level: 'info', title: `${plural(slow.length, 'cheque')} deposited 3 or more days ago and not yet confirmed`, detail: 'Check your bank and mark each one cleared or bounced', to: '/m/payments/e/cheques' })
+  // Section 269ST: ₹2 lakh or more in cash from one customer in one day, in the last 30 days.
+  const cashDay = new Map<string, number>()
+  for (const p of (getRows('payments') as R[]).filter((p) => p.mode === 'Cash' && p.date >= addDays(-30))) { const k = `${p.date}|${inv.find((i) => i.id === p.invoice)?.customer ?? ''}`; cashDay.set(k, (cashDay.get(k) ?? 0) + (+p.amount || 0)) }
+  for (const a of (getRows('advances') as R[]).filter((a) => a.mode === 'Cash' && a.date >= addDays(-30))) { const k = `${a.date}|${a.customer}`; cashDay.set(k, (cashDay.get(k) ?? 0) + (+a.amount || 0)) }
+  for (const [k, amt] of cashDay) if (amt >= 200000) { const [d, c] = k.split('|'); out.push({ id: `pay-269st-${k}`, level: 'critical', title: `${refLabel('customers', c)} paid ${moneyCompact(amt)} in cash on ${fmtDate(d)}`, detail: 'Section 269ST bars ₹2 lakh or more in cash from one person in a day; the penalty equals the amount. Talk to your CA', to: '/m/payments/p/collections' }) }
   // Paid all but a small amount (up to ₹500 and 5% of the invoice): usually bank charges or rounding to write off.
   const small = owing.filter((i) => +i.paid > 0 && +i.balance > 0.5 && +i.balance <= 500 && +i.balance <= 0.05 * (+i.total || 0))
   if (small.length) out.push({ id: `pay-small-${today}`, level: 'info', title: `${plural(small.length, 'invoice')} paid except for a small amount`, detail: `${moneyCompact(sum(small, 'balance'))} left in all. Write it off from the desk or ask the customer`, to: '/m/payments' })

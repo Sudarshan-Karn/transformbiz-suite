@@ -9,6 +9,7 @@ import { bankStatementCsv } from './bank'
 import { reminderText } from './collect'
 import { activities } from './crm-data'
 import { Customer360 } from './crm360'
+import { CollectionReport, receiptsCsv } from './payments-reports'
 import { CustomerLedger } from './payments-ledger'
 import type { Row } from '@tb/core'
 
@@ -52,6 +53,7 @@ const payments: Entity = {
         fields: [{ key: 'body', label: 'Message', type: 'textarea', hint: 'preview' }], defaults: (r) => ({ body: receiptText(r) }) },
       run: (r, _ctx, x) => { const inv = getRows('invoices').find((i) => i.id === r.invoice), c = getRows('customers').find((y) => y.id === inv?.customer); if (c?.phone && typeof window !== 'undefined') window.open(waLink(c.phone, x.body), '_blank', 'noopener') } }],
   stats: [{ label: 'Receipts', agg: 'count' }, { label: 'Total received', agg: 'sum', field: 'amount', format: 'money' }, { label: 'TDS deducted', agg: 'sum', field: 'tds', format: 'money' }, { label: 'Form 16A pending', agg: 'count', where: (r) => +r.tds > 0 && r.form16a !== 'Received' }],
+  exports: [{ label: 'Receipts register (CSV)', hint: 'Every receipt in the month, against invoices and as advances, with mode, reference and TDS. For your CA or to match against the bank statement.', month: (r) => (r.date ? String(r.date).slice(0, 7) : undefined), build: (_rows, m) => receiptsCsv(m) }],
   seed: (r, get) => get('invoices').filter((i) => i.paid > 0).map((i, k) => {
     const age = daysBetween(i.date, todayISO()), d = new Date(i.date + 'T12:00:00'); d.setDate(d.getDate() + (i.collectDays ?? r.int(Math.min(5, age), Math.min(40, age))))
     const mode = i.paid > 200000 ? r.pick(['NEFT', 'RTGS']) : r.pick(['UPI', 'NEFT', 'NEFT', 'RTGS', 'Cheque', 'Cash'])
@@ -442,9 +444,9 @@ export const paymentsMod: ModuleDef = {
   id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
-  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'One payment split across several invoices, oldest due first', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices', 'Post-dated cheques: deposit reminders, clearing and bounce tracking with the 30-day notice window', 'Payment receipts sent on WhatsApp', 'Small leftover balances and bad debts written off in one tap'],
+  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'One payment split across several invoices, oldest due first', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices', 'Post-dated cheques: deposit reminders, clearing and bounce tracking with the 30-day notice window', 'Payment receipts sent on WhatsApp', 'Small leftover balances and bad debts written off in one tap', 'Monthly collection report by mode and customer, with the Section 269ST cash check'],
   entities: [invoices, payments, creditNotes, debitNotes, advances, cheques, writeOffs, reminders, repeatBilling, bank, activities, customers],
-  pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }, { path: 'ledger', label: 'Customer ledger', icon: 'sheet', element: createElement(CustomerLedger) }],
+  pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }, { path: 'ledger', label: 'Customer ledger', icon: 'sheet', element: createElement(CustomerLedger) }, { path: 'collections', label: 'Collection report', icon: 'chart', element: createElement(CollectionReport) }],
   alerts: paymentsAlerts,
   dashboard: [
     { type: 'kpi', label: 'Total outstanding', entity: 'invoices', agg: 'sum', field: 'balance', format: 'money', icon: 'wallet', tone: 'blue', hint: 'Yet to be collected' },
