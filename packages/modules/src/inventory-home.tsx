@@ -18,7 +18,7 @@ function usePace() {
 const suggestQty = (p: R) => Math.max(+p.reorderLevel || 1, Math.round((+p.reorderLevel || 1) * 2.5 - (+p.stock || 0)))
 
 export function InventoryHome() {
-  const ps = useRows('products'), sl = useRows('stockLevels'), mv = useRows('stockMovements'), pos = useRows('purchaseOrders'), vs = useRows('vendors'), trf = useRows('transfers')
+  const ps = useRows('products'), sl = useRows('stockLevels'), mv = useRows('stockMovements'), pos = useRows('purchaseOrders'), vs = useRows('vendors'), trf = useRows('transfers'), sns = useRows('serials')
   const go = useNavigate()
   const where = useMemo(() => locationStock(ps, trf, mv), [ps, trf, mv])
   const [shift, setShift] = useState<{ p: R; from: string; to: string; qty: number } | null>(null)
@@ -26,7 +26,7 @@ export function InventoryHome() {
   const pace = usePace()
   const [ask, setAsk] = useState<{ p: R; qty: number; supplier: string } | null>(null)
   const [askAll, setAskAll] = useState(false)
-  const [code, setCode] = useState(''), [hit, setHit] = useState<R | null>(null), [moveQty, setMoveQty] = useState(1)
+  const [code, setCode] = useState(''), [hit, setHit] = useState<R | null>(null), [moveQty, setMoveQty] = useState(1), [sn, setSn] = useState<R | null>(null)
 
   const openPO = (p: R) => openPOFor(pos, p)
   useDataVersion(); useHashScroll()
@@ -118,9 +118,9 @@ export function InventoryHome() {
           </Panel>
       </Rail>}>
           <section className="card p-4">
-            <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); const p = find(code); setHit(p); setMoveQty(1); if (!p) say(`No item matches “${code}”`) }}>
-              <label htmlFor="scan" className="kicker w-full">Scan a barcode or type a SKU or name</label>
-              <input id="scan" className="input min-w-0 flex-1" placeholder="e.g. SKU-0003 or Bearing" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" />
+            <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); const t = code.trim().toLowerCase(), s = t ? sns.find((x) => String(x.serial).toLowerCase() === t) ?? null : null, p = s ? ps.find((x) => x.id === s.product) ?? null : find(code); setSn(s); setHit(p); setMoveQty(1); if (!p) say(`No item or serial matches “${code}”`) }}>
+              <label htmlFor="scan" className="kicker w-full">Scan a barcode or type a SKU, name or serial</label>
+              <input id="scan" className="input min-w-0 flex-1" placeholder="e.g. SKU-0003, Bearing or a serial number" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" />
               <Button type="submit">Find</Button>
             </form>
             {liveHit ? (
@@ -131,6 +131,13 @@ export function InventoryHome() {
                   <input type="number" min={1} aria-label="Quantity" className="input w-20 py-1" value={moveQty} onChange={(e) => setMoveQty(+e.target.value)} />
                   <Mini onClick={() => move('Inbound')}>Stock in</Mini><Mini onClick={() => move('Outbound')}>Stock out</Mini>
                 </div>}
+                {sn && sn.product === liveHit.id && (() => { const s = sns.find((x) => x.id === sn.id) ?? sn, live = s.warrantyTill && s.warrantyTill >= todayISO(); return (
+                  <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-[12.5px]">
+                    <span className="mono font-medium">{s.serial}</span><Badge value={s.status} tone={s.status === 'In stock' ? 'green' : s.status === 'Sold' ? 'blue' : s.status === 'Returned' ? 'amber' : 'slate'} />
+                    <span className="text-mute">{s.status === 'In stock' ? `at ${s.location}` : s.soldTo ? `sold to ${s.soldTo}${s.soldOn ? ` on ${fmtDate(s.soldOn)}` : ''}` : ''}{s.warrantyTill ? `, warranty ${live ? 'until' : 'ended'} ${fmtDate(s.warrantyTill)}` : ''}</span>
+                    <Link className="ml-auto text-accent-ink hover:underline" to="/m/inventory/e/serials">All serials</Link>
+                  </div>
+                ) })()}
                 <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2 text-[12px] text-mute">
                   {LOC.map((l) => <span key={l}>{l} <b className="mono text-ink">{Math.max(0, onHand(liveHit.id, l))}</b></span>)}
                   {(where.get(liveHit.id)?.transit ?? 0) > 0 && <span>on the road <b className="mono text-ink">{where.get(liveHit.id)!.transit}</b></span>}

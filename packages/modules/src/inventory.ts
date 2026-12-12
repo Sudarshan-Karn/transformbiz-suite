@@ -133,6 +133,39 @@ const builds: Entity = {
   seed: () => [],
 }
 
+/** The date `months` after an ISO date, or '' when there is no date. */
+const plusMonths = (d: string, months: number) => { if (!d || !(months > 0)) return ''; const x = new Date(d + 'T00:00:00'); x.setMonth(x.getMonth() + months); return x.toISOString().slice(0, 10) }
+
+/** One physical unit by its serial number: where it is, who bought it and until when its warranty runs. */
+const serials: Entity = {
+  key: 'serials', label: 'Serial number', plural: 'Serial Numbers', icon: 'list', description: 'Track each unit by serial: in stock, sold to whom, warranty and returns.',
+  titleField: 'serial', subtitleField: 'product', defaultSort: { key: 'received', dir: 'desc' },
+  fields: [
+    f.text('serial', 'Serial number', { required: true }), f.ref('product', 'Item', 'products', { required: true, filter: true }), f.sel('location', 'Location', LOC, { filter: true }),
+    f.sel('status', 'Status', ['In stock', 'Sold', 'Returned', 'Scrapped'], { tabs: true, hideInForm: true }), f.date('received', 'Received on'),
+    f.text('soldTo', 'Sold to', { hideInForm: true }), f.date('soldOn', 'Sold on', { hideInForm: true }), f.num('warrantyMonths', 'Warranty (months)', { hideInTable: true }),
+    f.calc('warrantyTill', 'Warranty until', 'date'), f.area('note', 'Note'),
+  ],
+  compute: (r) => ({ status: r.status || 'In stock', warrantyTill: plusMonths(r.soldOn, +r.warrantyMonths || 0) }),
+  stats: [{ label: 'In stock', agg: 'count', where: (r) => r.status === 'In stock' }, { label: 'Sold', agg: 'count', where: (r) => r.status === 'Sold' }, { label: 'Under warranty', agg: 'count', where: (r) => r.status === 'Sold' && !!r.warrantyTill && r.warrantyTill >= todayISO() }, { label: 'Returned', agg: 'count', where: (r) => r.status === 'Returned' }],
+  actions: [
+    { label: 'Mark sold', icon: 'cart', tone: 'blue', verb: 'sold', toast: 'Marked sold. The warranty starts today.', when: (r) => r.status === 'In stock' || r.status === 'Returned',
+      form: { title: (r) => `Sell ${r.serial}`, submit: 'Mark sold', fields: [{ key: 'soldTo', label: 'Sold to', type: 'text' }, { key: 'soldOn', label: 'Sold on', type: 'date' }, { key: 'warrantyMonths', label: 'Warranty (months)', type: 'number' }],
+        defaults: (r) => ({ soldOn: todayISO(), warrantyMonths: r.warrantyMonths || 12 }), validate: (x) => (!String(x.soldTo ?? '').trim() ? 'Enter who bought it.' : null) },
+      patch: (_r, x) => ({ status: 'Sold', soldTo: String(x.soldTo).trim(), soldOn: x.soldOn || todayISO(), warrantyMonths: +x.warrantyMonths || 0 }) },
+    { label: 'Take back', icon: 'history', verb: 'returned', toast: 'Marked returned', when: (r) => r.status === 'Sold',
+      form: { title: (r) => `Take back ${r.serial} from ${r.soldTo}`, submit: 'Mark returned', note: (r) => (r.warrantyTill ? (r.warrantyTill >= todayISO() ? `Under warranty until ${fmtDate(r.warrantyTill)}.` : `Warranty ended ${fmtDate(r.warrantyTill)}.`) : 'No warranty recorded.'), fields: [{ key: 'note', label: 'Why it came back', type: 'textarea' }], defaults: () => ({}) },
+      patch: (r, x) => ({ status: 'Returned', note: [r.note, x.note && `Returned ${fmtDate(todayISO())}: ${x.note}`].filter(Boolean).join('\n') }) },
+    { label: 'Back on the shelf', icon: 'check', tone: 'green', verb: 'restocked', toast: 'Back in stock', when: (r) => r.status === 'Returned', patch: () => ({ status: 'In stock', soldTo: '', soldOn: '' }) },
+    { label: 'Scrap', tone: 'red', verb: 'scrapped', toast: 'Marked scrapped', when: (r) => r.status === 'Returned' || r.status === 'In stock', patch: () => ({ status: 'Scrapped' }) },
+  ],
+  // LED panels and bearings carry serials: some on the shelf, some sold under warranty, one back for repair.
+  seed: (r) => [['products-11', 'LED18'], ['products-7', 'BRG6205']].flatMap(([product, pre], k) => A(k ? 6 : 9).map((i) => {
+    const status = i < 4 ? 'In stock' : i === 4 + k ? 'Returned' : 'Sold', got = -r.int(30, 200), sold = status === 'In stock' ? '' : r.day(Math.min(-2, got + r.int(5, 60)))
+    return { serial: `${pre}-${2400 + r.int(1, 12)}-${String(1001 + i * 7 + k * 3)}`, product, location: LOC[(k + i) % 2], status, received: r.day(got), soldTo: sold ? r.pick(['Apex Builders', 'Sharma Electricals', 'Kiran Traders', 'Metro Facilities', 'Orbit Engineering']) : '', soldOn: sold, warrantyMonths: k ? 6 : 12, note: status === 'Returned' ? 'Flickers after an hour, sent for check' : '' }
+  })),
+}
+
 const OPEN_PO = ['Draft', 'Approved', 'Ordered']
 /** The open purchase order for a stock item, if any (linked by item, or by the item name at the start of the PO lines). */
 export const openPOFor = (pos: Row[], p: Record<string, any>) => pos.find((o) => OPEN_PO.includes(o.status) && (o.product === p.id || String(o.items).toLowerCase().startsWith(String(p.name).toLowerCase())))
@@ -165,8 +198,8 @@ export const inventory: ModuleDef = {
   id: 'inventory', name: 'Inventory Management System', short: 'Inventory', icon: 'boxes', accent: "#1F5F99", homeLabel: "Stock room", quote: "Either we're out of the fast movers or cash is stuck in the slow ones.", proof: [{ big: "35–40%", label: "lower inventory cost" }, { big: "Zero", label: "stockouts on tracked items" }],
   tagline: 'End stockouts and cash stuck in slow stock. Reorder alerts that raise the purchase order, scan-to-update stock, multi-location and expiry tracking.',
   problem: 'Stockouts & overstocking tying up capital', results: '35–40% cost reduction | Zero stockouts | 15–20% less wastage',
-  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Pick lists by bin, oldest expiry first', 'Stock counts that post the difference', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'ABC classes and stock ageing', 'Kits and assemblies from parts', 'Batch & expiry tracking'],
-  entities: [products, stockLevels, transfers, pickLists, boms, builds, movements, purchaseOrders, vendors],
+  features: ['Reorder alerts that raise the PO', 'Scan or type a code to move stock', 'Pick lists by bin, oldest expiry first', 'Stock counts that post the difference', 'Print barcode labels', 'Transfers between locations', 'Slow and dead stock in rupees', 'ABC classes and stock ageing', 'Kits and assemblies from parts', 'Serial numbers with warranty and returns', 'Batch & expiry tracking'],
+  entities: [products, stockLevels, serials, transfers, pickLists, boms, builds, movements, purchaseOrders, vendors],
   pages: [{ path: 'pick', label: 'Pick an order', icon: 'cart', element: createElement(PickPage) }, { path: 'count', label: 'Stock count', icon: 'check', element: createElement(CountPage) }, { path: 'labels', label: 'Barcode labels', icon: 'list', element: createElement(LabelsPage) }, { path: 'abc', label: 'ABC and ageing', icon: 'chart', element: createElement(AnalysisPage) }, { path: 'assemble', label: 'Kits and assembly', icon: 'layers', element: createElement(AssemblyPage) }],
   alerts: inventoryAlerts,
   dashboard: [
