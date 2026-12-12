@@ -158,6 +158,27 @@ export interface ModuleDef {
   pages?: CustomPage[]
   /** what needs attention now; shown in the top-bar bell and on the module home. Read rows with getRows. */
   alerts?: () => import('./blocks').Alert[]
+  /** Numbers this module offers to the KPI tracker. A module that declares them shows up there with no change to the tracker. */
+  metrics?: MetricDef[]
+}
+
+/**
+ * One number a module keeps, which the KPI tracker can fetch.
+ * calc gets rows through get(key), never from storage directly, so it works wherever the data lives.
+ * flow: true counts or adds up what happened between from and to (inclusive ISO dates); false is how things stand now.
+ */
+export interface MetricDef {
+  id: string // unique and never changed once released, e.g. 'sales.wonValue'; saved on each linked metric
+  label: string
+  unit: string // '₹ Lakh', '%', 'Items' …
+  low?: boolean // lower is better
+  category: 'Sales' | 'Finance' | 'Operations' | 'HR' | 'Customer'
+  frequency: 'Daily' | 'Weekly' | 'Monthly'
+  flow: boolean
+  needs: string[] // register keys read, e.g. ['invoices']
+  hint: string
+  group?: string // shown instead of the module's name, e.g. '360 CRM'
+  calc: (get: (key: string) => Row[], from: string, to: string) => number | null
 }
 
 export interface User {

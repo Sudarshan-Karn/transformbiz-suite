@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useRows, Panel, Brief, Hl, Badge, Modal, Button, Link, todayISO } from '@tb/core'
 import { Page, Mini, Nothing, useDesk, plural, type R } from './desk'
 import { explore, fmtK } from './kpi-pages'
-import { MODULES, PERIODS, SOURCES, canFetch, fetchValue, moduleName, sourceOf, linkedWords, type Source } from './kpi-sources'
+import { PERIODS, allSources, sourceModules, canFetch, fetchValue, moduleName, sourceOf, linkedWords, type Source } from './kpi-sources'
 
 import { useLinkedSync } from './kpi-sync'
 
@@ -15,7 +15,8 @@ export function LinkedPage() {
   const ks = useRows('kpis'), emps = useRows('employees')
   const { can, put, say, toast, user } = useDesk()
   useLinkedSync()
-  const [mod, setMod] = useState(MODULES.find((m) => SOURCES.some((s) => s.module === m.id && canFetch(s)))?.id ?? 'sales')
+  const SOURCES = allSources(), MODULES = sourceModules()
+  const [mod, setMod] = useState(MODULES.find((m) => SOURCES.some((s) => s.module === m.id && canFetch(s)))?.id ?? MODULES[0]?.id ?? '')
   const [draft, setDraft] = useState<Draft | null>(null)
   const canAdd = can('kpis', 'create') && can('kpiReadings', 'create')
   const canEdit = can('kpis', 'edit')
@@ -32,9 +33,9 @@ export function LinkedPage() {
   const add = () => {
     if (!draft || !num(draft.goal) || draftValue === null || !draft.name.trim()) return
     const { s } = draft, period = s.flow ? draft.period : undefined
-    const k = put('kpis', { name: draft.name.trim(), category: s.category, unit: s.unit, direction: s.low ? 'Lower' : 'Higher', target: +draft.goal, actual: draftValue, previous: draftValue, frequency: draft.frequency, owner: draft.owner || undefined, source: s.id, period }, `linked to ${moduleName(s.module)}`) as R | undefined
-    if (k?.id) put('kpiReadings', { kpi: k.id, date: todayISO(), value: draftValue, note: `Fetched from ${moduleName(s.module)}`, by: user?.name, fetched: true })
-    say(`${draft.name.trim()} now comes straight from ${moduleName(s.module)}`); setDraft(null)
+    const k = put('kpis', { name: draft.name.trim(), category: s.category, unit: s.unit, direction: s.low ? 'Lower' : 'Higher', target: +draft.goal, actual: draftValue, previous: draftValue, frequency: draft.frequency, owner: draft.owner || undefined, source: s.id, period }, `linked to ${s.moduleName}`) as R | undefined
+    if (k?.id) put('kpiReadings', { kpi: k.id, date: todayISO(), value: draftValue, note: `Fetched from ${s.moduleName}`, by: user?.name, fetched: true })
+    say(`${draft.name.trim()} now comes straight from ${s.moduleName}`); setDraft(null)
   }
   const unlink = (k: R) => { put('kpis', { ...k, source: undefined, period: undefined }, 'unlinked'); say(`${k.name} is now entered by hand`) }
 
@@ -44,7 +45,7 @@ export function LinkedPage() {
         Pick a module and a number it already keeps. The scorecard fetches it from then on. <Hl tone="good">{linked.length}</Hl> {linked.length === 1 ? 'metric is' : 'metrics are'} linked now.
       </Brief>
 
-      <Modal open={!!draft} onClose={() => setDraft(null)} title={draft ? `Track ${draft.s.label} from ${moduleName(draft.s.module)}` : ''}
+      <Modal open={!!draft} onClose={() => setDraft(null)} title={draft ? `Track ${draft.s.label} from ${draft.s.moduleName}` : ''}
         footer={<><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" disabled={!draft || !num(draft.goal) || draftValue === null || !draft.name.trim()} onClick={add}>Add to scorecard</Button></>}>
         {draft && <div className="space-y-2.5">
           <p className="text-[12.5px] text-mute">{draft.s.hint} {draft.s.low ? 'Lower is better.' : 'Higher is better.'}</p>
@@ -88,7 +89,7 @@ export function LinkedPage() {
               <div className="min-w-[220px] flex-1"><p className="font-medium">{s.label}</p><p className="text-[12.5px] text-mute">{s.hint}</p></div>
               <p className="w-36 text-[12px] text-faint">{s.unit} · {s.flow ? 'per period' : 'right now'}{s.low ? ' · lower is better' : ''}</p>
               <p className="mono w-28 text-right text-[13px]">{live ? show(s, v) : '—'}</p>
-              <span className="flex w-40 justify-end">{!live ? <Badge value={`Needs ${moduleName(s.module)} data`} tone="slate" /> : taken ? <Badge value="On scorecard" tone="green" /> : canAdd ? <Mini tone="go" onClick={() => open(s)} disabled={v === null}>Track</Mini> : null}</span>
+              <span className="flex w-40 justify-end">{!live ? <Badge value={`Needs ${s.moduleName} data`} tone="slate" /> : taken ? <Badge value="On scorecard" tone="green" /> : canAdd ? <Mini tone="go" onClick={() => open(s)} disabled={v === null}>Track</Mini> : null}</span>
             </li>
           )
         })}</ul>
