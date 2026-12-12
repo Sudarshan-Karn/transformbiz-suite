@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   useRows, getEntity, save, useAuth, permsFor, Link, Badge, Panel, PageHeader, Modal, Button, C,
-  MetricRow, WorkArea, Timeline, waLink, mailLink, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel,
+  MetricRow, WorkArea, Timeline, waLink, mailLink, money, moneyCompact, fmtDate, daysBetween, todayISO, refLabel, download,
 } from '@tb/core'
 import type { TimelineItem, Row } from '@tb/core'
 import { payProfile, health, reminderText, statementText } from './collect'
@@ -14,6 +14,13 @@ const sum = (rows: R[], k: string) => rows.reduce((a, r) => a + (+r[k] || 0), 0)
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : w + 's'}`
 const OPEN = (l: R) => !['Won', 'Lost'].includes(l.stage)
 const TONE = { good: C.good, warn: C.warn, bad: C.bad }
+/** Tags are a comma-separated field on the customer; only the 360 CRM app adds it. */
+const hasTags = () => !!getEntity('customers')?.fields.some((f) => f.key === 'tags')
+const tagsOf = (c: R) => String(c.tags ?? '').split(',').map((t) => t.trim()).filter(Boolean)
+type View = { name: string; band: string; tag: string; q: string }
+const VIEWS_KEY = 'tb:crm-360:customer-views'
+const loadViews = (): View[] => { try { return JSON.parse(localStorage.getItem(VIEWS_KEY) ?? '[]') } catch { return [] } }
+const csvCell = (v: unknown) => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
 
 function useAct() {
   const { user } = useAuth()
@@ -34,15 +41,29 @@ export function Customer360() {
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState('')
   const [band, setBand] = useState<'All' | 'At risk' | 'Watch' | 'Healthy'>('All')
+  const [tag, setTag] = useState('')
+  const [views, setViews] = useState<View[]>(loadViews)
+  const keepViews = (v: View[]) => { setViews(v); try { localStorage.setItem(VIEWS_KEY, JSON.stringify(v)) } catch { /* private mode */ } }
   const scored = useMemo(() => customers.map((c) => {
     const p = payProfile(c.id, invoices), deals = leads.filter((l) => l.customer === c.id && OPEN(l)).length
     return { c, p, h: health(p, +c.creditLimit || 0, deals) }
   }).sort((a, b) => a.h.score - b.h.score || b.p.outstanding - a.p.outstanding), [customers, invoices, leads])
   const sel = params.get('c') ?? scored[0]?.c.id
   const pick = (id: string) => setParams({ c: id }, { replace: true })
-  const shown = scored.filter(({ c, h }) => (band === 'All' || h.label === band) && (!q || `${c.name} ${c.city} ${c.contact} ${c.phone ?? ''} ${c.gstin ?? ''}`.toLowerCase().includes(q.toLowerCase())))
+  const allTags = hasTags() ? [...new Set(customers.flatMap(tagsOf))].sort() : []
+  const shown = scored.filter(({ c, h }) => (band === 'All' || h.label === band) && (!tag || tagsOf(c).includes(tag)) && (!q || `${c.name} ${c.city} ${c.contact} ${c.phone ?? ''} ${c.gstin ?? ''} ${c.tags ?? ''}`.toLowerCase().includes(q.toLowerCase())))
   const cur = scored.find((s) => s.c.id === sel)
   const atRisk = scored.filter((s) => s.h.label === 'At risk')
+  const filtered = band !== 'All' || !!tag || !!q
+  const saveView = () => {
+    const name = window.prompt('Name this view', [tag, band !== 'All' ? band : '', q].filter(Boolean).join(' · ') || 'My customers')?.trim()
+    if (name) keepViews([...views.filter((v) => v.name !== name), { name, band, tag, q }])
+  }
+  const exportShown = () => {
+    const head = ['Code', 'Customer', 'Contact', 'Phone', 'Email', 'City', 'GSTIN', 'Tags', 'Health', 'Outstanding', 'Overdue']
+    const lines = shown.map(({ c, p, h }) => [c.code, c.name, c.contact, c.phone, c.email, c.city, c.gstin, tagsOf(c).join('; '), `${h.score} ${h.label}`, Math.round(p.outstanding), Math.round(p.overdue)].map(csvCell).join(','))
+    download(`customers-${todayISO()}.csv`, [head.join(','), ...lines].join('\n'))
+  }
   return (
     <div className="fade-in">
       <PageHeader kicker="360° view" title="Customer 360"
@@ -54,6 +75,16 @@ export function Customer360() {
             <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter by health">
               {(['All', 'At risk', 'Watch', 'Healthy'] as const).map((b) => { const n = b === 'All' ? scored.length : scored.filter((s) => s.h.label === b).length; return (
                 <button key={b} onClick={() => setBand(b)} aria-pressed={band === b} className={`rounded-full border px-2.5 py-0.5 text-[12px] font-medium transition ${band === b ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line2 text-mute hover:text-ink'}`}>{b} <span className="mono text-faint">{n}</span></button>) })}
+            </div>
+            {allTags.length > 0 && <select className="input mt-2 !py-1 !text-[12.5px]" value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Filter by tag"><option value="">All tags</option>{allTags.map((t) => <option key={t} value={t}>{t} ({customers.filter((c) => tagsOf(c).includes(t)).length})</option>)}</select>}
+            {views.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Saved views">{views.map((v) => (
+              <span key={v.name} className="inline-flex items-center rounded-full border border-line2 text-[12px]">
+                <button className="px-2.5 py-0.5 font-medium text-ink hover:text-accent-ink" onClick={() => { setBand(v.band as typeof band); setTag(v.tag); setQ(v.q) }}>{v.name}</button>
+                <button className="pr-2 text-faint hover:text-ink" aria-label={`Remove view ${v.name}`} onClick={() => keepViews(views.filter((x) => x.name !== v.name))}>×</button>
+              </span>))}</div>}
+            <div className="mt-2 flex gap-3 text-[12px]">
+              {filtered && <button className="font-semibold text-accent-ink hover:underline" onClick={saveView}>Save this view</button>}
+              {shown.length > 0 && <button className="font-semibold text-accent-ink hover:underline" onClick={exportShown}>Export {shown.length} to CSV</button>}
             </div></div>
           <select className="input m-3 !w-[calc(100%-24px)] 2xl:hidden" value={sel} onChange={(e) => pick(e.target.value)} aria-label="Customer">
             {shown.map(({ c, h }) => <option key={c.id} value={c.id}>{c.name} · {h.label}</option>)}
@@ -200,6 +231,7 @@ function Profile({ c }: { c: R }) {
             <h2 className="display mt-1 text-[28px] font-semibold leading-tight">{c.name}</h2>
             <p className="mt-1 text-[13px] text-mute">{[c.contact, c.phone, c.email].filter(Boolean).join(' · ')}</p>
             {c.gstin && <p className="mono mt-0.5 text-[12px] text-faint">GSTIN {c.gstin}</p>}
+            {hasTags() && <TagEditor c={c} />}
             <div className="mt-3 flex flex-wrap gap-2">
               {c.phone && <a className="btn btn-ghost !py-1.5" href={`tel:${String(c.phone).replace(/[^\d+]/g, '')}`} onClick={() => startCall()}>Call</a>}
               {c.phone && <a className="btn btn-ghost !py-1.5" href={waLink(c.phone, `Hi ${c.contact || c.name},`)} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
@@ -334,3 +366,26 @@ function Profile({ c }: { c: R }) {
 }
 
 const STAGE_I = (s: string) => ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation'].indexOf(s)
+
+/** The customer's tags as chips: add one by typing, remove one with ×. */
+function TagEditor({ c }: { c: R }) {
+  const { user } = useAuth(), all = useRows('customers')
+  const [text, setText] = useState('')
+  const e = getEntity('customers'), tags = tagsOf(c)
+  const canEdit = !!e && !!user && permsFor(e, user.role).includes('edit')
+  const put = (next: string[]) => e && user && save(e, { ...c, tags: next.join(', ') }, user.name, 'tagged')
+  const add = () => { const t = text.trim().replace(/,/g, ' '); if (t && !tags.some((x) => x.toLowerCase() === t.toLowerCase())) put([...tags, t]); setText('') }
+  const known = [...new Set(all.flatMap(tagsOf))].filter((t) => !tags.includes(t)).sort()
+  if (!canEdit && !tags.length) return null
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {tags.map((t) => (
+        <span key={t} className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-[12px] font-medium text-accent-ink">{t}
+          {canEdit && <button aria-label={`Remove tag ${t}`} className="opacity-60 hover:opacity-100" onClick={() => put(tags.filter((x) => x !== t))}>×</button>}</span>))}
+      {canEdit && <form onSubmit={(ev) => { ev.preventDefault(); add() }} className="inline-flex">
+        <input list={`tags-${c.id}`} className="input !w-[130px] !py-0.5 !text-[12px]" placeholder="+ Add tag" value={text} onChange={(ev) => setText(ev.target.value)} aria-label="Add a tag" />
+        <datalist id={`tags-${c.id}`}>{known.map((t) => <option key={t} value={t} />)}</datalist>
+      </form>}
+    </div>
+  )
+}

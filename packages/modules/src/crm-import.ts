@@ -29,6 +29,7 @@ const COLS: Record<string, string[]> = {
   gstin: ['gstin', 'gst', 'gst number', 'gst no', 'gstin/uin', 'gstin no'],
   type: ['type', 'customer type', 'category', 'segment'],
   creditLimit: ['credit limit', 'credit', 'credit amount'],
+  tags: ['tags', 'tag', 'labels', 'label'],
 }
 const TYPES = ['Retail', 'Wholesale', 'Distributor', 'Export']
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/
@@ -68,7 +69,7 @@ export const customerImporter: Importer = {
       const credit = Math.round(+get('creditLimit').replace(/[^\d.]/g, ''))
       rows.push({
         name, contact: get('name') ? get('contact') || undefined : undefined, phone: get('phone') || undefined, email: get('email') || undefined,
-        city: city || undefined, gstin: gst || undefined, type, creditLimit: credit > 0 ? credit : undefined, status: 'Active',
+        city: city || undefined, gstin: gst || undefined, type, creditLimit: credit > 0 ? credit : undefined, tags: get('tags').replace(/;/g, ',') || undefined, status: 'Active',
       })
     }
 

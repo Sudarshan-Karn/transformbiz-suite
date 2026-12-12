@@ -12,6 +12,8 @@ sales.home = SalesDesk
 payments.home = CollectionsDesk
 // Bring customers in from Bigin, Zoho, Tally or a spreadsheet, leaving out anyone already on the list.
 customers.importer ??= customerImporter
+// Tags on customers (e.g. VIP, Pune, Export), used to filter, save views and export lists on Customer 360.
+if (!customers.fields.some((f) => f.key === 'tags')) customers.fields.push({ key: 'tags', label: 'Tags', type: 'text', hint: 'Separate tags with commas, e.g. VIP, Export' })
 // Several people per customer (owner, buyer, accounts), each one tap away on Customer 360.
 if (!sales.entities.some((e) => e.key === 'contacts')) sales.entities.push(contacts)
 const opts = { ns: 'crm-360', modules: ALL_MODULES, suite: true, home: CrmHome }
