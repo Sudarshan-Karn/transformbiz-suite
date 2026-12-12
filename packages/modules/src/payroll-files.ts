@@ -54,15 +54,15 @@ export const esiFile: ExportDef = {
 export function salaryRegister(rows: Row[], m: string) {
   const emps = getRows('employees')
   const slips = rows.filter((p) => String(p.payDate ?? '').startsWith(m))
-  const head = ['Emp ID', 'Name', 'Designation', 'Department', 'UAN', 'PAN', 'Days paid', 'Unpaid days', 'Basic', 'HRA', 'Other allowances', 'Overtime hours', 'Overtime pay', 'Arrears', 'Gross', 'PF', 'ESI', 'Professional tax', 'TDS', 'Advance recovery', 'Total deductions', 'Expense claims', 'Net pay', 'Bank account', 'Status']
+  const head = ['Emp ID', 'Name', 'Designation', 'Department', 'UAN', 'PAN', 'Days paid', 'Unpaid days', 'Basic', 'HRA', 'Other allowances', 'Overtime hours', 'Overtime pay', 'Arrears', 'Bonus', 'Gross', 'PF', 'ESI', 'Professional tax', 'TDS', 'Labour welfare fund', 'Advance recovery', 'Total deductions', 'Expense claims', 'Net pay', 'Bank account', 'Status']
   const num = (v: unknown) => Math.round(+(v as number) || 0)
   const lines = slips.map((p) => {
     const e = emps.find((x) => x.id === p.employee), lop = Math.min(30, +p.lopDays || 0), fac = (30 - lop) / 30
-    const basic = Math.round((+p.basic || 0) * fac), hra = Math.round((+p.hra || 0) * fac), ot = num(p.otPay), arr = num(p.arrears), gross = num(p.gross)
-    const ded = num(p.pf) + num(p.esi) + num(p.pt) + num(p.tds) + num(p.advance)
-    return [String(e?.code ?? ''), String(e?.name ?? p.employee), String(e?.designation ?? ''), String(e?.department ?? ''), String(e?.uan ?? ''), String(e?.pan ?? ''), 30 - lop, lop, basic, hra, Math.max(0, gross - ot - arr - basic - hra), num(p.otHours), ot, arr, gross, num(p.pf), num(p.esi), num(p.pt), num(p.tds), num(p.advance), ded, num(p.reimb), num(p.net), e?.bankAccount ? `XX${String(e.bankAccount).slice(-4)}` : '', String(p.status ?? '')]
+    const basic = Math.round((+p.basic || 0) * fac), hra = Math.round((+p.hra || 0) * fac), ot = num(p.otPay), arr = num(p.arrears), bon = num(p.bonus), gross = num(p.gross)
+    const ded = num(p.pf) + num(p.esi) + num(p.pt) + num(p.tds) + num(p.lwf) + num(p.advance)
+    return [String(e?.code ?? ''), String(e?.name ?? p.employee), String(e?.designation ?? ''), String(e?.department ?? ''), String(e?.uan ?? ''), String(e?.pan ?? ''), 30 - lop, lop, basic, hra, Math.max(0, gross - ot - arr - bon - basic - hra), num(p.otHours), ot, arr, bon, gross, num(p.pf), num(p.esi), num(p.pt), num(p.tds), num(p.lwf), num(p.advance), ded, num(p.reimb), num(p.net), e?.bankAccount ? `XX${String(e.bankAccount).slice(-4)}` : '', String(p.status ?? '')]
   })
-  const total = head.map((_, i) => (i === 0 ? 'TOTAL' : i >= 8 && i <= 22 ? lines.reduce((a, l) => a + (+l[i] || 0), 0) : ''))
+  const total = head.map((_, i) => (i === 0 ? 'TOTAL' : i >= 8 && i <= 24 ? lines.reduce((a, l) => a + (+l[i] || 0), 0) : ''))
   return { name: `Salary_Register_${tag(m)}.csv`, text: csv([[`Register of wages: ${MON[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}`], head, ...lines, total]), type: 'text/csv' }
 }
 

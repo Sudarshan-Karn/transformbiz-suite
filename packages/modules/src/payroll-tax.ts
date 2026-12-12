@@ -2,6 +2,7 @@
 // Slabs are the Finance Act 2025 ones (FY 2025-26 onward), assumed unchanged for the current year.
 import type { Row } from '@tb/core'
 import { getRows, todayISO } from '@tb/core'
+import { policies, DEFAULT_POLICIES, type Policy } from './payroll-policy'
 
 /** '2026-12-11' -> '2026-27' (Indian financial year, April to March). */
 export function fyOf(d: string) { const y = +d.slice(0, 4), m = +d.slice(5, 7); const s = m >= 4 ? y : y - 1; return `${s}-${String((s + 1) % 100).padStart(2, '0')}` }
@@ -96,10 +97,26 @@ export function form16(emp: string, fy = CUR_FY) {
 
 /* ---------------- leave balances ---------------- */
 /** Yearly leave quota per type (calendar year). Unpaid leave has no quota. */
-export const LEAVE_QUOTA: Record<string, number> = { Casual: 12, Sick: 7, Earned: 15 }
+/** Days a policy credits in one calendar year, up to this month for the current year. Joiners get a share from their joining month. */
+function creditFor(p: Policy, year: number, join: string, now: string) {
+  const jy = +join.slice(0, 4), jm = +join.slice(5, 7), ny = +now.slice(0, 4), nm = +now.slice(5, 7)
+  const start = year < jy ? 13 : year === jy ? jm : 1, end = year < ny ? 12 : year === ny ? nm : 0
+  if (end < start) return 0
+  if (p.credit === 'Monthly') return Math.floor(((p.days * (end - start + 1)) / 12) * 4) / 4
+  return year === jy ? Math.round((p.days * (13 - jm)) / 12) : p.days
+}
+export const LEAVE_QUOTA: Record<string, number> = Object.fromEntries(DEFAULT_POLICIES.map((p) => [p.type, p.days]))
+/** Leave balance for a calendar year under the leave policies: days carried in from earlier years (capped), days credited so far, used and pending. */
 export function leaveBalance(emp: string, year = todayISO().slice(0, 4)) {
-  const taken = (type: string, st: string) => getRows('leaves').filter((l) => l.employee === emp && l.type === type && l.status === st && String(l.from).startsWith(year)).reduce((a, l) => a + (+l.days || 0), 0)
-  return Object.entries(LEAVE_QUOTA).map(([type, quota]) => { const used = taken(type, 'Approved'), pending = taken(type, 'Pending'); return { type, quota, used, pending, left: Math.max(0, quota - used) } })
+  const now = todayISO(), y0 = +year
+  const join = String(getRows('employees').find((e) => e.id === emp)?.joinDate || `${y0}-01-01`)
+  const taken = (type: string, st: string, y: number) => getRows('leaves').filter((l) => l.employee === emp && l.type === type && l.status === st && String(l.from).startsWith(String(y))).reduce((a, l) => a + (+l.days || 0), 0)
+  return policies().map((p) => {
+    let carried = 0
+    for (let y = Math.max(+join.slice(0, 4), y0 - 6); y < y0; y++) carried = Math.min(p.carryMax, Math.max(0, carried + creditFor(p, y, join, now) - taken(p.type, 'Approved', y)))
+    const credited = creditFor(p, y0, join, now), used = taken(p.type, 'Approved', y0), pending = taken(p.type, 'Pending', y0)
+    return { type: p.type, quota: carried + credited, carried, credited, used, pending, left: Math.max(0, carried + credited - used), policy: p }
+  })
 }
 
 /* ---------------- salary advances ---------------- */

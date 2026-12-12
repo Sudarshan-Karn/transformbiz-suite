@@ -17,7 +17,7 @@ export function settlement(x: Row) {
   const full = +e?.salary || 0, basic = basicOf(full), last = String(x.lastDay || todayISO()), join = String(e?.joinDate || last)
   const years = Math.max(0, daysBetween(join, last) / 365.25), whole = Math.floor(years) + (years % 1 >= 0.5 ? 1 : 0)
   const gratuity = years >= 5 ? Math.min(2000000, Math.round((15 / 26) * basic * whole)) : 0
-  const el = leaveBalance(String(x.employee), last.slice(0, 4)).find((b) => b.type === 'Earned')?.left ?? 0
+  const elb = leaveBalance(String(x.employee), last.slice(0, 4)).find((b) => b.type === 'Earned'), el = elb && elb.policy.encash === 'Yes' ? elb.left : 0
   const encash = Math.round((basic / 26) * el)
   const paidDays = Math.min(30, +last.slice(8, 10)), salary = Math.round((full / 30) * paidDays)
   const served = x.resignDate ? Math.max(0, daysBetween(String(x.resignDate), last)) : +x.noticeDays || 0

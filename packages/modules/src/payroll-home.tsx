@@ -15,6 +15,9 @@ import { RosterPage, ImportPunches } from './payroll-time-pages'
 import { FnfSheet, ExitsAndClaimsPanel, MyClaims, RevisionLetter } from './payroll-exit-sheets'
 import { reimbDue } from './payroll-exit'
 import { Form12BBSheet, needsLandlordPan } from './payroll-12bb'
+import { BonusPage, CheckInPanel, StatePicker } from './payroll-policy-pages'
+import { policyText } from './payroll-policy'
+import { bonusFor, bonusDueBy } from './payroll-bonus'
 
 const first = (n: string) => String(n ?? '').split(' ')[0]
 const name = (id: string) => refLabel('employees', id)
@@ -41,16 +44,17 @@ export function inWords(amount: number) {
 function earnings(p: Row) {
   const fac = (30 - Math.min(30, +p.lopDays || 0)) / 30, gross = +p.gross || 0
   const basic = Math.round((+p.basic || 0) * fac), hra = Math.round((+p.hra || 0) * fac)
-  const ot = +p.otPay || 0, arr = +p.arrears || 0, lines = [['Basic', basic], ['House rent allowance', hra], ['Other allowances', Math.max(0, gross - ot - arr - basic - hra)]] as [string, number][]
+  const ot = +p.otPay || 0, arr = +p.arrears || 0, bon = +p.bonus || 0, lines = [['Basic', basic], ['House rent allowance', hra], ['Other allowances', Math.max(0, gross - ot - arr - bon - basic - hra)]] as [string, number][]
   if (ot) lines.push([`Overtime, ${+p.otHours} h at ${OT_RATE}×`, ot])
   if (arr) lines.push(['Arrears from salary revision', arr])
+  if (bon) lines.push(['Statutory bonus', bon])
   return lines
 }
 
 export function PayslipSheet({ p }: { p: Row }) {
   const e = useRows('employees').find((x) => x.id === p.employee)
   const ytd = useRows('payroll').filter((x) => x.employee === p.employee && x.payDate >= fyRange(CUR_FY).from && x.payDate <= p.payDate)
-  const ded: [string, number][] = ([['Provident fund (12%)', +p.pf || 0], ['ESI (0.75%)', +p.esi || 0], ['Professional tax', +p.pt || 0], ['Income tax (TDS)', +p.tds || 0], ['Advance recovery', +p.advance || 0]] as [string, number][]).filter(([, v]) => v > 0)
+  const ded: [string, number][] = ([['Provident fund (12%)', +p.pf || 0], ['ESI (0.75%)', +p.esi || 0], ['Professional tax', +p.pt || 0], ['Income tax (TDS)', +p.tds || 0], ['Labour welfare fund', +p.lwf || 0], ['Advance recovery', +p.advance || 0]] as [string, number][]).filter(([, v]) => v > 0)
   const earn = earnings(p), totDed = ded.reduce((a, [, v]) => a + v, 0)
   const lb = e ? leaveBalance(e.id) : []
   const cell = 'border border-stone-300 px-3 py-1.5'
@@ -193,6 +197,8 @@ export function PayrollHome() {
   checks.splice(6, 0, { ok: !clPend.length, text: clPend.length ? <>{plural(clPend.length, 'expense claim')} ({money(clPend.reduce((a, c) => a + (+c.amount || 0), 0))}) {clPend.length === 1 ? 'waits' : 'wait'} for approval; approved claims go out with this salary.</> : <>No expense claims are waiting{sum(run_, 'reimb') ? `: ${money(sum(run_, 'reimb'))} in claims goes out with this run` : ''}.</> })
   const noPan = td.filter((x) => x.fy === CUR_FY && needsLandlordPan(x))
   checks.splice(8, 0, { ok: !noPan.length, text: noPan.length ? <>{noPan.map((x) => first(name(x.employee))).join(', ')} {noPan.length === 1 ? 'claims' : 'claim'} rent above ₹1 lakh with no landlord PAN. The rules ask for it on Form 12BB, so the HRA exemption can be refused until it is added.</> : <>Every rent claim above ₹1 lakh has the landlord's PAN.</> })
+  const bonusLeft = active.reduce((a, e) => a + bonusFor(e.id, CUR_FY).due, 0)
+  checks.push({ ok: true, text: <>Statutory bonus earned this year: {money(active.reduce((a, e) => a + bonusFor(e.id, CUR_FY).earned, 0))}, {bonusLeft ? `${money(bonusLeft)} still to pay by ${fmtDate(bonusDueBy(CUR_FY))}` : 'all paid'}. {more('/m/payroll/p/bonus', 'Bonus')}</> })
   const rvPend = useRows('revisions').filter((x) => x.status === 'Proposed')
   checks.splice(7, 0, { ok: !rvPend.length, text: rvPend.length ? <>{plural(rvPend.length, 'salary revision')} {rvPend.length === 1 ? 'waits' : 'wait'} for approval; approving puts {money(rvPend.reduce((a, x) => a + (+x.arrears || 0), 0))} in arrears on this run. {more('/m/payroll/e/revisions', 'Review')}</> : <>No salary revisions are waiting{sum(run_, 'arrears') ? `: ${money(sum(run_, 'arrears'))} in arrears goes out with this run` : ''}.</> })
   const issues = checks.filter((c) => !c.ok).length
@@ -296,7 +302,7 @@ export function PayrollHome() {
           <Panel title="Where the money goes" kicker={latestPeriod}>
             <SegBar format={moneyCompact} parts={[
               { label: 'Net pay', value: net, color: C.good }, { label: 'PF', value: sum(run_, 'pf'), color: TONE_DOT_HEX.blue },
-              { label: 'ESI', value: sum(run_, 'esi'), color: TONE_DOT_HEX.teal }, { label: 'Prof. tax', value: sum(run_, 'pt'), color: C.warn }, { label: 'TDS', value: sum(run_, 'tds'), color: C.bad },
+              { label: 'ESI', value: sum(run_, 'esi'), color: TONE_DOT_HEX.teal }, { label: 'Prof. tax', value: sum(run_, 'pt'), color: C.warn }, { label: 'TDS', value: sum(run_, 'tds'), color: C.bad }, { label: 'LWF', value: sum(run_, 'lwf'), color: TONE_DOT_HEX.slate },
               { label: 'Advances', value: sum(run_, 'advance'), color: TONE_DOT_HEX.violet },
             ].filter((x) => x.value > 0)} />
             <p className="mt-3 text-[12.5px] text-mute">Gross <b className="mono text-ink">{money(sum(run_, 'gross'))}</b> becomes net <b className="mono text-ink">{money(net)}</b>. On top, you pay <b className="mono text-ink">{money(ctc - sum(run_, 'gross'))}</b> as the employer share of PF and ESI.</p>
@@ -312,7 +318,7 @@ export function PayrollHome() {
           </Panel>
         )}
         {canPay && (
-          <Panel title="Returns" kicker="PF · ESI · TDS · PT · 24Q" action={more('/m/payroll/e/statutory', 'All →')} pad={false}>
+          <Panel title="Returns" kicker="PF · ESI · TDS · PT · LWF · 24Q" action={<span className="flex items-center gap-3"><StatePicker />{more('/m/payroll/e/statutory', 'All →')}</span>} pad={false}>
             <ul className="px-5">
               {filings.slice(0, 4).map((s, i, a) => { const d = daysBetween(today, s.dueDate), cost = (+s.amount || 0) * (LATE_RATE[s.type] ?? 0); return (
                 <Li key={s.id} last={i === a.length - 1}>
@@ -416,6 +422,7 @@ export function MyPay() {
           <p className="mt-2 text-[12px]" style={{ color: lb && lb.left < days ? C.bad : undefined }}>{plural(days, 'day')}{lb ? `, ${lb.left} ${leave.type.toLowerCase()} left${lb.left < days ? ': the rest would be unpaid' : ''}` : ': unpaid, cut from salary'}.</p>
           <Button variant="primary" className="mt-3 w-full justify-center" onClick={applyLeave}>Send request</Button>
         </Panel>
+        <CheckInPanel emp={me.id} self={self} canSetOffice={canPick} />
         <MyClaims emp={me.id} />
         <Panel title="My shifts" kicker="This week" pad={false}>
           <ul className="grid grid-cols-7 gap-1 px-4 py-4 text-center">
@@ -435,6 +442,7 @@ export function MyPay() {
             <Li key={b.type} last={i === bal.length - 1}>
               <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium">{b.type}</p><div className="mt-1 h-1.5 w-full rounded bg-paper2"><div className="h-1.5 rounded bg-accent" style={{ width: `${Math.min(100, (b.used / b.quota) * 100)}%` }} /></div></div>
               <p className="mono text-right text-[12.5px]">{b.left}<span className="text-faint"> / {b.quota}</span>{b.pending ? <span className="block text-[11px]" style={{ color: C.warn }}>{b.pending} pending</span> : null}</p>
+              <p className="basis-full text-[11.5px] text-faint">{b.carried ? `${b.carried} carried from last year, ` : ''}{b.credited} credited so far · {policyText(b.policy)}</p>
             </Li>
           ))}</ul>
           {mineLeaves.length > 0 && <div className="border-t border-line px-5 py-3"><p className="kicker mb-1.5">Recent requests</p>{mineLeaves.map((l) => <p key={l.id} className="flex justify-between text-[12.5px]"><span>{l.type}, {fmtDate(l.from)} · {plural(+l.days, 'day')}</span><Badge value={l.status} /></p>)}</div>}
@@ -548,5 +556,6 @@ payrollMod.pages = [
   { path: 'my-pay', label: 'My pay', icon: 'usercheck', element: <MyPay />, roles: ['owner', 'manager', 'staff'] },
   { path: 'tax', label: 'Tax & Form 16', icon: 'calc', element: <TaxPage />, roles: ['owner', 'manager'] },
   { path: 'roster', label: 'Shift roster', icon: 'clock', element: <RosterPage />, roles: ['owner', 'manager'] },
+  { path: 'bonus', label: 'Statutory bonus', icon: 'cash', element: <BonusPage />, roles: ['owner', 'manager'] },
   { path: 'import', label: 'Import punches', icon: 'sheet', element: <ImportPunches />, roles: ['owner', 'manager'] },
 ]

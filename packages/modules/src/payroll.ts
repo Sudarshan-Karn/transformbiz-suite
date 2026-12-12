@@ -7,6 +7,7 @@ import { bankFile, esiFile, registerFile } from './payroll-files'
 import { CUR_FY, fyOf, monthlyTds, structureOf, bothRegimes, recovered, advanceDue } from './payroll-tax'
 import { exits, claims, reimbDue, payClaims } from './payroll-exit'
 import { revisions } from './payroll-revise'
+import { leavepolicy, lwfFor, lwfDue, payState } from './payroll-policy'
 import { shifts, roster, holidays, shiftOf, shiftByCode, holidayOn, dayTime, toMin, hhmm, OFF, otFrom, otPayFor, latesIn, lateCut } from './payroll-time'
 import { toEmployee } from './nudge'
 
@@ -21,7 +22,7 @@ const attendance: Entity = {
   fields: [f.date('date', 'Date', { required: true }), f.ref('employee', 'Employee', 'employees', { required: true }), f.sel('status', 'Status', ['Present', 'Absent', 'Half Day', 'Leave', 'WFH', 'Week off', 'Holiday'], { tabs: true, required: true }),
     f.text('checkIn', 'Check-in', { hint: '24-hour, e.g. 09:28' }), f.text('checkOut', 'Check-out', { hint: '24-hour, e.g. 18:45' }), f.calc('shift', 'Shift', 'text', { hideInTable: true }), f.calc('hours', 'Hours worked'),
     f.calc('lateMins', 'Late (min)'), f.calc('earlyMins', 'Left early (min)', 'number', { hideInTable: true }), f.calc('otHours', 'Overtime (h)'), f.sel('otStatus', 'Overtime approval', ['', 'Pending', 'Approved', 'Rejected'], { hideInTable: true, filter: true }),
-    f.sel('source', 'Source', ['Device', 'Manual', 'Self'], { hideInTable: true, filter: true })],
+    f.sel('source', 'Source', ['Device', 'Manual', 'Self'], { hideInTable: true, filter: true }), f.text('geo', 'Checked in from', { hideInTable: true, hint: 'Filled when staff check in from their phone: distance from the office' })],
   compute: (a) => {
     const code = shiftOf(a.employee, a.date), on = ['Present', 'WFH', 'Half Day'].includes(a.status)
     const t = on ? dayTime(a.checkIn, a.checkOut, code, a.date) : { worked: 0, lateMins: 0, earlyMins: 0, otHours: 0 }
@@ -64,13 +65,14 @@ export function structureFromSalary(salary: number) {
 export function split(p: Row) {
   const lop = Math.min(MONTH_DAYS, Math.max(0, +p.lopDays || 0)), fac = (MONTH_DAYS - lop) / MONTH_DAYS
   const full = (+p.basic || 0) + (+p.hra || 0) + (+p.allowances || 0)
-  const basic = Math.round((+p.basic || 0) * fac), paid = Math.round(full * fac), lopCut = full - paid, otPay = otPayFor(full, +p.otHours || 0), arrears = Math.max(0, +p.arrears || 0), gross = paid + otPay + arrears
-  const pf = Math.round(Math.min(basic, 15000) * 0.12) + Math.round(Math.max(0, +p.arrearsPf || 0) * 0.12), esi = gross <= 21000 ? Math.round(gross * 0.0075) : 0, pt = gross > 15000 ? 200 : 0
+  const basic = Math.round((+p.basic || 0) * fac), paid = Math.round(full * fac), lopCut = full - paid, otPay = otPayFor(full, +p.otHours || 0), arrears = Math.max(0, +p.arrears || 0), bonus = Math.max(0, +p.bonus || 0), gross = paid + otPay + arrears + bonus
+  const pf = Math.round(Math.min(basic, 15000) * 0.12) + Math.round(Math.max(0, +p.arrearsPf || 0) * 0.12), esiWage = gross - bonus, esi = esiWage <= 21000 ? Math.round(esiWage * 0.0075) : 0, pt = gross > 15000 ? 200 : 0
   const tds = Math.min(Math.max(0, gross - pf - esi - pt), monthlyTds(p.employee, structureOf(p), p.payDate))
-  const advance = Math.max(0, Math.min(+p.advance || 0, gross - pf - esi - pt - tds))
-  const esiEmployer = gross <= 21000 ? Math.round(gross * 0.0325) : 0
+  const lw = gross > 0 ? lwfFor(String(p.payDate)) : { ee: 0, er: 0 }, lwf = lw.ee
+  const advance = Math.max(0, Math.min(+p.advance || 0, gross - pf - esi - pt - tds - lwf))
+  const esiEmployer = esiWage <= 21000 ? Math.round(esiWage * 0.0325) : 0
   const reimb = Math.max(0, +p.reimb || 0)
-  return { gross, pf, esi, pt, tds, advance, reimb, net: gross - pf - esi - pt - tds - advance + reimb, esiEmployer, lopCut, otPay, arrears, ctc: gross + pf + esiEmployer }
+  return { gross, pf, esi, pt, tds, lwf, lwfEmployer: lw.er, advance, reimb, bonus, net: gross - pf - esi - pt - tds - lwf - advance + reimb, esiEmployer, lopCut, otPay, arrears, ctc: gross + pf + esiEmployer + lw.er }
 }
 /** Unpaid days for one person in one month, from the attendance register. */
 export function lopFrom(att: Row[], emp: string, month: string) {
@@ -101,10 +103,11 @@ const payroll: Entity = {
     f.num('lopDays', 'Unpaid days', { hideInTable: true, hint: 'Filled from attendance: absent days, half of each half day, and half a day for every third late mark. Salary is cut pro rata over 30 days.' }), f.calc('lopCut', 'Cut for unpaid days', 'money', { hideInTable: true }),
     f.num('otHours', 'Overtime hours', { hideInTable: true, hint: 'Approved overtime from attendance, paid at twice the hourly rate.' }), f.calc('otPay', 'Overtime pay', 'money', { hideInTable: true }),
     f.money('arrears', 'Arrears', { hideInTable: true, hint: 'Back pay from a salary revision, for months already paid at the old salary. Part of gross, so PF, ESI and TDS apply.' }), f.hidden('arrearsPf', 'PF base on arrears', 'number'), f.hidden('arrearsRef', 'Revision', 'text'),
+    f.money('bonus', 'Statutory bonus', { hideInTable: true, hint: 'Payment of Bonus Act bonus paid with this salary, from the Bonus page. Part of gross for TDS; no PF or ESI on it.' }),
     f.money('reimb', 'Expense claims', { hideInTable: true, hint: 'Approved claims paid with this salary. Not part of gross, so no PF, ESI or TDS.' }),
     f.money('advance', 'Advance recovery', { hideInTable: true, hint: 'Filled from open salary advances when the payslip is processed.' }),
-    f.calc('gross', 'Gross', 'money'), f.calc('pf', 'PF (12%)', 'money', { hideInTable: true }), f.calc('esi', 'ESI', 'money', { hideInTable: true }), f.calc('pt', 'Prof. tax', 'money', { hideInTable: true }), f.calc('tds', 'TDS', 'money', { hideInTable: true }), f.calc('net', 'Net pay', 'money'), f.sel('status', 'Status', ['Draft', 'Processed', 'Paid'], { tabs: true })],
-  compute: (p) => { const { gross, pf, esi, pt, tds, advance, net, lopCut, otPay, reimb } = split(p); return { gross, pf, esi, pt, tds, advance, net, lopCut, otPay, reimb } },
+    f.calc('gross', 'Gross', 'money'), f.calc('pf', 'PF (12%)', 'money', { hideInTable: true }), f.calc('esi', 'ESI', 'money', { hideInTable: true }), f.calc('pt', 'Prof. tax', 'money', { hideInTable: true }), f.calc('tds', 'TDS', 'money', { hideInTable: true }), f.calc('lwf', 'Labour welfare fund', 'money', { hideInTable: true }), f.calc('net', 'Net pay', 'money'), f.sel('status', 'Status', ['Draft', 'Processed', 'Paid'], { tabs: true })],
+  compute: (p) => { const { gross, pf, esi, pt, tds, lwf, advance, net, lopCut, otPay, reimb } = split(p); return { gross, pf, esi, pt, tds, lwf, advance, net, lopCut, otPay, reimb } },
   afterWrite: (p) => { getRows('loans').filter((l) => l.employee === p.employee).forEach((l) => patchRow('loans', l.id, {})); if (p.status === 'Paid' && +p.reimb > 0) payClaims(p.employee, p.payDate) },
   stats: [{ label: 'Payslips', agg: 'count' }, { label: 'Gross payroll', agg: 'sum', field: 'gross', format: 'money' }, { label: 'Net payable', agg: 'sum', field: 'net', format: 'money' }, { label: 'TDS', agg: 'sum', field: 'tds', format: 'money' }],
   // Every month of the financial year so far (at least three), so Form 16 and the quarterly TDS return have real figures.
@@ -166,13 +169,14 @@ const statutory: Entity = {
   seedAfter: ['payroll'],
   titleField: 'type', subtitleField: 'period', defaultSort: { key: 'dueDate', dir: 'desc' },
   actions: [{ label: 'Mark filed', icon: 'check', tone: 'green', toast: 'Return marked as filed', when: (r) => r.status !== 'Filed', patch: () => ({ status: 'Filed' }) }],
-  fields: [f.sel('type', 'Return', ['PF', 'ESI', 'TDS', 'Professional Tax', 'Form 24Q'], { filter: true, required: true }), f.text('period', 'Period', { required: true }), f.money('amount', 'Amount', { required: true, hint: 'PF and ESI include the employer share' }), f.date('dueDate', 'Due date', { required: true }), f.sel('status', 'Status', ['Pending', 'Filed', 'Late'], { tabs: true })],
+  fields: [f.sel('type', 'Return', ['PF', 'ESI', 'TDS', 'Professional Tax', 'Labour Welfare Fund', 'Form 24Q'], { filter: true, required: true }), f.text('period', 'Period', { required: true }), f.money('amount', 'Amount', { required: true, hint: 'PF and ESI include the employer share' }), f.date('dueDate', 'Due date', { required: true }), f.sel('status', 'Status', ['Pending', 'Filed', 'Late'], { tabs: true })],
   compute: (s) => ({ status: s.status === 'Filed' ? 'Filed' : s.dueDate && daysBetween(s.dueDate, todayISO()) > 0 ? 'Late' : 'Pending' }),
   seed: (_r, get) => [2, 1, 0].flatMap((m) => {
     const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - m); const period = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
     const slips = get('payroll').filter((p) => p.period === period).map(split), tot = (k: keyof ReturnType<typeof split>) => slips.reduce((a, x) => a + x[k], 0)
-    const amounts: Record<string, number> = { PF: tot('pf') * 2, ESI: tot('esi') + tot('esiEmployer'), TDS: tot('tds'), 'Professional Tax': tot('pt') }
-    return ['PF', 'ESI', 'TDS', 'Professional Tax'].filter((type) => amounts[type] > 0).map((type) => {
+    const amounts: Record<string, number> = { PF: tot('pf') * 2, ESI: tot('esi') + tot('esiEmployer'), TDS: tot('tds'), 'Professional Tax': tot('pt'), 'Labour Welfare Fund': tot('lwf') + tot('lwfEmployer') }
+    return ['PF', 'ESI', 'TDS', 'Professional Tax', 'Labour Welfare Fund'].filter((type) => amounts[type] > 0).map((type) => {
+      if (type === 'Labour Welfare Fund') { const pd = get('payroll').find((p) => p.period === period)?.payDate; return { type, period: `${period} · ${payState()}`, amount: Math.round(amounts[type]), dueDate: lwfDue(String(pd)), status: m > 0 ? 'Filed' : 'Pending' } }
       const due = (type === 'Professional Tax' ? new Date(d.getFullYear(), d.getMonth() + 2, 0, 12) : new Date(d.getFullYear(), d.getMonth() + 1, type === 'TDS' ? 7 : 15, 12)).toISOString().slice(0, 10)
       return { type, period, amount: amounts[type], dueDate: due, status: m > 0 ? 'Filed' : 'Pending' }
     })
@@ -193,8 +197,8 @@ export const payrollMod: ModuleDef = {
   id: 'payroll', name: 'HR Payroll Management', short: 'HR & Payroll', icon: 'usercheck', accent: "#8A5A00", homeLabel: "Payroll run", quote: "Payroll eats three days every month and one slip means a compliance notice.", proof: [{ big: "2 hrs", label: "for payroll, down from 3 days" }, { big: "100%", label: "payroll accuracy" }],
   tagline: 'Payroll in 2 hours, not 3 days. Automated salary calculation, PF/ESI/TDS compliance and attendance in one place.',
   problem: 'Manual payroll errors & compliance challenges', results: '100% payroll accuracy | Process in 2 hrs instead of 3 days | Save ₹5–10L/yr',
-  features: ['Salaries worked out from attendance, with unpaid days cut automatically', 'Checks before you pay: undecided leave, missing UAN or bank details, big changes from last month', 'Process, download the bank transfer file and pay the whole team in three clicks', 'TDS from each person’s tax regime and declarations, with Form 16 and the quarterly 24Q', 'Staff self-service: payslips, leave balance, leave requests and tax declarations on their own login', 'PF ECR and ESI contribution files ready to upload, salary advances recovered automatically', 'Attendance from your fingerprint machine: eSSL, ZKTeco and others, as CSV, text or Excel', 'Shifts and a weekly roster, late marks by grace time, overtime approved and paid at double rate', 'Expense claims from the staff login, paid with salary', 'Salary revisions with arrears and a revision letter', 'Full and final settlement with gratuity and leave encashment, and a relieving letter'],
-  entities: [employees, attendance, leaves, shifts, holidays, payroll, taxdecl, loans, claims, revisions, exits, statutory, roster],
+  features: ['Salaries worked out from attendance, with unpaid days cut automatically', 'Checks before you pay: undecided leave, missing UAN or bank details, big changes from last month', 'Process, download the bank transfer file and pay the whole team in three clicks', 'TDS from each person’s tax regime and declarations, with Form 16 and the quarterly 24Q', 'Staff self-service: payslips, leave balance, leave requests and tax declarations on their own login', 'PF ECR and ESI contribution files ready to upload, salary advances recovered automatically', 'Attendance from your fingerprint machine: eSSL, ZKTeco and others, as CSV, text or Excel', 'Shifts and a weekly roster, late marks by grace time, overtime approved and paid at double rate', 'Expense claims from the staff login, paid with salary', 'Salary revisions with arrears and a revision letter', 'Leave that builds up monthly and carries forward under your own policy', 'Statutory bonus under the Payment of Bonus Act', 'Labour Welfare Fund by state', 'Check-in from the phone with the distance from the office', 'Full and final settlement with gratuity and leave encashment, and a relieving letter'],
+  entities: [employees, attendance, leaves, leavepolicy, shifts, holidays, payroll, taxdecl, loans, claims, revisions, exits, statutory, roster],
   alerts: payrollAlerts,
   dashboard: [
     { type: 'kpi', label: 'Headcount', entity: 'employees', agg: 'count', where: (r) => r.status !== 'Resigned', icon: 'users', tone: 'blue', hint: 'Active employees' },
