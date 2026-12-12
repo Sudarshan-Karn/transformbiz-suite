@@ -15,6 +15,7 @@ import { LinkedPage } from './kpi-linked'
 import { useLinkedSync } from './kpi-sync'
 import { linkedWords } from './kpi-sources'
 import { ActionsPage, OkrPage } from './kpi-plans'
+import { YtdPage } from './kpi-ytd-page'
 
 export const KPI_PAGES = [
   { path: 'board', label: 'My dashboard', icon: 'dashboard', element: <BoardPage /> },
@@ -27,6 +28,7 @@ export const KPI_PAGES = [
   { path: 'linked', label: 'From your modules', icon: 'plug', element: <LinkedPage /> },
   { path: 'library', label: 'Metric library', icon: 'list', element: <LibraryPage /> },
   { path: 'team', label: 'Team league table', icon: 'users', element: <TeamPage /> },
+  { path: 'ytd', label: 'Year to date', icon: 'calendar', element: <YtdPage /> },
   { path: 'report', label: 'Monthly report', icon: 'file', element: <ReportPage /> },
   { path: 'tv', label: 'TV mode', icon: 'activity', element: <TvPage /> },
 ]
