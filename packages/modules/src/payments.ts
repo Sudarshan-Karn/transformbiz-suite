@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import type { Entity, ModuleDef } from '@tb/core'
 import { f } from './h'
 import { customers, invoices, MODES, refFor } from './common'
-import { todayISO, daysBetween, getRows, patchRow, waLink, mailLink, refLabel } from '@tb/core'
+import { todayISO, daysBetween, getRows, patchRow, waLink, mailLink, refLabel, money, fmtDate, SELLER } from '@tb/core'
 import { bankStatementCsv } from './bank'
 import { reminderText } from './collect'
 import { activities } from './crm-data'
@@ -46,7 +46,11 @@ const payments: Entity = {
   fields: [f.code('code', 'Receipt #'), f.ref('invoice', 'Invoice', 'invoices', { required: true }), f.date('date', 'Received on', { required: true }), f.money('amount', 'Amount received', { required: true, hint: 'Cash that reached your bank. Part payments are fine: the invoice keeps the rest as outstanding' }), f.sel('mode', 'Mode', MODES, { filter: true, required: true }), f.text('reference', 'UTR / cheque / UPI ref', { hint: 'Leave blank for cash' }),
     f.money('tds', 'TDS deducted', { hint: 'What the customer kept back as TDS. It settles the invoice but is claimed in your tax return, so chase the Form 16A' }),
     f.sel('tdsSection', 'TDS section', Object.keys(TDS_SECTIONS), { hideInTable: true }), f.sel('form16a', 'Form 16A', ['Pending', 'Received'], { filter: true, hint: 'The TDS certificate from the customer. Without it the credit may not show in your 26AS' })],
-  actions: [{ label: 'Form 16A received', icon: 'check', tone: 'green', when: (r) => +r.tds > 0 && r.form16a !== 'Received', toast: 'Marked received. It drops off the TDS chase list.', patch: () => ({ form16a: 'Received' }) }],
+  actions: [{ label: 'Form 16A received', icon: 'check', tone: 'green', when: (r) => +r.tds > 0 && r.form16a !== 'Received', toast: 'Marked received. It drops off the TDS chase list.', patch: () => ({ form16a: 'Received' }) },
+    { label: 'Send receipt on WhatsApp', icon: 'send', tone: 'blue', when: (r) => !!getRows('customers').find((c) => c.id === getRows('invoices').find((i) => i.id === r.invoice)?.customer)?.phone, toast: 'Opened in your WhatsApp with the receipt typed in. Press send there.',
+      form: { title: 'Payment receipt for the customer', submit: 'Open in WhatsApp', note: 'This opens your own WhatsApp with the message typed in. Nothing goes out until you press send there.',
+        fields: [{ key: 'body', label: 'Message', type: 'textarea', hint: 'preview' }], defaults: (r) => ({ body: receiptText(r) }) },
+      run: (r, _ctx, x) => { const inv = getRows('invoices').find((i) => i.id === r.invoice), c = getRows('customers').find((y) => y.id === inv?.customer); if (c?.phone && typeof window !== 'undefined') window.open(waLink(c.phone, x.body), '_blank', 'noopener') } }],
   stats: [{ label: 'Receipts', agg: 'count' }, { label: 'Total received', agg: 'sum', field: 'amount', format: 'money' }, { label: 'TDS deducted', agg: 'sum', field: 'tds', format: 'money' }, { label: 'Form 16A pending', agg: 'count', where: (r) => +r.tds > 0 && r.form16a !== 'Received' }],
   seed: (r, get) => get('invoices').filter((i) => i.paid > 0).map((i, k) => {
     const age = daysBetween(i.date, todayISO()), d = new Date(i.date + 'T12:00:00'); d.setDate(d.getDate() + (i.collectDays ?? r.int(Math.min(5, age), Math.min(40, age))))
@@ -85,6 +89,13 @@ function cdnrExport(type: 'C' | 'D') {
   }
 }
 
+/** Thank-you message for a payment received, with what is still due on that invoice. */
+export function receiptText(p: Row) {
+  const inv = getRows('invoices').find((i) => i.id === p.invoice), c = getRows('customers').find((y) => y.id === inv?.customer)
+  const bal = +(inv?.balance ?? 0)
+  return `Dear ${c?.contact || c?.name || 'Sir/Madam'},\n\nThank you. We have received ${money(+p.amount)} on ${fmtDate(p.date)} by ${p.mode}${p.reference ? ` (ref ${p.reference})` : ''} against invoice ${inv?.number ?? ''}.${+p.tds > 0 ? ` TDS of ${money(+p.tds)} is noted; please share the Form 16A when it is ready.` : ''}\n\n${bal > 0.5 ? `${money(bal)} is still due on this invoice.` : 'This invoice is now fully paid.'} Receipt no. ${p.code}.\n\nRegards,\nAccounts, ${SELLER.name}`
+}
+
 /** Credit notes: a return, a rate difference or a discount given after the invoice. They cut what the customer owes. */
 const creditNotes: Entity = {
   key: 'creditNotes', label: 'Credit note', plural: 'Credit Notes', icon: 'file', printable: true,
@@ -116,7 +127,7 @@ const debitNotes: Entity = {
   titleField: 'number', subtitleField: 'invoice', autoCode: { field: 'number', prefix: 'DN-', pad: 4 }, defaultSort: { key: 'date', dir: 'desc' },
   afterWrite: (d) => syncInvoice(d.invoice),
   fields: [f.code('number', 'Note #'), f.ref('invoice', 'Against invoice', 'invoices', { required: true }), f.calc('customer', 'Customer', 'ref', { ref: 'customers' }), f.date('date', 'Date', { required: true }),
-    f.sel('reason', 'Reason', ['Freight or packing billed later', 'Rate revised upward', 'Short billing', 'Interest on late payment'], { filter: true, required: true }),
+    f.sel('reason', 'Reason', ['Freight or packing billed later', 'Rate revised upward', 'Short billing', 'Interest on late payment', 'Cheque bounce charges'], { filter: true, required: true }),
     f.money('taxable', 'Taxable value', { required: true, hint: 'Before GST. For late-payment interest, use the interest worked out on the desk or your own figure' }), f.sel('gstRate', 'GST %', ['0', '5', '18', '40'], { required: true, hint: 'Use the same rate as the original supply' }), f.calc('gst', 'GST', 'money'), f.calc('total', 'Debit note value', 'money'),
     f.area('note', 'Note to customer')],
   compute: (d) => { const inv = getRows('invoices').find((i) => i.id === d.invoice), gst = r2(((+d.taxable || 0) * (parseFloat(d.gstRate) || 0)) / 100); return { customer: inv?.customer ?? d.customer, gst, total: r2((+d.taxable || 0) + gst) } },
@@ -312,6 +323,64 @@ function receipt(t: Row, invoice: string, ctx: { save: (k: string, row: Partial<
 /** Payment mode read from a bank narration. */
 function modeOf(t: Row) { const d = String(t.description ?? '').toUpperCase(); return /UPI/.test(d) ? 'UPI' : /RTGS/.test(d) ? 'RTGS' : /CLG|CHQ|CHEQUE/.test(d) ? 'Cheque' : /CASH/.test(d) ? 'Cash' : 'NEFT' }
 
+/** Cheques in hand, including post-dated ones: deposit on the date, confirm when cleared, and track bounces. */
+const BOUNCE = ['Insufficient funds', 'Signature mismatch', 'Payment stopped by drawer', 'Account closed', 'Date or amount error', 'Other']
+const cheques: Entity = {
+  key: 'cheques', label: 'Cheque', plural: 'Cheques & PDCs', icon: 'file', seedAfter: ['payments', 'creditNotes', 'debitNotes', 'advances'],
+  description: 'Cheques you hold, including post-dated ones. The desk tells you which to deposit today. A cleared cheque records the receipt; a bounced one is tracked with the 30-day window for the legal notice.',
+  titleField: 'number', subtitleField: 'customer', defaultSort: { key: 'chequeDate', dir: 'asc' },
+  compute: (q) => ({ noticeBy: q.status === 'Bounced' && q.returnedOn ? addDays(q.returnedOn, 30) : undefined, customer: q.customer || getRows('invoices').find((i) => i.id === q.invoice)?.customer }),
+  fields: [f.text('number', 'Cheque no.', { required: true }), f.ref('customer', 'Customer', 'customers', { required: true }), f.ref('invoice', 'For invoice', 'invoices', { hint: 'Leave blank to split it across their open invoices when it clears' }),
+    f.text('drawnOn', 'Bank', { hint: 'The customer’s bank and branch' }), f.money('amount', 'Amount', { required: true }), f.date('chequeDate', 'Cheque date', { required: true, hint: 'For a post-dated cheque, the date written on it' }),
+    f.sel('status', 'Status', ['Held', 'Deposited', 'Cleared', 'Bounced', 'Replaced', 'Returned'], { tabs: true }),
+    f.date('depositedOn', 'Deposited on', { hideInForm: true }), f.date('clearedOn', 'Cleared on', { hideInForm: true, hideInTable: true }), f.date('returnedOn', 'Bank memo date', { hideInForm: true, hideInTable: true }),
+    f.text('bounceReason', 'Bounce reason', { hideInForm: true, hideInTable: true }), f.calc('noticeBy', 'Legal notice by', 'date'), f.text('receipt', 'Receipt', { hideInForm: true, hideInTable: true })],
+  actions: [
+    { label: 'Deposit in bank', icon: 'bank', tone: 'blue', when: (r) => r.status === 'Held', toast: 'Marked deposited. Confirm it when the money shows in your bank.',
+      form: { title: (r) => `Deposit cheque ${r.number}`, submit: 'Mark deposited', note: (r) => r.chequeDate > todayISO() ? `This cheque is dated ${fmtDate(r.chequeDate)}. A bank will not pay it before that date.` : 'Record the day you put it in the bank.',
+        fields: [{ key: 'depositedOn', label: 'Deposited on', type: 'date' }], defaults: () => ({ depositedOn: todayISO() }),
+        validate: (x, r) => (!x.depositedOn ? 'Pick the deposit date.' : x.depositedOn < r.chequeDate ? 'A cheque can’t be deposited before the date on it.' : null) },
+      patch: (_r, x) => ({ status: 'Deposited', depositedOn: x.depositedOn }) },
+    { label: 'Cleared', icon: 'check', tone: 'green', when: (r) => r.status === 'Deposited', toast: 'Cleared. The receipt is recorded and the invoice balance is updated.',
+      form: { title: (r) => `Cheque ${r.number} cleared`, submit: 'Record receipt', note: (r) => r.invoice ? `The receipt goes against ${refLabel('invoices', r.invoice)}. Anything over its balance is kept as an advance.` : 'It is split across the customer’s open invoices, the one due first taking money first.',
+        fields: [{ key: 'clearedOn', label: 'Money in bank on', type: 'date' }], defaults: () => ({ clearedOn: todayISO() }), validate: (x) => (x.clearedOn ? null : 'Pick the date the money reached your bank.') },
+      run: (r, ctx, x) => {
+        const ref = `Chq ${r.number}${r.drawnOn ? `, ${r.drawnOn}` : ''}`, inv = r.invoice ? getRows('invoices').find((i) => i.id === r.invoice) : undefined
+        if (!inv) { saveSplit(r.customer, { amount: +r.amount, date: x.clearedOn, mode: 'Cheque', reference: ref }, ctx.save); return }
+        const take = Math.min(+r.amount, +inv.balance), extra = r2(+r.amount - take)
+        if (take > 0) ctx.save('payments', { invoice: inv.id, date: x.clearedOn, amount: r2(take), mode: 'Cheque', reference: ref })
+        if (extra > 0.5) ctx.save('advances', { customer: r.customer, date: x.clearedOn, amount: extra, mode: 'Cheque', reference: ref, kind: 'Goods', purpose: `More than ${inv.number} needed`, uses: [] })
+      },
+      patch: (_r, x) => ({ status: 'Cleared', clearedOn: x.clearedOn }) },
+    { label: 'Bounced', icon: 'alert', tone: 'red', when: (r) => r.status === 'Deposited', toast: 'Marked bounced. The invoice stays unpaid and the 30-day notice window is on the desk.',
+      form: { title: (r) => `Cheque ${r.number} bounced`, submit: 'Mark bounced', note: 'Under Section 138 of the Negotiable Instruments Act, a legal notice must be sent to the customer within 30 days of the bank’s return memo. Talk to your lawyer before sending one.',
+        fields: [{ key: 'returnedOn', label: 'Bank return memo date', type: 'date' }, { key: 'reason', label: 'Reason on the memo', type: 'select', options: BOUNCE }, { key: 'charges', label: 'Bank charges to recover (₹)', type: 'money', hint: 'Raised as a debit note on the invoice. Leave 0 to skip. No GST is charged on a cheque bounce penalty.' }],
+        defaults: () => ({ returnedOn: todayISO(), reason: 'Insufficient funds', charges: 0 }), validate: (x) => (!x.returnedOn ? 'Pick the memo date.' : !x.reason ? 'Pick the reason.' : null) },
+      run: (r, ctx, x) => { if (+x.charges > 0 && r.invoice) ctx.save('debitNotes', { invoice: r.invoice, customer: r.customer, date: x.returnedOn, reason: 'Cheque bounce charges', taxable: +x.charges, gstRate: '0', note: `Bank charges for cheque ${r.number} returned unpaid (${x.reason}).` }) },
+      patch: (_r, x) => ({ status: 'Bounced', returnedOn: x.returnedOn, bounceReason: x.reason }) },
+    { label: 'Replacement received', icon: 'history', tone: 'green', when: (r) => r.status === 'Bounced', toast: 'Closed. Add the new cheque, or record the payment if it came another way.', patch: () => ({ status: 'Replaced' }) },
+    { label: 'Give back to customer', icon: 'send', tone: 'slate', when: (r) => r.status === 'Held', toast: 'Marked returned to the customer.', patch: () => ({ status: 'Returned' }) },
+  ],
+  stats: [{ label: 'In hand', agg: 'sum', field: 'amount', format: 'money', where: (r) => r.status === 'Held' }, { label: 'To deposit today', agg: 'count', where: (r) => r.status === 'Held' && r.chequeDate <= todayISO() }, { label: 'Waiting to clear', agg: 'count', where: (r) => r.status === 'Deposited' }, { label: 'Bounced', agg: 'count', where: (r) => r.status === 'Bounced' }],
+  seed: (r, get) => {
+    const inv = get('invoices'), busy = new Set([...get('creditNotes'), ...get('debitNotes')].map((x) => x.invoice)), banks = ['HDFC Bank, Andheri', 'ICICI Bank, Vashi', 'SBI, Bhiwandi', 'Axis Bank, Thane', 'Kotak Bank, Pune']
+    const out: Partial<Row>[] = [], used = new Set<string>()
+    const chq = () => String(r.int(100000, 999999))
+    // Cheques already cleared: one for each cheque receipt.
+    for (const p of get('payments').filter((p) => p.mode === 'Cheque').slice(0, 4)) { const i = inv.find((x) => x.id === p.invoice); if (!i) continue; used.add(i.id)
+      out.push({ number: String(p.reference ?? '').replace(/\D/g, '').slice(-6) || chq(), customer: i.customer, invoice: i.id, drawnOn: r.pick(banks), amount: p.amount, chequeDate: addDays(p.date, -2), depositedOn: addDays(p.date, -1), clearedOn: p.date, status: 'Cleared', receipt: p.code }) }
+    const open = inv.filter((i) => +i.balance > 0.5 && i.paid === 0 && !busy.has(i.id) && !used.has(i.id))
+    const notDue = open.filter((i) => i.status !== 'Overdue'), late = open.filter((i) => i.status === 'Overdue')
+    // Post-dated cheques: one dated today (deposit it), one later.
+    notDue.slice(0, 2).forEach((i, k) => out.push({ number: chq(), customer: i.customer, invoice: i.id, drawnOn: r.pick(banks), amount: i.balance, chequeDate: k === 0 ? todayISO() : (i.dueDate > todayISO() ? i.dueDate : addDays(todayISO(), 6)), status: 'Held' }))
+    // One deposited two days ago, waiting to clear.
+    if (late[0]) out.push({ number: chq(), customer: late[0].customer, invoice: late[0].id, drawnOn: r.pick(banks), amount: late[0].balance, chequeDate: addDays(todayISO(), -3), depositedOn: addDays(todayISO(), -2), status: 'Deposited' })
+    // One bounced six days ago: the notice window is open.
+    if (late[1]) out.push({ number: chq(), customer: late[1].customer, invoice: late[1].id, drawnOn: r.pick(banks), amount: late[1].balance, chequeDate: addDays(todayISO(), -10), depositedOn: addDays(todayISO(), -9), returnedOn: addDays(todayISO(), -6), bounceReason: 'Insufficient funds', status: 'Bounced' })
+    return out
+  },
+}
+
 const bank: Entity = {
   key: 'bankTxns', label: 'Bank entry', plural: 'Bank Reconciliation', icon: 'bank', description: 'Bank credits auto-matched to invoices. Review the exceptions.',
   titleField: 'description', subtitleField: 'matchedInvoice', defaultSort: { key: 'date', dir: 'desc' },
@@ -349,8 +418,8 @@ export const paymentsMod: ModuleDef = {
   id: 'payments', name: 'Customer Payment Manager', short: 'Payments', icon: 'card', accent: "#15803D", homeLabel: "Collections desk", quote: "Customers pay when they remember, and I chase them by phone.", proof: [{ big: "60 → 45", label: "day payment cycle" }, { big: "₹10–30L", label: "recovered every year" }],
   tagline: 'Get paid on time. Automated reminders, ageing reports and bank auto-reconciliation shrink your collection cycle.',
   problem: 'Late payments affecting cash flow', results: 'Reduce payment cycles 60→45 days | Recover ₹10–30L annually',
-  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'One payment split across several invoices, oldest due first', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices'],
-  entities: [invoices, payments, creditNotes, debitNotes, advances, reminders, repeatBilling, bank, activities, customers],
+  features: ['Expected cash in for the next four weeks, customer by customer', 'A reminder plan: 3 days before due, on the day, then 7, 21 and 45 days late', 'Promises to pay tracked, broken ones flagged', 'Reminders and statements with your UPI ID, previewed before they go', 'Customer ledger with running balance, print or send on WhatsApp', 'TDS deducted by customers tracked until the Form 16A arrives', 'Credit and debit notes that change the balance and go into GSTR-1', 'One payment split across several invoices, oldest due first', 'Customer advances set against later invoices, with GST on service advances', 'Late-payment interest worked out and billed as a debit note', 'Repeat billing for rent, contracts and fixed monthly supplies', 'Customer 360 with a payment health score', 'GST invoices with part payments', 'Ageing report you can download for your CA', 'Bank entries matched to invoices', 'Post-dated cheques: deposit reminders, clearing and bounce tracking with the 30-day notice window', 'Payment receipts sent on WhatsApp'],
+  entities: [invoices, payments, creditNotes, debitNotes, advances, cheques, reminders, repeatBilling, bank, activities, customers],
   pages: [{ path: 'customer-360', label: 'Customer 360', icon: 'users', element: createElement(Customer360) }, { path: 'ledger', label: 'Customer ledger', icon: 'sheet', element: createElement(CustomerLedger) }],
   alerts: paymentsAlerts,
   dashboard: [

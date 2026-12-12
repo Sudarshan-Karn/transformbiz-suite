@@ -68,6 +68,12 @@ export function paymentsAlerts(): Alert[] {
   if (tds.length) out.push({ id: `pay-16a-${today}`, level: sum(tds, 'tds') >= 5000 ? 'warn' : 'info', title: `${plural(tds.length, 'Form 16A')} overdue from customers`, detail: `${moneyCompact(sum(tds, 'tds'))} of TDS you can claim only once it shows in your 26AS`, to: '/m/payments/e/payments' })
   const advUnused = (getRows('advances') as R[]).filter((a) => +a.left > 0.5 && owing.some((i) => i.customer === a.customer))
   if (advUnused.length) out.push({ id: `pay-adv-${today}`, level: 'warn', title: `${plural(advUnused.length, 'customer advance')} can be set against open invoices`, detail: `${moneyCompact(sum(advUnused, 'left'))} paid in advance while the same customers show money due`, to: '/m/payments' })
+  const chq = getRows('cheques') as R[]
+  for (const q of chq.filter((q) => q.status === 'Bounced' && q.noticeBy && q.noticeBy >= today)) out.push({ id: `pay-bounce-${q.id}`, level: 'critical', title: `Cheque ${q.number} from ${refLabel('customers', q.customer)} bounced`, detail: `${moneyCompact(+q.amount)}. A Section 138 legal notice must be sent by ${fmtDate(q.noticeBy)}, 30 days from the bank memo`, due: q.noticeBy, to: '/m/payments/e/cheques' })
+  const toDeposit = chq.filter((q) => q.status === 'Held' && q.chequeDate <= today)
+  if (toDeposit.length) out.push({ id: `pay-chq-${today}`, level: 'warn', title: `${plural(toDeposit.length, 'cheque')} to deposit today`, detail: `${moneyCompact(sum(toDeposit, 'amount'))}. Post-dated cheques that have reached their date`, to: '/m/payments/e/cheques' })
+  const slow = chq.filter((q) => q.status === 'Deposited' && q.depositedOn && q.depositedOn <= addDays(-3))
+  if (slow.length) out.push({ id: `pay-chqslow-${today}`, level: 'info', title: `${plural(slow.length, 'cheque')} deposited 3 or more days ago and not yet confirmed`, detail: 'Check your bank and mark each one cleared or bounced', to: '/m/payments/e/cheques' })
   const soon = owing.filter((i) => i.status !== 'Overdue' && i.dueDate >= today && i.dueDate <= addDays(3))
   if (soon.length) out.push({ id: `pay-soon-${today}`, level: 'info', title: `${moneyCompact(sum(soon, 'balance'))} falls due in the next 3 days`, detail: plural(soon.length, 'invoice'), to: '/m/payments' })
   const failed = rem.filter((r) => r.status === 'Failed')

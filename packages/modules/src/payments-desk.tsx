@@ -22,7 +22,7 @@ const addDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n
 
 /** Collections desk: what is owed, what will come in and when, who promised, and who to chase today. */
 export function CollectionsDesk() {
-  const inv = useRows('invoices'), pay = useRows('payments'), rem = useRows('reminders'), customers = useRows('customers'), repeat = useRows('repeatBilling'), cns = useRows('creditNotes'), dns = useRows('debitNotes'), adv = useRows('advances')
+  const inv = useRows('invoices'), pay = useRows('payments'), rem = useRows('reminders'), customers = useRows('customers'), repeat = useRows('repeatBilling'), cns = useRows('creditNotes'), dns = useRows('debitNotes'), adv = useRows('advances'), chq = useRows('cheques')
   const { user } = useAuth()
   const [msg, setMsg] = useState('')
   const can = (k: string) => { const e = getEntity(k); return !!e && !!user && permsFor(e, user.role).includes('create') }
@@ -84,6 +84,12 @@ export function CollectionsDesk() {
     save(e, { invoice: x.i.id, customer: x.i.customer, date: today, reason: 'Interest on late payment', taxable: x.amount, gstRate: ['0', '5', '18', '40'].includes(rate) ? rate : '18', note: `Interest at 18% a year for ${x.days} days past the due date of ${x.i.number}.` }, user.name)
     flash(`Debit note raised on ${x.i.number}. Share it with the customer from Debit Notes.`)
   }
+
+  // Cheques in hand: deposit the ones that have reached their date, confirm the ones in the bank, watch bounces.
+  const chqDeposit = chq.filter((q) => q.status === 'Held' && q.chequeDate <= today), chqWaiting = chq.filter((q) => q.status === 'Deposited'), chqBounced = chq.filter((q) => q.status === 'Bounced' && q.noticeBy >= today)
+  const chqLater = chq.filter((q) => q.status === 'Held' && q.chequeDate > today).sort((a, b) => a.chequeDate.localeCompare(b.chequeDate))
+  const chqRows = [...chqBounced.map((q) => ({ q, tag: `Bounced · notice by ${fmtDate(q.noticeBy)}`, color: C.bad })), ...chqDeposit.map((q) => ({ q, tag: 'Deposit today', color: C.warn })),
+    ...chqWaiting.map((q) => ({ q, tag: `In bank since ${fmtDate(q.depositedOn)}`, color: C.mute })), ...chqLater.map((q) => ({ q, tag: `Dated ${fmtDate(q.chequeDate)}`, color: C.good }))]
 
   const alerts = paymentsAlerts()
   const c360 = (id?: string) => (id ? `/m/payments/p/customer-360?c=${id}` : undefined)
@@ -191,6 +197,15 @@ export function CollectionsDesk() {
               </ul>
             )}
           </Panel>
+          {chqRows.length > 0 && <Panel title="Cheques in hand" kicker={`${moneyCompact(sum(chq.filter((q) => q.status === 'Held'), 'amount'))} held`} action={more('/m/payments/e/cheques', 'All cheques →')} pad={false}>
+            <ul className="px-5">
+              {chqRows.slice(0, 5).map(({ q, tag, color }, k, a) => (
+                <Item key={q.id} last={k === a.length - 1}>
+                  <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{refLabel('customers', q.customer)}</p><p className="text-[12px]" style={{ color }}>{tag}</p></div>
+                  <span className="mono text-[13px]">{moneyCompact(+q.amount)}</span>
+                </Item>))}
+            </ul>
+          </Panel>}
           <Panel title="Collections timeline" kicker="Latest first" pad={false} action={more('/m/payments/p/customer-360', 'Customer 360 →')}><Timeline items={events} limit={9} /></Panel>
         </>}>
           <Panel title="Today’s reminders" kicker={`Plan: ${PLAN_TEXT}`} action={more('/m/payments/e/reminders', 'All reminders →')} pad={false}>
