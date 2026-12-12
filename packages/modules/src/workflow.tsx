@@ -1,5 +1,5 @@
 import type { Entity, ModuleDef, Alert } from '@tb/core'
-import { getRows, todayISO, daysBetween } from '@tb/core'
+import { getRows, todayISO, daysBetween, demoOnly } from '@tb/core'
 import { f, N, A, id } from './h'
 import { employees } from './common'
 import { TRIGGERS, FAILURES, APPS, RECIPES, causeOf, sampleFor, seedWorkflows, usesApp } from './workflow-data'
@@ -49,11 +49,11 @@ const runs: Entity = {
 /** Which apps start connected in the demo. Tally is off on purpose, so the owner sees what a broken connection looks like. */
 const ON = new Set(['WhatsApp Business', 'Zoho Books', 'Google Sheets', 'Gmail', 'Shopify', 'Razorpay', 'IndiaMART', 'Shiprocket', 'Exotel', 'Google Calendar', 'Google Drive', 'Webhooks (any system)'])
 const integrations: Entity = {
-  key: 'integrations', label: 'Integration', plural: 'Integrations', icon: 'plug', description: 'Connect the tools you already use. Your workflows can read from and write to them. In this demo, Connect only marks an app as connected; no data moves.',
+  key: 'integrations', label: 'Integration', plural: 'Integrations', icon: 'plug', description: 'Connect the tools you already use. Your workflows can read from and write to them.' + demoOnly(' In this demo, Connect only marks an app as connected; no data moves.'),
   titleField: 'name', subtitleField: 'category', defaultSort: { key: 'status', dir: 'asc' },
   actions: [
     { label: 'Disconnect', icon: 'plug', tone: 'slate', when: (r) => r.status === 'Connected', patch: () => ({ status: 'Disconnected' }) },
-    { label: 'Connect', icon: 'plug', tone: 'green', toast: 'Marked as connected (demo: no data moves yet)', when: (r) => r.status !== 'Connected', patch: () => ({ status: 'Connected', lastSync: todayISO() }) },
+    { label: 'Connect', icon: 'plug', tone: 'green', toast: demoOnly('x') ? 'Marked as connected (demo: no data moves yet)' : 'Marked as connected', when: (r) => r.status !== 'Connected', patch: () => ({ status: 'Connected', lastSync: todayISO() }) },
   ],
   fields: [f.text('name', 'App', { required: true }), f.sel('category', 'Category', [...new Set(APPS.map((a) => a.cat))], { filter: true }), f.sel('status', 'Status', ['Connected', 'Disconnected'], { tabs: true }), f.date('lastSync', 'Last sync'), f.text('account', 'Account')],
   seed: (r) => APPS.map(({ name, cat: category }, i) => {

@@ -56,7 +56,8 @@ export function parseMetaVersion(v) {
 
 /** Store product ids (apps/portal/src/pricing.json) to the app folders a key may run. "*" means every app. */
 export const PRODUCT_APPS = {
-  crm: ['*'],
+  // the 360° CRM package (Dec 12): Checklist (workflow-automation) and Delegation are separate products
+  crm: ['crm-360', 'kpi-tracker', 'sales-workflow', 'payment-manager', 'inventory', 'procurement', 'hr-payroll'],
   delegation: ['delegation'],
   kpi: ['kpi-tracker'],
   sales: ['sales-workflow'],

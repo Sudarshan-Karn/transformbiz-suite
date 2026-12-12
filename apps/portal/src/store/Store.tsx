@@ -28,9 +28,12 @@ type Step = 'shop' | 'details' | 'pay' | 'done'
 
 const MOD_PRICE = pricing.modulePrices as Record<string, number>
 const CRM = (pricing.plans as Plan[]).find((p) => p.featured)
+/** The modules the 360° CRM package covers. Checklist and Delegation are bought on their own. */
+const PACKAGE = new Set((pricing as { package?: string[] }).package ?? [])
+const SUPPORT = cfg.support
 
 const PRODUCTS: Product[] = [
-  ...(CRM && CRM.setup != null ? [{ id: 'crm', name: '360° CRM: the complete suite', blurb: CRM.for, price: CRM.setup, monthly: CRM.monthly, accent: '#4338ca', points: CRM.includes, bundle: true }] : []),
+  ...(CRM && CRM.setup != null ? [{ id: 'crm', name: '360° CRM package', blurb: CRM.for, price: CRM.setup, monthly: CRM.monthly, accent: '#4338ca', points: CRM.includes, bundle: true }] : []),
   ...ALL_MODULES.filter((m) => typeof MOD_PRICE[m.id] === 'number').map((m) => ({ id: m.id, name: m.name, blurb: m.tagline, price: MOD_PRICE[m.id], monthly: null, accent: m.accent, points: m.features.slice(0, 3) })),
 ]
 const BY_ID = Object.fromEntries(PRODUCTS.map((p) => [p.id, p])) as Record<string, Product>
@@ -47,8 +50,8 @@ function load(): Saved {
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && Array.isArray(s.cart)) return { ...s, buyer: { ...EMPTY, ...s.buyer } } } catch {}
   return { cart: [], step: 'shop', buyer: EMPTY, ref: '', utr: '' }
 }
-/** The 360° CRM already includes every module, so it replaces them in the cart. */
-const normalise = (ids: string[]) => { const l = [...new Set(ids)].filter((id) => BY_ID[id]); return l.includes('crm') ? ['crm'] : l }
+/** The 360° CRM package includes six modules, so it replaces those in the cart. Checklist and Delegation stay. */
+const normalise = (ids: string[]) => { const l = [...new Set(ids)].filter((id) => BY_ID[id]); return l.includes('crm') ? l.filter((id) => id === 'crm' || !PACKAGE.has(id)) : l }
 
 function totals(cart: string[]) {
   const items = cart.map((id) => BY_ID[id]).filter(Boolean)
@@ -161,27 +164,28 @@ export function Store() {
           <div className="min-w-0">
             {s.step === 'shop' && <>
               <p className="kicker mb-3">Buy the software</p>
-              <h1 className="display max-w-[760px] text-[34px] font-medium leading-tight sm:text-[44px]">Own it outright and run it on your own account.</h1>
-              <p className="mt-4 max-w-[640px] text-[16px] leading-relaxed text-mute">Pick the complete 360° CRM or just the modules you need. Pay once by UPI, and we email you the setup steps straight away.</p>
+              <h1 className="display max-w-[760px] text-[34px] font-medium leading-tight sm:text-[44px]">Runs in your own Google Cloud. Your data stays yours.</h1>
+              <p className="mt-4 max-w-[640px] text-[16px] leading-relaxed text-mute">Pick the 360° CRM package or just the modules you need. Pay once by UPI and we email your license key and setup steps. Your records live in your own Google Cloud; the software stays licensed to your business.</p>
               <div className="mt-8 grid gap-4 sm:grid-cols-2">
                 {PRODUCTS.map((p) => {
-                  const inCart = s.cart.includes(p.id), covered = !p.bundle && s.cart.includes('crm')
+                  const inCart = s.cart.includes(p.id), covered = !p.bundle && PACKAGE.has(p.id) && s.cart.includes('crm')
                   return (
                     <div key={p.id} style={themeStyle(p.accent)} className={`flex flex-col border bg-surface p-5 ${p.bundle ? 'border-2 border-ink sm:col-span-2' : 'border-line2'}`}>
                       <div className="flex items-start justify-between gap-3">
-                        <div><p className="display text-[20px] font-semibold leading-snug">{p.name}</p>{p.bundle && <p className="kicker mt-1" style={{ color: p.accent }}>Every module, one set of records</p>}</div>
+                        <div><p className="display text-[20px] font-semibold leading-snug">{p.name}</p>{p.bundle && <p className="kicker mt-1" style={{ color: p.accent }}>Seven tools, one set of records</p>}</div>
                         <div className="shrink-0 text-right"><p className="display mono text-[22px] font-semibold leading-none">{inr(p.price)}</p><p className="mt-1 text-[12px] text-mute">{p.monthly ? `+ ${inr(p.monthly)} a month` : 'one-time'}</p></div>
                       </div>
                       <p className="mt-2 text-[13.5px] leading-relaxed text-mute">{p.blurb}</p>
                       <ul className={`mt-3 flex-1 text-[13px] ${p.bundle ? 'grid gap-x-6 gap-y-1 sm:grid-cols-2' : 'space-y-1'}`}>{p.points.map((x) => <li key={x} className="flex gap-2"><span style={{ color: p.accent }}>—</span>{x}</li>)}</ul>
                       {covered
-                        ? <p className="mt-4 text-[13px] text-mute">Included in the 360° CRM in your cart</p>
-                        : <button onClick={() => toggle(p.id)} className={`btn mt-4 justify-center !py-2 ${inCart ? 'btn-ghost' : 'btn-primary'}`}>{inCart ? <><Check size={15} />In your cart</> : p.bundle && s.cart.length ? 'Swap my modules for the full suite' : 'Add to cart'}</button>}
+                        ? <p className="mt-4 text-[13px] text-mute">Included in the 360° CRM package in your cart</p>
+                        : <button onClick={() => toggle(p.id)} className={`btn mt-4 justify-center !py-2 ${inCart ? 'btn-ghost' : 'btn-primary'}`}>{inCart ? <><Check size={15} />In your cart</> : p.bundle && s.cart.some((id) => PACKAGE.has(id)) ? 'Swap my modules for the package' : 'Add to cart'}</button>}
                     </div>
                   )
                 })}
               </div>
               <p className="mt-6 text-[13.5px] text-mute">Need steps only your business has? <a href={CONSULT} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-ink">Custom workflows are priced on a free consult.</a></p>
+              <p className="mt-2 text-[13.5px] text-mute">Questions before you buy? <a href={`https://wa.me/${SUPPORT.whatsapp}`} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-ink">WhatsApp {SUPPORT.whatsappShown}</a> or email <a href={`mailto:${SUPPORT.email}`} className="underline underline-offset-2 hover:text-ink">{SUPPORT.email}</a>.</p>
             </>}
 
             {s.step === 'details' && (

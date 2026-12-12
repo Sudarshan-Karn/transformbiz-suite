@@ -6,6 +6,8 @@ import { themeStyle, Logo } from '@tb/core/src/Login'
 import '@tb/core/src/styles.css'
 import fallback from './demos.json'
 import pricing from './pricing.json'
+import stories from './stories.json'
+import store from './store/store.json'
 import { Store } from './store/Store'
 
 const env = import.meta.env
@@ -134,9 +136,9 @@ function App() {
       <section id="crm" className="bg-ink text-paper">
         <div className="mx-auto grid max-w-[1240px] items-center gap-12 px-6 py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
           <div>
-            <p className="kicker mb-4" style={{ color: '#e8a14a' }}>Or take all eight</p>
+            <p className="kicker mb-4" style={{ color: '#e8a14a' }}>Or take the package</p>
             <h2 className="display text-[40px] font-medium leading-[1.08] sm:text-[56px]">One set of records. Every module reads from it.</h2>
-            <p className="mt-6 max-w-[480px] text-[17px] leading-relaxed text-paper/70">Change a customer once and approvals, invoices, reminders and reports all see it. The 360° CRM is the eight tools above on a shared foundation, with one login, one set of roles and one audit trail.</p>
+            <p className="mt-6 max-w-[480px] text-[17px] leading-relaxed text-paper/70">Change a customer once and approvals, invoices, reminders and reports all see it. The 360° CRM package puts Sales, Inventory, Procurement, Payments, KPI tracker and Payroll on a shared foundation, with one login, one set of roles and one audit trail. Checklist and Delegation plug into the same records when you add them.</p>
             <div className="mt-8 flex flex-wrap items-center gap-4"><Demo id="crm" label="Open the 360° CRM" /><a href="#pricing" className="text-[14px] text-paper/70 hover:text-paper"><b className="mono text-paper">{inr(PLANS.find((p) => p.featured)?.setup ?? 0)}</b> + {inr(PLANS.find((p) => p.featured)?.monthly ?? 0)} a month</a></div>
           </div>
           <div><img src={`${import.meta.env.BASE_URL}shots/crm.jpg`} alt="360° CRM command centre" className="w-full border border-paper/15 shadow-2xl" loading="lazy" /></div>
@@ -180,7 +182,7 @@ function App() {
 
       <section id="pricing" className="mx-auto max-w-[1240px] px-6 py-20">
         <p className="kicker mb-3">Pricing</p>
-        <h2 className="display max-w-[760px] text-[34px] font-medium leading-tight sm:text-[44px]">Start with one module, or take all eight.</h2>
+        <h2 className="display max-w-[760px] text-[34px] font-medium leading-tight sm:text-[44px]">Start with one module, or take the 360° CRM package.</h2>
         <div className="mt-10 grid gap-5 lg:grid-cols-3">
           {PLANS.map((p) => (
             <div key={p.name} className={`flex flex-col border bg-surface p-6 ${p.featured ? 'border-ink border-2' : 'border-line2'}`}>
@@ -209,6 +211,34 @@ function App() {
         </div>
       </section>
 
+      <section id="stories" className="border-t border-line2">
+        <div className="mx-auto max-w-[1240px] px-6 py-20">
+          <p className="kicker mb-3">Who builds it</p>
+          <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div>
+              <p className="display text-[24px] font-semibold">{stories.founder.name}</p>
+              <p className="text-[13.5px] text-mute">{stories.founder.role}</p>
+              <p className="mt-4 text-[15px] leading-relaxed">{stories.founder.note}</p>
+              <p className="mt-4 text-[13.5px] text-mute"><a className="underline underline-offset-2 hover:text-ink" href={`https://wa.me/${store.support.whatsapp}`} target="_blank" rel="noreferrer">WhatsApp {store.support.whatsappShown}</a> · <a className="underline underline-offset-2 hover:text-ink" href={`mailto:${store.support.email}`}>{store.support.email}</a></p>
+            </div>
+            <div>
+              <div className="grid gap-4 sm:grid-cols-3">
+                {stories.stories.map((x) => (
+                  <div key={x.business} className="flex flex-col border border-line2 bg-surface p-5">
+                    {x.sample && <p className="kicker mb-2 text-faint">Sample story</p>}
+                    <p className="text-[14.5px] font-semibold leading-snug">{x.business}</p>
+                    <p className="mt-1 text-[12.5px] text-mute">{x.modules.join(' + ')}</p>
+                    <p className="mt-3 text-[13.5px] leading-relaxed text-mute">{x.before}</p>
+                    <p className="mt-2 text-[13.5px] leading-relaxed">{x.after}</p>
+                  </div>
+                ))}
+              </div>
+              {stories.stories.some((x) => x.sample) && <p className="mt-3 text-[12.5px] text-faint">Sample stories show what the software is built to do. They are examples, not named clients. Real client stories will replace them.</p>}
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="border-t border-line2 bg-paper2/60">
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-6 px-6 py-14">
           <h2 className="display max-w-[640px] text-[32px] font-medium leading-tight sm:text-[40px]">Want this running around <em>your</em> business?</h2>
@@ -217,7 +247,7 @@ function App() {
       </section>
       <footer className="mx-auto flex max-w-[1240px] flex-wrap justify-between gap-3 px-6 py-8 text-[12.5px] text-faint">
         <span>© {new Date().getFullYear()} TransformBiz · <a className="underline-offset-2 hover:underline" href={SITE} target="_blank" rel="noreferrer">transformbiz.co.in</a></span>
-        <span>Demo environment — all data is fictional and stays in your browser.</span>
+        <span>Support: <a className="underline-offset-2 hover:underline" href={`https://wa.me/${store.support.whatsapp}`} target="_blank" rel="noreferrer">WhatsApp {store.support.whatsappShown}</a> · <a className="underline-offset-2 hover:underline" href={`mailto:${store.support.email}`}>{store.support.email}</a> · Demos use made-up data that resets when you reload.</span>
       </footer>
     </div>
   )

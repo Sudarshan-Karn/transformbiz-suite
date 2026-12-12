@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Search, Webhook, Zap, Play } from 'lucide-react'
-import { Badge, Button, PageHeader, useRows, useAuth, getEntity, permsFor, saveRow, fmtDate, todayISO, cn } from '@tb/core'
+import { Badge, Button, PageHeader, useRows, useAuth, getEntity, permsFor, saveRow, fmtDate, todayISO, cn, demoOnly } from '@tb/core'
 import { APPS, RECIPES, usesApp, type AppDef } from './workflow-data'
 import { draftFromRecipe } from './workflow-builder'
 
@@ -31,10 +31,10 @@ export function AppsPage() {
   const canCreate = !!user && permsFor(getEntity('workflows')!, user.role).includes('create')
   const toggle = () => {
     if (!g || !user) return
-    const next = g.status === 'Connected' ? { ...g, status: 'Disconnected' } : { ...g, status: 'Connected', lastSync: todayISO(), account: g.account || 'ops@demo.transformbiz.in' }
+    const next = g.status === 'Connected' ? { ...g, status: 'Disconnected' } : { ...g, status: 'Connected', lastSync: todayISO(), account: g.account || demoOnly('ops@demo.transformbiz.in') }
     saveRow(getEntity('integrations')!, next, user.name, next.status === 'Connected' ? 'connected' : 'disconnected')
     const hit = using.filter((w) => w.status !== 'Draft').length
-    setMsg(next.status === 'Connected' ? `${app.name} marked as connected. In this demo no data moves yet.` : hit ? `${app.name} disconnected. ${hit} live workflow${hit > 1 ? 's' : ''} will fail at the ${app.name} step until you connect it again.` : `${app.name} disconnected.`)
+    setMsg(next.status === 'Connected' ? `${app.name} marked as connected.${demoOnly(' In this demo no data moves yet.')}` : hit ? `${app.name} disconnected. ${hit} live workflow${hit > 1 ? 's' : ''} will fail at the ${app.name} step until you connect it again.` : `${app.name} disconnected.`)
   }
   const triggers = APPS.reduce((n, a) => n + a.triggers.length, 0), actions = APPS.reduce((n, a) => n + a.actions.length, 0)
   const broken = ig.filter((x) => x.status !== 'Connected' && live.some((w) => usesApp(w, x.name)))
@@ -88,7 +88,7 @@ export function AppsPage() {
           {g && on(app.name) && <p className="mt-2 text-[12px] text-mute">{g.account ? `As ${g.account}` : 'Connected'}{g.lastSync ? ` · last synced ${fmtDate(g.lastSync)}` : ''}</p>}
           <p className="kicker mt-4">How it connects</p>
           <p className="mt-1 text-[13px] leading-snug">{app.how}</p>
-          {canEdit && <div className="mt-3 flex items-center gap-2"><Button variant={on(app.name) ? 'ghost' : 'primary'} onClick={toggle}>{on(app.name) ? 'Disconnect' : 'Connect'}</Button><span className="text-[11.5px] text-faint">Demo: marks the status only</span></div>}
+          {canEdit && <div className="mt-3 flex items-center gap-2"><Button variant={on(app.name) ? 'ghost' : 'primary'} onClick={toggle}>{on(app.name) ? 'Disconnect' : 'Connect'}</Button>{demoOnly('x') && <span className="text-[11.5px] text-faint">Demo: marks the status only</span>}</div>}
           {msg && <p className="mt-2 rounded-md bg-paper px-3 py-2 text-[12.5px]">{msg}</p>}
 
           {app.triggers.length > 0 && <><p className="kicker mt-4">Can start a workflow when</p><ul className="mt-1 space-y-1">{app.triggers.map((t) => <li key={t} className="flex items-center gap-2 text-[13px]"><Play size={13} className="text-accent-ink" />{t}</li>)}</ul></>}

@@ -123,7 +123,10 @@ export const COMPANY_B = ['Traders','Industries','Enterprises','Exports','Polyme
 
 /* ───────────── GST ───────────── */
 /** The demo seller: TransformBiz Demo Pvt. Ltd., Maharashtra (state code 27). */
-export const SELLER = { name: 'TransformBiz Demo Pvt. Ltd.', address: '12, Business Park, Mumbai 400001', gstin: '27ABCDE1234F1Z5', state: '27' }
+/** Your business on invoices. The demo sites show a sample company; a buyer's own system starts blank and fills from setup and Settings. */
+export const SELLER = (import.meta as any).env?.VITE_TB_MODE === 'cloud'
+  ? { name: '', address: '', gstin: '', state: '' }
+  : { name: 'TransformBiz Demo Pvt. Ltd.', address: '12, Business Park, Mumbai 400001', gstin: '27ABCDE1234F1Z5', state: '27' }
 export const GST_RATES = [0, 5, 18, 40]
 
 export interface GstTotals { taxable: number; cgst: number; sgst: number; igst: number; tax: number; total: number; interState: boolean }

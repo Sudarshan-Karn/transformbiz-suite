@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Entity, Row, User } from './types'
 import { makeRng } from './util'
+import { CLOUD, api, type Change } from './cloud'
 
 const SEED_V = '6'
 let NS = 'tb'
@@ -56,6 +57,7 @@ function seedAll() {
     data[e.key] = rows
   }
   data._users = SEED_USERS.map((u) => ({ ...u }))
+  data._settings ??= []
   const rr = makeRng(7)
   data._activity = Array.from({ length: 14 }, (_, i) => {
     const e = ENTS[rr.int(0, ENTS.length - 1)]
@@ -67,9 +69,143 @@ function seedAll() {
   })
 }
 
-function persist() { try { localStorage.setItem(`tb:${NS}:${SEED_V}`, JSON.stringify(data)) } catch {} }
+// ---- Where records live ----------------------------------------------------------------------
+// Demo sites: in memory for the visit (a reload brings back the sample data). Nothing is written to
+// the browser. Cloud copies (cloud.ts): the buyer's own server and BigQuery. The rest of the app reads
+// and writes the same in-memory lists either way; in cloud mode each change is sent to the server
+// and teammates' changes are pulled in, so everyone works on one set of records.
+
+/** Registers whose old entries are only trimmed locally, never deleted on the server. */
+const APPEND_ONLY = new Set(['_activity'])
+/** What the server holds, by register and id: the object last sent or received. A row whose object
+ *  differs from this has changed locally; an id missing from the list has been deleted. */
+let synced: Record<string, Map<string, Row>> = {}
+let seq = 0
+let flushTimer: ReturnType<typeof setTimeout> | undefined
+let flushing: Promise<void> | null = null
+let pollTimer: ReturnType<typeof setInterval> | undefined
+type SyncState = { s: 'saved' | 'saving' | 'offline' | 'error'; message?: string }
+let syncState: SyncState = { s: 'saved' }
+const syncSubs = new Set<() => void>()
+function setSync(s: SyncState) { syncState = s; syncSubs.forEach((f) => f()) }
+/** Saved / saving / can't reach the server: for the small status line in the header. */
+export function useSyncState(): SyncState {
+  return useSyncExternalStore((f) => { syncSubs.add(f); return () => syncSubs.delete(f) }, () => syncState)
+}
+
+function snapshotSynced() {
+  synced = {}
+  for (const [k, rows] of Object.entries(data)) synced[k] = new Map(rows.map((r) => [String(r.id), r]))
+}
+
+/** Every local change since the last send, worked out by comparing with what the server holds. */
+function pendingChanges(): Change[] {
+  const out: Change[] = []
+  for (const [k, rows] of Object.entries(data)) {
+    const was = synced[k] ?? new Map<string, Row>()
+    const now = new Set<string>()
+    for (const r of rows) { const id = String(r.id); now.add(id); if (was.get(id) !== r) out.push({ e: k, id, row: r }) }
+    if (!APPEND_ONLY.has(k)) for (const id of was.keys()) if (!now.has(id)) out.push({ e: k, id, row: null })
+  }
+  for (const k of Object.keys(synced)) if (!data[k] && !APPEND_ONLY.has(k)) for (const id of synced[k].keys()) out.push({ e: k, id, row: null })
+  return out
+}
+
+function markSynced(changes: Change[]) {
+  for (const c of changes) {
+    const m = (synced[c.e] ??= new Map())
+    if (c.row) m.set(c.id, c.row as Row); else m.delete(c.id)
+  }
+}
+
+function scheduleFlush() {
+  if (!CLOUD) return
+  clearTimeout(flushTimer)
+  flushTimer = setTimeout(() => { void flush() }, 250)
+}
+
+/** Sends local changes to the server, 400 at a time. On failure they stay pending and are retried. */
+export async function flush(): Promise<void> {
+  if (!CLOUD) return
+  if (flushing) { await flushing; return flush() }
+  flushing = (async () => {
+    let all = pendingChanges()
+    if (!all.length) { setSync({ s: 'saved' }); return }
+    setSync({ s: 'saving' })
+    try {
+      while (all.length) {
+        const part = all.slice(0, 400)
+        const res = await api.write(part)
+        markSynced(part)
+        seq = Math.max(seq, res.seq)
+        all = all.slice(400)
+      }
+      setSync({ s: 'saved' })
+    } catch (e: any) {
+      if (e?.status === 403 || e?.status === 400 || e?.status === 413) {
+        // The server refused (for example a change only the Owner may make): show its records again.
+        setSync({ s: 'error', message: e.message })
+        try { await loadCloud(); VER++; subs.forEach((f) => f()) } catch { /* next poll tries again */ }
+      }
+      else { setSync({ s: 'offline' }); clearTimeout(flushTimer); flushTimer = setTimeout(() => { void flush() }, 8000) }
+    }
+  })()
+  try { await flushing } finally { flushing = null }
+}
+
+/** Brings in teammates' changes. A row with an unsent local change keeps the local version. */
+async function pull() {
+  if (!CLOUD || flushing) return
+  try {
+    const res = await api.changes(seq)
+    if (res.reset) { await loadCloud(); VER++; subs.forEach((f) => f()); return }
+    if (!res.changes.length) { seq = Math.max(seq, res.seq); return }
+    const local = new Set(pendingChanges().map((c) => `${c.e}\u0000${c.id}`))
+    for (const c of res.changes) {
+      if (local.has(`${c.e}\u0000${c.id}`)) continue
+      const rows = data[c.e] ?? []
+      const row = c.row as Row | null
+      if (row) {
+        const i = rows.findIndex((x) => x.id === c.id)
+        data[c.e] = i >= 0 ? rows.map((x, j) => (j === i ? row : x)) : (APPEND_ONLY.has(c.e) ? [row, ...rows].slice(0, 500) : [row, ...rows])
+      } else data[c.e] = rows.filter((x) => x.id !== c.id)
+      ;(synced[c.e] ??= new Map())
+      if (row) synced[c.e].set(c.id, row); else synced[c.e].delete(c.id)
+    }
+    seq = Math.max(seq, res.seq)
+    VER++; subs.forEach((f) => f())
+    if (syncState.s !== 'saved' && syncState.s !== 'saving') setSync({ s: 'saved' })
+  } catch { if (syncState.s === 'saved') setSync({ s: 'offline' }) }
+}
+
+/** Loads every record from the buyer's server. Called once before the app first renders. */
+export async function loadCloud() {
+  const snap = await api.snapshot()
+  data = {}
+  for (const [k, rows] of Object.entries(snap.data)) data[k] = rows as Row[]
+  for (const e of ENTS) data[e.key] ??= []
+  data._users ??= []; data._activity ??= []; data._settings ??= []
+  data._activity = [...data._activity].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 500)
+  seq = snap.seq
+  snapshotSynced()
+  if (!pollTimer && typeof window !== 'undefined') {
+    pollTimer = setInterval(() => { if (document.visibilityState === 'visible') void pull() }, 10000)
+    window.addEventListener('focus', () => { void pull() })
+    window.addEventListener('beforeunload', (ev) => { if (pendingChanges().length) { void flush(); ev.preventDefault() } })
+  }
+}
+
+/** First-run setup's "start with sample data": writes the demo records into the buyer's own store. */
+export async function loadSampleData() {
+  const keep = { _users: data._users ?? [], _settings: data._settings ?? [] }
+  seedAll()
+  data._users = keep._users; data._settings = keep._settings
+  VER++; subs.forEach((f) => f())
+  await flush()
+}
+
 let VER = 0
-function emit() { VER++; persist(); subs.forEach((f) => f()) }
+function emit() { VER++; subs.forEach((f) => f()); scheduleFlush() }
 /** Re-render when any record changes; for views that read many registers, like the alert bell. */
 export function useDataVersion(): number {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => VER)
@@ -77,13 +213,28 @@ export function useDataVersion(): number {
 
 export function initDB(ns: string, ents: Entity[]) {
   NS = ns; ENTS = ents
-  try {
-    const raw = localStorage.getItem(`tb:${NS}:${SEED_V}`)
-    if (raw) { data = JSON.parse(raw); if (ents.every((e) => data[e.key])) return }
-  } catch {}
-  seedAll(); persist()
+  if (CLOUD) { data = {}; return } // filled by loadCloud() before the app renders
+  seedAll()
 }
-export function resetDB() { seedAll(); emit() }
+/** Demo only: put the sample data back. A cloud copy never wipes its records. */
+export function resetDB() { if (CLOUD) return; seedAll(); emit() }
+export const dbNamespace = () => `${NS}:${SEED_V}`
+
+// ---- Shared settings (company profile, business UPI ID, …), one row per setting ----------------
+export function getSetting<T = Record<string, unknown>>(id: string): T | undefined {
+  return (data._settings ?? []).find((r) => r.id === id)?.value as T | undefined
+}
+export function useSetting<T = Record<string, unknown>>(id: string): T | undefined {
+  const rows = useRows('_settings')
+  return rows.find((r) => r.id === id)?.value as T | undefined
+}
+export function setSetting(id: string, value: unknown, by?: string, label?: string) {
+  const rows = data._settings ?? []
+  const row = { id, value } as unknown as Row
+  data._settings = rows.some((r) => r.id === id) ? rows.map((r) => (r.id === id ? row : r)) : [...rows, row]
+  if (by) log(by, 'updated', 'Setting', label ?? id)
+  emit()
+}
 export function entities() { return ENTS }
 
 export function useRows(key: string): Row[] {
@@ -125,6 +276,7 @@ export function removeRow(e: Entity, id: string, user: string) {
 export function patchRow(key: string, id: string, patch: Partial<Row>) {
   const e = ENTS.find((x) => x.key === key); if (!e) return
   data[key] = (data[key] ?? []).map((x) => (x.id === id ? applyCompute(e, { ...x, ...patch }) : x))
+  scheduleFlush()
 }
 
 // users (team management)

@@ -142,7 +142,7 @@ async function suite(name, store) {
 
   // CRM buyers get every app
   const crm = await (await adminCall('/v1/admin/keys', { method: 'POST', body: JSON.stringify({ order_ref: 'TB-251212-CRMAA', products: ['crm', 'inventory'] }) })).json()
-  assert.deepEqual(crm.apps, ['*'])
+  assert.deepEqual(crm.apps, ['crm-360', 'kpi-tracker', 'sales-workflow', 'payment-manager', 'inventory', 'procurement', 'hr-payroll'], 'the package covers seven apps, not Checklist or Delegation')
   assert.deepEqual(last(await run('crm.acme.in', 'crm-360', { ...cfg, key: crm.key, mark: crm.mark }, buildVar(crm.mark))), { s: 'ok' })
 
   // The admin page loads

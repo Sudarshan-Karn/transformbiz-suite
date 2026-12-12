@@ -1,6 +1,6 @@
 // HR Payroll time screens: the weekly shift roster and the fingerprint machine import.
 import { useState } from 'react'
-import { useRows, refLabel, Panel, Brief, Hl, Dot, C, Button, fmtDate, todayISO, download, WorkArea } from '@tb/core'
+import { useRows, refLabel, Panel, Brief, Hl, Dot, C, Button, fmtDate, todayISO, download, WorkArea, getSetting, setSetting } from '@tb/core'
 import { useDesk, Page, Nothing, Li, Mini, plural, by, more } from './desk'
 import {
   OFF, SHIFT_COLORS, addDays, mondayOf, shiftOf, holidayOn, shiftMins, readTable, tableFromText, punchesFrom, matchEmployee, daysFrom,
@@ -77,7 +77,8 @@ export function RosterPage() {
 }
 
 /* ---------------- fingerprint machine import ---------------- */
-const loadMap = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(DEVICE_MAP_KEY) ?? '{}') } catch { return {} } }
+// Which fingerprint-machine number is which employee: a company setting, so every HR user's import matches the same way.
+const loadMap = (): Record<string, string> => ({ ...(getSetting<Record<string, string>>(DEVICE_MAP_KEY) ?? {}) })
 
 export function ImportPunches() {
   const { put, say, toast } = useDesk()
@@ -100,7 +101,7 @@ export function ImportPunches() {
   }
   const onFile = async (f?: File) => { if (!f) return; try { take(f.name, await readTable(f)) } catch (e) { setSrc(null); setErr((e as Error).message) } }
   const trySample = (kind: 'zk' | 'essl') => { const s = samplePunchFile(kind); download(s.name, s.text, s.type); take(s.name, tableFromText(s.text)) }
-  const remember = (dev: string, emp: string) => { const m = { ...map, [dev]: emp }; if (!emp) delete m[dev]; setMap(m); localStorage.setItem(DEVICE_MAP_KEY, JSON.stringify(m)) }
+  const remember = (dev: string, emp: string) => { const m = { ...map, [dev]: emp }; if (!emp) delete m[dev]; setMap(m); setSetting(DEVICE_MAP_KEY, m) }
   const save = () => {
     toSave.forEach((l) => { const a = existing(l); put('attendance', { ...(a ?? { employee: l.emp, date: l.date }), status: l.status, checkIn: l.checkIn, checkOut: l.checkOut, source: 'Device', otStatus: a?.otStatus && a.checkOut === l.checkOut ? a.otStatus : '' }, a ? 'updated from the device' : 'added from the device') })
     const msg = `${plural(toSave.length, 'day')} saved to attendance${kept.length ? `, ${kept.length} left as approved leave` : ''}`

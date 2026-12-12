@@ -8,6 +8,7 @@ import { aggregate, cn, download, fmtDate, fmtTime, money, moneyCompact, num, to
 import { Badge, Button, Drawer, Empty, Modal, PageHeader, SearchBox } from './ui'
 import { icon as iconOf } from './icons'
 import { CollectPanel, QR, getBusinessUpi, upiLink, UPI_RE } from './paylink'
+import { CLOUD } from './cloud'
 
 const PAGE = 12
 const isNum = (f: Field) => f.type === 'money' || f.type === 'number' || f.type === 'percent'
@@ -137,7 +138,7 @@ function PrintSheet({ e, r }: { e: Entity; r: Row }) {
     <div id="print-sheet" className="hidden print:block">
       <div className="p-10 text-black">
         <div className="flex items-start justify-between border-b-2 border-black pb-4">
-          <div><h1 className="display text-2xl font-bold">{SELLER.name}</h1><p className="text-sm">{SELLER.address} · GSTIN {SELLER.gstin}</p></div>
+          <div><h1 className="display text-2xl font-bold">{SELLER.name}</h1><p className="text-sm">{[SELLER.address, SELLER.gstin && `GSTIN ${SELLER.gstin}`].filter(Boolean).join(' · ')}</p></div>
           <div className="text-right"><p className="display text-xl font-bold uppercase tracking-wide">{e.label}</p><p className="mono text-sm">{String(r[e.titleField] ?? '')}</p></div>
         </div>
         <table className="mt-6 w-full text-sm"><tbody>
@@ -146,7 +147,7 @@ function PrintSheet({ e, r }: { e: Entity; r: Row }) {
         </tbody></table>
         {e.fields.filter((f) => f.type === 'lines').map((f) => <div key={f.key} className="mt-6"><LinesTable f={f} row={r} print /></div>)}
         {(() => { const c = e.collect?.(r), vpa = getBusinessUpi(); return c && c.amount > 0 && UPI_RE.test(vpa) ? <div className="mt-6 flex items-center gap-4"><QR text={upiLink({ vpa, amount: c.amount, note: c.note, ref: c.ref })} size={110} /><p className="text-sm">Scan with any UPI app to pay <b>{money(c.amount)}</b><br /><span className="text-stone-600">UPI ID {vpa}</span></p></div> : null })()}
-        <p className="mt-10 text-xs text-stone-500">Generated from the TransformBiz demo. Sample data for demonstration only.</p>
+        {!CLOUD && <p className="mt-10 text-xs text-stone-500">Generated from the TransformBiz demo. Sample data for demonstration only.</p>}
       </div>
     </div>
   )

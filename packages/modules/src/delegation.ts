@@ -1,5 +1,5 @@
 import type { Entity, ModuleDef, Alert } from '@tb/core'
-import { daysBetween, todayISO, getRows, fmtDate } from '@tb/core'
+import { daysBetween, todayISO, getRows, fmtDate, patchRow } from '@tb/core'
 import { f, N, id, A } from './h'
 import { employees } from './common'
 
@@ -29,9 +29,12 @@ const delegations: Entity = {
     f.sel('department', 'Department', DEPTS, { filter: true }), f.sel('priority', 'Priority', ['Low', 'Medium', 'High', 'Urgent'], { filter: true, required: true }),
     f.date('dueDate', 'Due date', { required: true }), f.sel('level', 'Approval level', LEVEL, { hideInTable: true }), f.pct('progress', 'Progress'),
     f.sel('status', 'Status', STATUS, { tabs: true, required: true }), f.date('doneOn', 'Completed on', { hideInTable: true }), f.calc('timing', 'Timing', 'select', { options: ['On Time', 'Overdue', 'Done'] }),
+    f.ref('dependsOn', 'Starts after task', 'delegations', { hideInTable: true, hint: 'Pick the task that has to be finished first. Both people see whose step comes first and whether it is done.' }), f.calc('waitsOn', 'Earlier step', 'text', { hideInTable: false }),
     f.area('doneNote', 'Completion note', { hideInForm: true, hideInTable: false }), f.date('originalDue', 'First due date', { hideInForm: true, hideInTable: true }), f.calc('revisions', 'Due date moved', 'number', { hideInTable: true }), f.text('lastReason', 'Last reason for moving', { hideInForm: true, hideInTable: true }),
   ],
-  compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time' }),
+  compute: (t) => ({ timing: ['Completed', 'Approved', 'Rejected'].includes(t.status) ? 'Done' : t.dueDate && daysBetween(t.dueDate, todayISO()) > 0 ? 'Overdue' : 'On Time', waitsOn: earlierStep(t) }),
+  // when a task changes, the tasks that start after it show the new state of their earlier step
+  afterWrite: (t) => getRows('delegations').filter((x) => x.dependsOn === t.id).forEach((x) => patchRow('delegations', x.id, {})),
   seed: (r, get) => TASKS.map((title, i) => {
     const status = r.pick(STATUS); const done = status === 'Completed' || status === 'Approved'
     const to = id('employees', N.employees, r), dept = get('employees').find((e) => e.id === to)?.department ?? DEPTS[i % 6]
@@ -44,6 +47,18 @@ const delegations: Entity = {
       revisions, originalDue: revisions ? od.toISOString().slice(0, 10) : '', lastReason: revisions ? r.pick(['Waiting on vendor quote', 'Owner asked to hold', 'Material not in stock', 'Needed CA input']) : '', doneNote: done ? r.pick(['Done and shared on the group', 'Filed; copy in the shared drive', 'Closed with the customer on call', 'Checked and signed off']) : '' }
   }),
 }
+
+/** The task this one starts after, in words: whose step it is and whether it's done. Empty when the task waits on nothing. */
+export function earlierStep(t: Record<string, any>): string {
+  if (!t.dependsOn || t.dependsOn === t.id) return ''
+  const prev = getRows('delegations').find((x) => x.id === t.dependsOn)
+  if (!prev) return 'Earlier task was deleted'
+  const who = getRows('employees').find((e) => e.id === prev.assignedTo)?.name ?? 'someone'
+  const done = ['Completed', 'Approved'].includes(prev.status)
+  return done ? `Ready: ${prev.code} done by ${who}${prev.doneOn ? ` on ${fmtDate(prev.doneOn)}` : ''}` : `Waiting on ${prev.code}: ${who}, ${String(prev.status).toLowerCase()}${prev.dueDate ? `, due ${fmtDate(prev.dueDate)}` : ''}`
+}
+/** Tasks someone could start now because the step before theirs just finished. */
+export const readyAfterEarlier = () => getRows('delegations').filter((t) => ['Pending'].includes(t.status) && earlierStep(t).startsWith('Ready'))
 
 /** Work that repeats on a fixed rhythm: the "checklist" half of a checklist-and-delegation system. */
 const FREQ = ['Daily', 'Weekly', 'Monthly']
@@ -323,6 +338,7 @@ export function delegationAlerts(): Alert[] {
     const late = daysBetween(t.dueDate, today)
     out.push({ id: `task-late-${t.id}`, level: late > 7 ? 'critical' : 'warn', title: `${t.title} is ${late} days late`, detail: name(t.assignedTo), due: t.dueDate, to: '/m/delegation/e/delegations', module: 'Delegation' })
   })
+  readyAfterEarlier().forEach((t) => out.push({ id: `task-ready-${t.id}-${t.dependsOn}`, level: 'info', title: `${name(t.assignedTo)} can start ${t.title}`, detail: earlierStep(t), due: t.dueDate, to: '/m/delegation/e/delegations', module: 'Delegation' }))
   getRows('approvers').filter((a) => isAway(a, today)).forEach((a) => {
     const waiting = getRows('approvals').filter((r) => r.status === 'Pending' && r.level === a.level).length
     if (!a.backup) { if (waiting) out.push({ id: `cover-none-${a.id}-${today}`, level: 'critical', title: `Nobody can decide ${waiting} ${waiting === 1 ? 'request' : 'requests'}`, detail: `${name(a.person)} (${a.level.slice(3)}) is away until ${fmtDate(a.awayTo)} with no backup`, to: '/m/delegation/e/approvers', module: 'Delegation' }) }

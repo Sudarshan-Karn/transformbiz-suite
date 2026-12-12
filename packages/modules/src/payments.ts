@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import type { Entity, ModuleDef } from '@tb/core'
 import { f } from './h'
 import { customers, invoices, MODES, refFor } from './common'
-import { todayISO, daysBetween, getRows, patchRow, waLink, mailLink, refLabel, money, fmtDate, SELLER } from '@tb/core'
+import { todayISO, daysBetween, getRows, patchRow, waLink, mailLink, refLabel, money, fmtDate, SELLER, demoOnly } from '@tb/core'
 import { bankStatementCsv } from './bank'
 import { reminderText } from './collect'
 import { activities } from './crm-data'
@@ -305,7 +305,7 @@ function openReminder(r: Row, body: string) {
 }
 
 const reminders: Entity = {
-  key: 'reminders', label: 'Reminder', plural: 'Auto Reminders', icon: 'send', description: 'Polite-to-firm reminders for WhatsApp, email and SMS. Preview the exact text before it goes. In this demo nothing is actually sent.',
+  key: 'reminders', label: 'Reminder', plural: 'Auto Reminders', icon: 'send', description: 'Polite-to-firm reminders for WhatsApp, email and SMS. Preview the exact text before it goes.' + demoOnly(' In this demo nothing is actually sent.'),
   titleField: 'message', subtitleField: 'invoice', defaultSort: { key: 'scheduledOn', dir: 'desc' },
   actions: [{ label: 'Send now', icon: 'send', tone: 'blue', toast: 'Opened in your WhatsApp or mail with the message ready. Press send there.', when: (r) => r.status === 'Scheduled',
     form: { title: (r) => `Preview: ${r.channel ?? 'WhatsApp'} reminder`, submit: 'Open and send', note: 'This is the exact message the customer gets. Pressing the button opens your own WhatsApp or mail app with it typed in, and you press send there. Nothing goes out on its own.',

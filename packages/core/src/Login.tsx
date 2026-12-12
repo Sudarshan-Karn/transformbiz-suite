@@ -56,7 +56,7 @@ export function Login({ mod, suite }: { mod: ModuleDef; suite?: boolean }) {
           </div>
           <ul className="mt-8 max-w-xl space-y-1.5 text-[13.5px] text-mute">{features.map((f) => <li key={f}>— {f}</li>)}</ul>
         </div>
-        <p className="hidden text-[12px] text-faint lg:block">Demo environment · all data is fictional · changes stay in your browser</p>
+        <p className="hidden text-[12px] text-faint lg:block">Demo environment · all data is fictional · changes last until you reload</p>
       </div>
 
       <div className="flex items-center bg-surface px-8 py-12 sm:px-14">
